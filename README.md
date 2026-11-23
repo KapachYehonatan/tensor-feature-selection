@@ -117,12 +117,3 @@ Mann–Whitney shuffles reuse pooled ranks/tie corrections with up to 24
 shared-memory workers, each retaining one native numerical thread. Those kernels
 are part of the ordinary scientific fingerprints and tested against SciPy. Bins
 normalizers are calculated once per fixed feature family and label-group count.
-
-## Research agents
-
-`AGENTS.md` describes the five optional specialists in `.codex/agents/`:
-researcher, scientific critic, planner, engineer and code reviewer. Use subagents
-when requested; the main chat coordinates flexible consultations. The planner specifies science/outputs,
-the engineer owns implementation, and the code reviewer challenges engineering
-decisions for correctness, simplicity and scientific readability. Scientific
-changes require user approval.
