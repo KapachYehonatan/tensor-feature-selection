@@ -1,0 +1,343 @@
+"""Figures drawn from saved experiment tables only (never fits a method)."""
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
+import numpy as np
+import pandas as pd
+
+PALETTE = {"Bacteria-collapsed": "tab:orange", "Gene-collapsed": "tab:green", "Bernoulli-join": "tab:blue"}
+
+
+def method_colors(experiment):
+    """Color of each method: fixed for the baselines, tab10 for the others.
+
+    Args:
+        experiment: The Experiment.
+
+    Returns:
+        Dict method name -> color, in method order.
+    """
+    return {m.name: PALETTE.get(m.name, plt.get_cmap("tab10")(i % 10)) for i, m in enumerate(experiment.methods)}
+
+
+def k_tag(ks):
+    """File-name tag of a K grid.
+
+    Args:
+        ks: K values.
+
+    Returns:
+        '1-10' for a consecutive range, '10_20_50_75' otherwise.
+    """
+    if len(ks) > 1 and tuple(ks) == tuple(range(ks[0], ks[-1] + 1)):
+        return f"{ks[0]}-{ks[-1]}"
+    return "_".join(map(str, ks))
+
+
+def dataset_panels(experiment):
+    """One panel per dataset, four per row, with a shared y axis.
+
+    Args:
+        experiment: The Experiment.
+
+    Returns:
+        Figure, flat array of axes (unused ones hidden).
+    """
+    n = len(experiment.datasets)
+    columns = min(4, n)
+    rows = -(-n // columns)
+    fig, axes = plt.subplots(rows, columns, figsize=(max(12, 6 * columns), 4.5 * rows), squeeze=False, sharey=True)
+    for ax in axes.flat[n:]:
+        ax.set_visible(False)
+    return fig, axes.flat
+
+
+def k_curves(ax, table, dataset, colors, ks, column, sd_column=None):
+    """Draw one line per method: column against K, for one dataset.
+
+    Args:
+        ax: Axes to draw on.
+        table: Table with dataset, method, requested_k and column.
+        dataset: Dataset to draw.
+        colors: Method name -> color.
+        ks: K values to draw.
+        column: Column on the y axis.
+        sd_column: Optional column drawn as a ± band.
+    """
+    part = table[table.dataset.eq(dataset) & table.requested_k.isin(ks)]
+    for name, color in colors.items():
+        curve = part[part.method.eq(name)].sort_values("requested_k")
+        ax.plot(curve.requested_k, curve[column], color=color, marker="o")
+        if sd_column:
+            ax.fill_between(curve.requested_k, curve[column] - curve[sd_column], curve[column] + curve[sd_column],
+                            color=color, alpha=.08)
+    ax.set(title=dataset.replace("_unique", ""), xlabel="K", xticks=list(ks))
+    ax.grid(alpha=.2)
+
+
+def method_bars(ax, table, dataset, colors, column, ylabel):
+    """Draw one bar per method of column, for one dataset.
+
+    Args:
+        ax: Axes to draw on.
+        table: Table with dataset, method and column.
+        dataset: Dataset to draw.
+        colors: Method name -> color.
+        column: Column on the y axis.
+        ylabel: Y axis label.
+    """
+    part = table[table.dataset.eq(dataset)].set_index("method")
+    names = list(colors)
+    values = [part.loc[name, column] if name in part.index else np.nan for name in names]
+    ax.bar(range(len(names)), values, color=list(colors.values()))
+    ax.set(title=dataset.replace("_unique", ""), xticks=range(len(names)), xlabel="Method", ylabel=ylabel)
+    ax.set_xticklabels(names, fontsize=8)
+    ax.grid(axis="y", alpha=.2)
+
+
+def save(fig, experiment, colors, filename, title):
+    """Add title and method legend, then save into the experiment's figures folder.
+
+    Args:
+        fig: Figure.
+        experiment: The Experiment.
+        colors: Method name -> color (legend).
+        filename: PNG file name.
+        title: Figure title.
+    """
+    fig.suptitle(title)
+    fig.legend(handles=[Line2D([], [], color=c, label=n) for n, c in colors.items()],
+               loc="lower center", ncol=min(4, len(colors)))
+    fig.tight_layout(rect=(0, .06, 1, .94))
+    experiment.figures.mkdir(parents=True, exist_ok=True)
+    fig.savefig(experiment.figures / filename, dpi=150)
+    plt.close(fig)
+
+
+def plot_comparison(experiment):
+    """Draw the comparison figures: AUROC, redundancy, discoveries and shuffle p-values.
+
+    Args:
+        experiment: The Experiment whose tables are read.
+    """
+    colors = method_colors(experiment)
+    plot_auc(experiment, pd.read_csv(experiment.tables / "prediction_summary.csv"), colors)
+    plot_topk_redundancy(experiment, pd.read_csv(experiment.tables / "topk_redundancy.csv"), colors)
+    plot_discoveries(experiment, pd.read_csv(experiment.tables / "discoveries.csv"), colors)
+
+
+def plot_auc(experiment, summary, colors):
+    """CV AUROC against K, averaged over datasets and per dataset, for both K grids.
+
+    Args:
+        experiment: The Experiment.
+        summary: prediction_summary table.
+        colors: Method name -> color.
+    """
+    limits = auc_limits(summary)
+    for ks in (experiment.fine_k, experiment.coarse_k):
+        # Average over datasets (equal weights)
+        fig, ax = plt.subplots(figsize=(10, 6))
+        average = summary.groupby(["method", "requested_k"]).auroc_cv_mean.mean().reset_index()
+        k_curves(ax, average.assign(dataset="all"), "all", colors, ks, "auroc_cv_mean")
+        ax.set(ylabel="Mean fold AUROC", ylim=limits, title="")
+        save(fig, experiment, colors, f"AUC_average_k_{k_tag(ks)}.png",
+             f"Average CV AUROC over {summary.dataset.nunique()} datasets (Top-K, no significance cutoff)")
+        # One panel per dataset
+        fig, axes = dataset_panels(experiment)
+        for ax, dataset in zip(axes, experiment.datasets):
+            k_curves(ax, summary, dataset, colors, ks, "auroc_cv_mean", "auroc_fold_sd")
+            ax.set(ylabel="AUROC", ylim=limits)
+        save(fig, experiment, colors, f"AUC_overview_k_{k_tag(ks)}.png",
+             f"CV AUROC, mean ± fold SD over {experiment.n_folds} folds (Top-K, no significance cutoff)")
+
+
+def plot_topk_redundancy(experiment, topk, colors):
+    """Redundancy of the Top-K ranked features against K, per dataset.
+
+    Args:
+        experiment: The Experiment.
+        topk: topk_redundancy table.
+        colors: Method name -> color.
+    """
+    fig, axes = dataset_panels(experiment)
+    for ax, dataset in zip(axes, experiment.datasets):
+        k_curves(ax, topk, dataset, colors, experiment.coarse_k, "redundancy")
+        ax.set(ylabel="Mean pairwise |correlation|", ylim=(0, 1.01))
+    save(fig, experiment, colors, f"average_pairwise_absolute_correlation_k_{k_tag(experiment.coarse_k)}.png",
+         "Redundancy of the Top-K ranked features (full data)")
+
+
+def plot_discoveries(experiment, discoveries, colors):
+    """Bar figures per dataset: redundancy of the discoveries, shuffle p-value and discovery fraction.
+
+    Args:
+        experiment: The Experiment.
+        discoveries: discoveries table.
+        colors: Method name -> color.
+    """
+    discoveries = discoveries.assign(neg_log10_p=-np.log10(discoveries.shuffle_p_value),
+                                     discovery_fraction=discoveries.real_discoveries / discoveries.tested_features)
+    bar_figures = [
+        ("average_pairwise_absolute_correlation_overview.png", "redundancy", "Mean pairwise |correlation|",
+         "Redundancy of the discovered features (full data)"),
+        ("negative_log10_p_overview.png", "neg_log10_p", "-log10 shuffle p-value",
+         f"Discovery enrichment over the global null ({experiment.n_shuffles} label shuffles); dotted line p = 0.05"),
+        ("real_discoveries_overview.png", "discovery_fraction", "Discoveries / tested features (log scale)",
+         "Fraction of tested features discovered at level 0.10 (full data)"),
+    ]
+    for filename, column, ylabel, title in bar_figures:
+        fig, axes = dataset_panels(experiment)
+        for ax, dataset in zip(axes, experiment.datasets):
+            method_bars(ax, discoveries, dataset, colors, column, ylabel)
+            if column == "neg_log10_p":
+                ax.axhline(-np.log10(.05), color="black", linestyle=":")
+            if column == "discovery_fraction":
+                ax.set_yscale("log")
+        save(fig, experiment, colors, filename, title)
+
+
+def auc_limits(summary):
+    """Shared AUROC axis limits: the data range plus a 0.04 margin, within [0, 1].
+
+    Args:
+        summary: prediction_summary table.
+
+    Returns:
+        (lower, upper) limits.
+    """
+    return max(0, summary.auroc_cv_mean.min() - .04), min(1, summary.auroc_cv_mean.max() + .04)
+
+
+def plot_join_filter(experiment):
+    """Draw the join-filter figure: per dataset, AUROC on both K grids and Top-K redundancy.
+
+    Args:
+        experiment: The Experiment whose tables are read.
+    """
+    summary = pd.read_csv(experiment.tables / "prediction_summary.csv")
+    topk = pd.read_csv(experiment.tables / "topk_redundancy.csv")
+    colors = method_colors(experiment)
+    limits = auc_limits(summary)
+    fig, axes = plt.subplots(len(experiment.datasets), 3, figsize=(17, 4.5 * len(experiment.datasets)), squeeze=False)
+    for row, dataset in zip(axes, experiment.datasets):
+        for ax, ks in zip(row[:2], (experiment.fine_k, experiment.coarse_k)):
+            k_curves(ax, summary, dataset, colors, ks, "auroc_cv_mean", "auroc_fold_sd")
+            ax.set(ylabel="Mean fold AUROC", ylim=limits)
+        k_curves(row[2], topk, dataset, colors, experiment.coarse_k, "redundancy")
+        row[2].set(ylabel="Mean pairwise |correlation|", ylim=(0, 1.01))
+    save(fig, experiment, colors, "join_correlation_filter_pilot.png",
+         f"Join correlation filtering: CV AUROC (mean ± SD over {experiment.n_folds} folds) and Top-K redundancy")
+
+
+AGGREGATION_MARKERS = dict(mean="o", detected_fraction="s", maximum="^", first_component="D", medoid="v")
+
+
+def plot_clustering(experiment):
+    """Draw the stage 1 exploration figures from the clustering_metrics_<dataset>.csv tables.
+
+    Args:
+        experiment: The Experiment whose tables are read.
+    """
+    metrics = pd.concat([pd.read_csv(path) for path in sorted(experiment.tables.glob("clustering_metrics_*.csv"))])
+    metrics["partition"] = metrics.procedure + " L" + metrics.level.astype(str)
+    procedures = list(dict.fromkeys(metrics.procedure))
+    colors = {name: plt.get_cmap("tab20")(i % 20) for i, name in enumerate(procedures)}
+    datasets = list(dict.fromkeys(metrics.dataset))
+    plot_tradeoff(experiment, metrics, datasets, colors)
+    partitions = metrics.drop_duplicates(["dataset", "partition"])
+    plot_captured_dependence(experiment, partitions, datasets, colors)
+    plot_coherence(experiment, partitions, datasets, colors)
+
+
+def plot_tradeoff(experiment, metrics, datasets, colors):
+    """Residual redundancy (M3) against representativeness (M4), per dataset.
+
+    Args:
+        experiment: The Experiment.
+        metrics: Clustering metrics, one row per partition and aggregation.
+        datasets: Datasets to draw.
+        colors: Procedure name -> color.
+    """
+    fig, axes = plt.subplots(1, len(datasets), figsize=(9 * len(datasets), 7), squeeze=False)
+    for ax, dataset in zip(axes.flat, datasets):
+        part = metrics[metrics.dataset.eq(dataset)]
+        for row in part.itertuples():
+            ax.scatter(row.representativeness, row.redundancy_median, color=colors[row.procedure],
+                       marker=AGGREGATION_MARKERS[row.aggregation], s=30 + 300 * row.compression, alpha=.8)
+        ax.set(title=dataset, xlabel="Representativeness: mean |Spearman| member vs cluster feature (higher is better)",
+               ylabel="Residual redundancy: median max |Spearman| to another cluster (lower is better)")
+        ax.grid(alpha=.2)
+    markers = [Line2D([], [], color="gray", marker=marker, linestyle="", label=name)
+               for name, marker in AGGREGATION_MARKERS.items()]
+    save_clustering(fig, experiment, colors, markers, "clustering_tradeoff.png",
+                    "Stage 1 trade-off; color = procedure, marker = aggregation, size = clusters / features")
+
+
+def plot_captured_dependence(experiment, partitions, datasets, colors):
+    """Captured dependence (M2) against compression (M1), levels of a procedure joined by a line.
+
+    Args:
+        experiment: The Experiment.
+        partitions: One row per partition.
+        datasets: Datasets to draw.
+        colors: Procedure name -> color.
+    """
+    fig, axes = plt.subplots(1, len(datasets), figsize=(9 * len(datasets), 7), squeeze=False)
+    for ax, dataset in zip(axes.flat, datasets):
+        part = partitions[partitions.dataset.eq(dataset)]
+        for procedure, rows in part.groupby("procedure", sort=False):
+            ax.plot(rows.compression, rows.captured_07, color=colors[procedure], marker="o")
+        ax.set(title=dataset, xscale="log", ylim=(-.02, 1.02), xlabel="Compression: clusters / features (log scale)",
+               ylabel="Captured dependence: share of |phi| >= 0.7 edges inside a cluster")
+        ax.grid(alpha=.2)
+    save_clustering(fig, experiment, colors, [], "clustering_captured_dependence.png",
+                    "Stage 1: dependence captured inside clusters against compression")
+
+
+def plot_coherence(experiment, partitions, datasets, colors):
+    """Genus purity (M5) and GO coherence (M6) of every partition next to their size-matched null.
+
+    Args:
+        experiment: The Experiment.
+        partitions: One row per partition.
+        datasets: Datasets to draw.
+        colors: Procedure name -> color.
+    """
+    columns = [("taxonomy_genus", "Share of members in genus-pure clusters"), ("go_coherence", "GO coherence (mean Jaccard)")]
+    fig, axes = plt.subplots(len(columns), len(datasets), figsize=(12 * len(datasets), 10), squeeze=False)
+    for column_index, dataset in enumerate(datasets):
+        part = partitions[partitions.dataset.eq(dataset)]
+        positions = np.arange(len(part))
+        for row_index, (column, ylabel) in enumerate(columns):
+            ax = axes[row_index, column_index]
+            ax.bar(positions - .2, part[column], width=.4, color=[colors[p] for p in part.procedure])
+            ax.bar(positions + .2, part["null_" + column], width=.4, color="lightgray")
+            ax.set(title=dataset, xticks=positions, xlabel="Partition (procedure, level)", ylabel=ylabel)
+            ax.set_xticklabels(part.partition, rotation=90, fontsize=7)
+            ax.grid(axis="y", alpha=.2)
+    null = [Line2D([], [], color="lightgray", linewidth=8, label="Size-matched random partition")]
+    save_clustering(fig, experiment, colors, null, "clustering_coherence.png",
+                    "Stage 1 coherence of non-singleton clusters (colored) against a size-matched null (gray)")
+
+
+def save_clustering(fig, experiment, colors, extra_handles, filename, title):
+    """Add title and legends (procedures plus extra handles), then save into the figures folder.
+
+    Args:
+        fig: Figure.
+        experiment: The Experiment.
+        colors: Procedure name -> color.
+        extra_handles: Additional legend handles.
+        filename: PNG file name.
+        title: Figure title.
+    """
+    fig.suptitle(title)
+    handles = [Line2D([], [], color=c, linewidth=3, label=n) for n, c in colors.items()] + extra_handles
+    fig.legend(handles=handles, loc="lower center", ncol=6, fontsize=8)
+    fig.tight_layout(rect=(0, .1, 1, .95))
+    experiment.figures.mkdir(parents=True, exist_ok=True)
+    fig.savefig(experiment.figures / filename, dpi=150)
+    plt.close(fig)

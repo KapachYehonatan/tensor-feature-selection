@@ -1,119 +1,113 @@
-# Robust feature selection in ultra-high-dimensional data
+# Robust feature selection in ultra-high-dimensional sparse data
 
-This project studies robust feature selection and multiple testing for sparse
-microbiome gene abundances with a **(bacterium, gene)** structure. Methods should
-generalize beyond these datasets; the current comparison is not a permanent
-restriction on the research.
+Feature selection and multiple testing for sparse, strongly dependent features with a
+tensor structure. The current data are microbiome gene abundances: every feature is a
+(bacterium, gene) cell of a tensor, with a binary target (disease vs control, 16 cohorts).
+Methods should generalize beyond these datasets.
+
+## The pipeline: four stages
+
+| Stage | Question | Code | Current options |
+|---|---|---|---|
+| 0. Preprocessing | Which features are observed often enough? | `methods/preprocessing.py` | prevalence filter |
+| 1. Clustering | How do we reduce the dimension, and how is a cluster turned into one feature? | `methods/clustering/` | partitions: `Identity`, `AxisCollapse`, `TaxonomyHierarchy`, `TaxonomyGeneHierarchy`, `BernoulliJoin`, `ConstrainedJoin`, `HierarchicalJoin`, `PhiComponents`, `BlockCoClustering`; aggregations: `mean`, `detected_fraction`, `maximum`, `first_component`, `medoid` |
+| 2. Selection | In what order, and which features, do we select? | `methods/selection.py` | `flat`, `correlation_filter` |
+| 3. Test | What is the evidence of association with the target? | `methods/statistical_tests.py` | `mann_whitney` (p), `bins_evalue` (e) |
+| 4. MMC | Which features are discoveries under multiple testing? | `methods/correction.py` | `by`, `ebh` |
+
+Stage 1 clusterings return nested partitions (features × levels, coarse to fine) and may
+use a `FeatureContext`: the (bacterium, gene) axes, the taxonomy and a cached φ graph.
+Annotations come from `datasets/annotations.py`: the taxonomy from the MetaPhlAn database
+and GO terms from the HUMAnN UniRef90 maps (with a UniRef50 fallback). All stage 1
+fitting is label-free. `experiments/clustering_exploration.py` scores every procedure,
+level and aggregation (E5).
+
+A method picks one option per stage (`methods/method.py`), and optionally an
+aggregation and a level:
+
+```python
+Method("Bernoulli-join", BernoulliJoin(), mann_whitney, partial(by, alpha=.10))
+Method("Join + filter 0.8", BernoulliJoin(), mann_whitney, partial(by, alpha=.10),
+       selection=partial(correlation_filter, threshold=.8))
+```
+
+Data passed between stages:
+- **Dataset** (`datasets/loading.py`): `X` samples × features (sparse, raw values), `y`,
+  and `feature_axes` (features × 2: the bacterium and gene index of every feature).
+- **Stage 1**: `clustering.fit(X_train, feature_axes) -> labels, info`, then
+  `represent(X, labels, train) -> Z, ids`: cluster means for all samples, keeping columns
+  that vary in training.
+- **Stage 3**: `test(Z_train)` prepares once and returns `f(Y) -> evidence` (batch × columns),
+  reused for every label shuffle.
+- **Stages 2 + 4**: `selection(Z_train, order, evidence, correct, rank_limit) -> ranking, discoveries`,
+  where `correct(evidence) -> mask` is the stage 4 correction over the full family.
+
+## Evaluation per stage (`evaluation/`)
+
+| Stage | Module | Metrics |
+|---|---|---|
+| 1. Clustering | `clustering.py` | M1 compression; M2 captured dependence; M3 residual redundancy; M4 representativeness; M5 taxonomic and M6 GO coherence (against a size-matched random partition) |
+| 2. Selection | `selection.py` | CV Top-K AUROC (fold mean, SD, pooled OOF); redundancy of the Top-K |
+| 3. Test | (to be defined) | |
+| 4. MMC | `correction.py` | discoveries; their redundancy; shuffle p-value; global-null rate of ≥ 1 discovery |
+
+No metric yet measures FDR or power: that needs data with a known truth (see `docs/research_log.md`).
 
 ## Project structure
 
-- `datasets/`: dataset catalog, independent-participant loading and explicit sparse input export.
-  `datasets/cMD_downloads/<study>/` holds each study's four source files and is ignored by Git.
-- `methods/`: shared preprocessing, representations, corrections and compositional pipelines.
-  `graphs/` builds exact Bernoulli edges; `clustering/` fits partitions from saved
-  graphs; `selectors/` owns MW ranking, Pearson filtering and fixed three-bin e-values.
-  Exact kernels/packing/filtering live under `graphs/`; component preparation,
-  Leiden and assignment export live under `clustering/`. The graph worker only
-  validates subprocess arguments and dispatches those stages.
-- `metrics/`: prediction, pairwise correlation and the Shuffled FDP test.
-- `execution/`: shared CV/full-data execution, strict stage caches and resource supervision.
-- `reporting/`: plots saved tables only; never fits scientific models.
-- `experiments/`: short Python definitions of datasets, methods, metrics and outputs.
-- `tests/test_experiment.py`: small scientific and cache-integrity fixtures.
+```
+datasets/      loading.py, catalog.py; acquisition/ (one-off cohort download and export)
+methods/       the four stages (see above) and method.py
+evaluation/    one module per evaluated stage
+experiments/   runner.py, cache.py, run_limited.py and one short file per experiment
+reporting/     plots.py: figures from saved tables only
+scripts/       one-off utilities (extract_old_partitions.py)
+tests/         one test file per stage, plus datasets and an end-to-end toy run
+outputs/       <experiment>/tables/*.csv and <experiment>/figures/*.png (git-ignored)
+               archive/pre_refactor_2026-11/: results of E3 and E4 before the refactor
+cache/         inputs/ (exported cohorts), clustering/ and shuffles/ (git-ignored)
+```
 
-Read execution through `run_tables` → `run_cv` / `run_full_statistics` in
-`execution/pipeline.py`. Plotting has separate builders for AUROC, join-filter
-and statistical figures. Clustering separates resource-limited fitting from
-assignment restoration/export. Function contracts describe matrix axes and IDs.
+## Running
 
-The two current experiments are `main_comparison` (Bacteria-collapsed,
-Gene-collapsed, Bernoulli-join and Bins e-value across sixteen datasets) and
-`join_correlation_filter` (QinJ/Nielsen plus the eight additions, explicit Pearson cutoff list).
-Edit their Python definitions to change components, datasets, grids or outputs.
-Preprocessing is shared by all methods within an experiment; graph and Leiden
-settings belong to their separate components. Graphs can be reused when only a
-selector or Leiden resolution changes.
+```bash
+.venv/bin/python -m experiments.main_comparison --plot-only      # redraw figures from tables
+OPENBLAS_NUM_THREADS=1 .venv/bin/python -m unittest discover tests
+nohup .venv/bin/python -m experiments.run_limited experiments.main_comparison > /dev/null 2>&1 &
+```
+
+`run_limited` runs the experiment in a systemd scope with `MemoryMax=200G` and no swap,
+with one native thread per math library, and logs to `outputs/<experiment>/logs/`.
+An experiment writes all its tables after each dataset:
+`clustering.csv`, `predictions.csv.gz`, `prediction_summary.csv`, `topk_redundancy.csv` and
+`discoveries.csv`.
+
+**Cache.** Only the expensive results are cached: Bernoulli-join labels
+(`cache/clustering/<dataset>/<scope>/`) and shuffled discovery counts
+(`cache/shuffles/<dataset>/full/`). Each folder is keyed by a hash of its settings
+(`settings.json`), the training rows and the prevalence settings, **not by code**:
+delete the matching folder after changing a method's code. The pre-refactor stage cache
+(`cache/stages/`, 972 GB) is no longer read by the pipeline.
 
 ## Scientific protocol
 
-Preserve supplied finite nonnegative values, without sample normalization, log
-or square root. Learn prevalence `max(5, ceil(.05*n))` on fitting samples. Keep
-raw constants in group means and exclude constant represented predictors after
-aggregation. Means use training-defined membership and denominators.
-
-Prediction uses seed-42 five-fold CV, fine K=1–10 and coarse K={10,20,50,75},
-without tuning. Top-K rankings are unscreened; scaling and balanced L2 logistic
-regression C=1 are training-only. Mean-fold metrics/SD and pooled OOF metrics are
-saved separately. Full-dataset statistics never enter CV prediction.
-Here, unscreened means no significance cutoff; filtered join still applies its
-training-fitted Pearson cutoff to the predictive ranking.
-
-Baselines use MW/BY at .10 over complete eligible representation families.
-Bins e-value uses zero/low/high bins and fixed lambda=1, exact conditional
-normalization and native e-BH at .10 over the full supplied raw-pair catalog;
-the catalog is defined by the cohort input export, which omits pairs absent
-throughout that imported cohort. Pairs excluded later have zero evidence.
-Predictive Top-K sets are not FDR certificates.
-Filtered join compares each candidate with every accepted feature, then uses
-full-family masked-p BY for discoveries; prediction uses a separate unscreened ranking.
-
-The Shuffled FDP test uses the same 999 class-preserving label shuffles across
-methods, repeats label-dependent selection and counts ties: `(1+B)/(999+1)`.
-It tests exchangeable-label global-null discovery enrichment, not the actual
-false-discovery fraction. The saved Normal reference p-value is model-dependent.
-Complete-set pairwise correlation is undefined below two features and skipped
-above 10,000. These previously explored cohorts remain exploratory evidence.
-
-Graphs start at absolute phi .70, increasing by .05 only for resource guards;
-retain the 500-million-edge limit and ordinary Leiden convergence, resolution1,
-seed17729. Graphs and Leiden use project-local source and the project interpreter;
-install `requirements.txt` (including Numba and igraph). The sibling Bernoulli-join
-repository/environment is no longer a runtime dependency and remains untouched.
-
-## Running and outputs
-
-```bash
-.venv/bin/python -m experiments.main_comparison --plot-only
-.venv/bin/python -m experiments.join_correlation_filter --threshold 0.8 0.7 0.6 --plot-only
-OPENBLAS_NUM_THREADS=1 .venv/bin/python -m unittest tests.test_experiment
-```
-
-Remove `--plot-only` for scientific execution/resumption. Long jobs must use
-`nohup` and `python -m execution.resources experiments.<name> [arguments]` inside
-a persistent user service with `MemoryMax=200G`, `MemorySwapMax=0`. The supervisor
-forwards arguments, limits native threads to one and saves logs/PIDs/resources
-under `outputs/<experiment>/.cache/logs/`. Default exact-join/Leiden workers are4/1.
-
-`outputs/main_comparison/` contains only the eight requested comparison PNGs;
-`outputs/join_correlation_filter/` contains one pilot PNG. Supporting tables and
-stage references are private in each experiment's `.cache/`. Unfiltered inputs
-live in `cache/inputs/`; expensive reusable stages live in `cache/stages/`.
-Strict signatures include actual stage inputs, settings, kernels and relevant
-software. Incompatible stages receive distinct keys; damaged checkpoints fail.
-The integrated kernels and deterministic component numbering invalidate old graph
-and partition signatures; no historical compatibility bypass is provided.
-Plot styling, standalone documentation and tests do not invalidate scientific
-caches. Edits to fingerprinted scientific functions, including signatures and
-docstrings, receive new keys. Missing results are
-explicit and plotting cannot trigger computation.
-Runs stage tables and figures privately before replacing completed exports.
-Scientific or rendering failures retain prior tables, protocols and figures;
-live status records the failure. Failed first runs keep reusable stages without
-publishing partial reports. Explicit resource-aborted, unsealed graph work can
-be restarted after retaining its small abort manifest; completed stages stay strict.
-Only one scientific experiment may write shared stage caches at a time; another
-run fails clearly rather than racing the active writer. Plot-only needs no run lock.
-
-`experiments.extend_datasets` acquires the eight approved cohorts using pinned
-cMD/ASAP sources, exports unchanged sparse values into `cache/inputs/`, waits for
-active comparison jobs, then runs the expanded main comparison and correlation
-filters `.8 .7`. Downloads, checksums, import protocols and an accession-overlap
-audit stay in `datasets/cMD_downloads/.sources/`. Converters use the installed base R and Arrow
-environments read-only. Launch through `execution.resources`, using
-`--log-directory outputs/main_comparison/.cache/logs/extension`. Existing scientific
-caches are reused only when signatures match. The approved 50-GiB free-disk reserve
-is the shared graph default, with no hidden subprocess override.
-Mann–Whitney shuffles reuse pooled ranks/tie corrections with up to 24
-shared-memory workers, each retaining one native numerical thread. Those kernels
-are part of the ordinary scientific fingerprints and tested against SciPy. Bins
-normalizers are calculated once per fixed feature family and label-group count.
+- **Values.** Supplied raw relative abundances are used unchanged: no normalization, log
+  or square root.
+- **Prevalence.** Keep features detected in at least `max(5, ceil(.05 n))` training samples.
+- **Clustering means.** Cluster membership and means come from the training rows; columns
+  constant in training are dropped after aggregation.
+- **Prediction (CV).** Seed-42 stratified 5-fold CV; K = 1–10 and {10, 20, 50, 75}. The
+  Top-K of the training ranking has no significance cutoff. Scaled, class-balanced L2
+  logistic regression (C = 1), fitted on training rows only.
+- **Discoveries (full data).** Fitted on all samples and never used in CV prediction.
+  MW + BY at 0.10 over the eligible clusters. Bins e-value + e-BH at 0.10 over the full
+  supplied raw-pair catalog, with filtered pairs counted as zero evidence.
+- **Correlation filter.** Greedy |Pearson r| filter in evidence order; discoveries use
+  masked-p BY over the full family, prediction uses the filtered ranking.
+- **Shuffle test.** 999 class-preserving label shuffles, the same for every method of a
+  dataset. p = (1 + #shuffles with ≥ the real discovery count) / 1000. This tests discovery
+  enrichment over the global null. It is not an estimate of the false discovery proportion.
+- **Bernoulli-join.** Exact graph of |φ| ≥ 0.70 between training detection patterns, with
+  weight |φ|. The threshold is raised in steps of 0.05 only if the graph exceeds 500 M
+  edges (Leiden memory). Leiden modularity runs per connected component (resolution 1,
+  seed 17729 + component rank). Features without edges are singletons.

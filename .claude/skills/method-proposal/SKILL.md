@@ -74,9 +74,10 @@ End with: "Approve this proposal, or what should change?" Do not implement in th
 ## After approval
 - Run a quick correctness check first: a unit test or toy case where the answer is known
   (e.g. validity of the e-value under the null on a tiny permuted dataset). Add it to
-  `tests/test_experiment.py` if it guards a guarantee.
+  the test file of its stage (`tests/test_<stage>.py`) if it guards a guarantee.
 - Then run the simulation, then the real data, each through `experiment-step` and each
   logged.
-- Implement in the existing layout: a selector in `methods/selectors/`, wiring in
-  `methods/pipelines.py`, and an experiment definition in `experiments/`. Keep the code
+- Implement in the existing layout: a new option in the module of its stage
+  (`methods/clustering/`, `selection.py`, `statistical_tests.py` or `correction.py`), combined
+  into a `Method` in an experiment definition in `experiments/`. Keep the code
   simple, with docstrings giving array shapes and axes.

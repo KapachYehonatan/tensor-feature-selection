@@ -26,7 +26,7 @@ chain of evidence.
   a spec.
 
 ## Stage 0: context (always)
-Read `docs/research_log.md` and the relevant `outputs/<exp>/.cache/` tables. In 2–4 lines,
+Read `docs/research_log.md` and the relevant `outputs/<exp>/tables/` tables. In 2–4 lines,
 say:
 - what is already known about this question;
 - which baseline numbers exist (with the entry number);
@@ -62,8 +62,8 @@ Reply with only this, then ask "Approve this spec, or what should change?":
 - **Runtime and scale:** an estimate, with what it is based on.
   - About a few minutes: run full-scale directly.
   - About 30 minutes or more: pilot first (which subset), then the full run.
-- **Outputs:** exact files. Figures go in `outputs/<exp>/` and tables in
-  `outputs/<exp>/.cache/`. Nothing else.
+- **Outputs:** exact files. Figures go in `outputs/<exp>/figures/` and tables in
+  `outputs/<exp>/tables/`. Nothing else.
 
 Quick checks needed to write the spec (counts, file shapes, runtime of one stage) are fine.
 Looking at the outcome comparison itself is not.
@@ -76,7 +76,7 @@ Looking at the outcome comparison itself is not.
      otherwise.
   3. Check that the numbers are plausible.
   4. Report the pilot in 3–5 lines and STOP.
-  5. Run the full job with `nohup .venv/bin/python -m execution.resources experiments.<name>`
+  5. Run the full job with `nohup .venv/bin/python -m experiments.run_limited experiments.<name>`
      and report the PID.
 - Reuse caches. Never refit expensive stages just to get around a cache mismatch.
 - If something forces a deviation (a bug, a resource limit, missing data), stop and report

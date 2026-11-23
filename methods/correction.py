@@ -1,48 +1,53 @@
-"""Corrections act on complete tested families, never prediction Top-K subsets."""
-from dataclasses import dataclass
+"""Stage 4: multiple testing correction over a complete hypothesis family.
+
+Every correction maps evidence for the tested features to a boolean discovery
+mask. n_hypotheses is the family size; hypotheses that were not tested (e.g.
+filtered out before testing) count as null evidence (p = 1, e = 0).
+"""
 import numpy as np
 from scipy import stats
 
 
-@dataclass(frozen=True)
-class BY:
-    alpha: float = .10
+def by(p, n_hypotheses=None, alpha=.10):
+    """Benjamini-Yekutieli step-up (FDR control under arbitrary dependence).
 
-    def __post_init__(self):
-        if not 0 < self.alpha < 1:
-            raise ValueError("Invalid BY level")
+    Args:
+        p: P-values of the tested features.
+        n_hypotheses: Family size; defaults to len(p).
+        alpha: Target FDR level.
 
-    def adjust(self, p: np.ndarray) -> np.ndarray:
-        """Adjust every eligible feature's p-value together; return aligned BY q-values."""
-        p = np.asarray(p, dtype=float)
-        if p.ndim != 1 or not np.isfinite(p).all() or np.any((p < 0) | (p > 1)):
-            raise ValueError("Invalid complete p-value family")
-        return stats.false_discovery_control(p, method="by") if len(p) else p.copy()
+    Returns:
+        Boolean discovery mask aligned with p.
+    """
+    p = np.asarray(p, dtype=float)
+    if not len(p):
+        return np.zeros(0, dtype=bool)
+    # Untested hypotheses enter the family with p = 1
+    n_untested = (len(p) if n_hypotheses is None else n_hypotheses) - len(p)
+    q = stats.false_discovery_control(np.r_[p, np.ones(n_untested)], method="by")[:len(p)]
+    return q <= alpha
 
 
-@dataclass(frozen=True)
-class EBH:
-    alpha: float = .10
+def ebh(log_e, n_hypotheses=None, alpha=.10):
+    """e-BH: reject the k largest e-values, with k the largest i such that e_(i) >= n / (alpha i).
 
-    def __post_init__(self):
-        if not 0 < self.alpha < 1:
-            raise ValueError("Invalid e-BH level")
+    Ties never straddle the cutoff (if e_(k+1) = e_(k), rank k+1 passes too), so
+    the discovery set does not depend on tie-breaking.
 
-    def select(self, log_e: np.ndarray, ids: np.ndarray, family_size: int) -> np.ndarray:
-        """Return evidence-array positions passing e-BH, ranked by evidence then ID.
+    Args:
+        log_e: Log e-values of the tested features.
+        n_hypotheses: Family size; defaults to len(log_e).
+        alpha: Target FDR level.
 
-        family_size includes the complete catalog; filtered features contribute
-        zero evidence. Feature IDs break ties, but are not returned positions.
-        """
-        log_e, ids = np.asarray(log_e), np.asarray(ids)
-        if (not np.isscalar(family_size) or not np.isfinite(family_size) or int(family_size) != family_size
-                or family_size < len(ids) or family_size < 0 or log_e.ndim != 1 or ids.shape != log_e.shape
-                or (len(ids) and not np.issubdtype(ids.dtype, np.integer))
-                or len(np.unique(ids)) != len(ids) or np.any(ids < 0) or np.any(ids >= family_size)
-                or np.isnan(log_e).any() or np.isposinf(log_e).any()):
-            raise ValueError("Invalid full-family evidence")
-        order = np.lexsort((ids, -log_e))
-        if not len(order):
-            return order
-        passing = np.flatnonzero(log_e[order] + np.log(np.arange(1, len(order) + 1)) >= np.log(family_size / self.alpha))
-        return order[:int(passing[-1] + 1)] if len(passing) else order[:0]
+    Returns:
+        Boolean discovery mask aligned with log_e.
+    """
+    log_e = np.asarray(log_e, dtype=float)
+    n_hypotheses = len(log_e) if n_hypotheses is None else n_hypotheses
+    # Largest rank k whose k-th largest e-value reaches n / (alpha k)
+    sorted_log_e = np.sort(log_e)[::-1]
+    ranks = np.arange(1, len(log_e) + 1)
+    passing = np.flatnonzero(sorted_log_e + np.log(ranks) >= np.log(n_hypotheses / alpha))
+    if not len(passing):
+        return np.zeros(len(log_e), dtype=bool)
+    return log_e >= sorted_log_e[passing[-1]]

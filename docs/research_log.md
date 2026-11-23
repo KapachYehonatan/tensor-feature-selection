@@ -5,7 +5,7 @@ proposing a new step, and append to it after each experiment (see the `experimen
 skill). The technical protocol lives in `README.md`; this file records the reasoning.
 
 Entries E1–E4 were reconstructed on 2026-11-23 from git history and the saved tables in
-`outputs/*/.cache/`. Their numbers were recomputed from those tables; their questions and
+`outputs/archive/pre_refactor_2026-11/*/tables/`. Their numbers were recomputed from those tables; their questions and
 decisions are inferred and should be corrected where wrong.
 
 ## Current state (2026-11-23)
@@ -51,7 +51,8 @@ decisions are inferred and should be corrected where wrong.
 - Result: Not saved. The tables were deleted in the 2026-10-26 redesign.
 - Conclusion: Unknown from the records.
 - Limitations: The reason for keeping only Bins is not recorded.
-  **TODO (user): add why SHOE, MW→e-BH and Hurdle were dropped.**
+  The reason for dropping SHOE, MW→e-BH and Hurdle was not recorded. On 2026-11-23 they
+  were declared out of scope for the four-stage redesign; they are not in the code.
 - Decision: Keep Bins e-value (zero/low/high bins, λ=1, exact conditional normalization,
   e-BH). Theory notes are recoverable from git:
   - `git show 966614c~1:docs/SHOE_theory.md`
@@ -128,6 +129,34 @@ decisions are inferred and should be corrected where wrong.
   - Fewer discoveries is not shown to mean fewer false discoveries.
 - Decision: None recorded yet.
 
+## 2026-11-23 Refactor into four pipeline stages  [engineering]
+- Change:
+  - Code reorganized as clustering → selection → test → MMC (`methods/`), with one
+    evaluation module per stage (`evaluation/`).
+  - The Bernoulli-join engine was rewritten (exact φ graph in memory, Leiden per component).
+  - The strict code-hash stage cache was replaced by a settings-keyed cache.
+  - Old code: git tag `pre-refactor`. Old results: `outputs/archive/pre_refactor_2026-11/`.
+  - The 96 old Leiden partitions were migrated into `cache/clustering/`.
+- Verification (no scientific change intended):
+  - Downstream, using the migrated labels, these runs match the archive exactly (difference
+    0): main_comparison on HMP_2019 and JoS_2022 (all 4 methods), and join_correlation_filter
+    on QinJ_2012. Discoveries, all 999 shuffle counts, redundancy and AUROC per K all match.
+  - Join graph: identical edge sets and float32 φ to the old engine on JoS_2022 fold_0
+    (269 M edges) and QinJ_2012 fold_0 (724 M edges). Build time fell from 37 to 8.5 min on
+    QinJ, with peak 64 GiB when Leiden is included.
+  - Leiden labels:
+    - JoS_2022 fold_0: identical to the old code rerun on the same graph.
+    - The saved old labels differ from that rerun in 2 of 7,600 components (ARI 0.9993),
+      so the old partitions were not exactly reproducible.
+    - QinJ_2012 fold_0: ARI 0.9993 against the saved labels; the same fallback threshold
+      (0.75), edge count and component count.
+- Changes in reported metrics:
+  - The Normal reference p-value is dropped, as unreliable (open question 3).
+  - `null_any_discovery_rate` = P(≥ 1 discovery) over shuffles is new; it answers open
+    question 2.
+- Decision: The pipeline is the refactored code from now on. Rerun main_comparison and
+  join_correlation_filter in full to regenerate the tables in the new format.
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real
@@ -136,7 +165,8 @@ decisions are inferred and should be corrected where wrong.
    - This is the prerequisite for any "valid" or "more powerful" claim.
 2. **Is MW/BY close to its level under this dependence?** Under the global null the FDR
    equals P(≥1 discovery).
-   - Per-shuffle discovery counts are cached (`cache/stages/<dataset>/full/shuffles/<key>/counts.npy`),
+   - Per-shuffle discovery counts are cached (`cache/stages/<dataset>/full/shuffles/<key>/counts.npy`; the refactored pipeline
+     reports this rate as `null_any_discovery_rate` in `discoveries.csv`),
      so the fraction of shuffles with ≥1 discovery can be checked against 0.10 per method and
      cohort without recomputation.
    - This is cheap and should come first.

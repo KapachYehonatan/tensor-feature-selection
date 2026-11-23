@@ -1,38 +1,21 @@
-"""Explicit Pearson cutoffs on unchanged Bernoulli-join features."""
-import argparse
-import math
-from execution.spec import Experiment
-from methods.pipelines import BernoulliJoin
-from methods.selectors.mann_whitney import MannWhitney
+"""E4: Bernoulli-join with and without a greedy Pearson filter on its clusters."""
+from functools import partial
+
 from datasets.catalog import NEW_DATASETS
+from experiments.runner import Experiment, main
+from methods.clustering import BernoulliJoin
+from methods.correction import by
+from methods.method import Method
+from methods.selection import correlation_filter
+from methods.statistical_tests import mann_whitney
+from reporting.plots import plot_join_filter
 
-
-def experiment(thresholds):
-    return Experiment(
-        name="join_correlation_filter", datasets=("QinJ_2012", "NielsenHB_2014_unique") + NEW_DATASETS,
-        methods=(BernoulliJoin(),) + tuple(BernoulliJoin(
-            selector=MannWhitney(correlation_threshold=t), name=f"Join + filter {t!r}") for t in thresholds),
-        metrics=("prediction", "discoveries", "correlation", "shuffled_fdp"),
-        outputs=("join_correlation_filter_pilot.png",),
-    )
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--threshold", type=float, nargs="+", required=True)
-    parser.add_argument("--plot-only", action="store_true")
-    args = parser.parse_args()
-    if any(not math.isfinite(t) or not 0 < t < 1 for t in args.threshold) or len(set(args.threshold)) != len(args.threshold):
-        parser.error("Thresholds must be finite, unique, and strictly between zero and one")
-    definition = experiment(args.threshold)
-    if args.plot_only:
-        from reporting.comparison import render
-        render(definition)
-    else:
-        from execution.pipeline import run
-        if run(definition):
-            raise SystemExit(1)
-
+THRESHOLDS = (.8, .7)
+METHODS = (Method("Bernoulli-join", BernoulliJoin(), mann_whitney, partial(by, alpha=.10)),) + tuple(
+    Method(f"Join + filter {t}", BernoulliJoin(), mann_whitney, partial(by, alpha=.10),
+           selection=partial(correlation_filter, threshold=t))
+    for t in THRESHOLDS)
+EXPERIMENT = Experiment("join_correlation_filter", ("QinJ_2012", "NielsenHB_2014_unique") + NEW_DATASETS, METHODS)
 
 if __name__ == "__main__":
-    main()
+    main(EXPERIMENT, plot_join_filter)

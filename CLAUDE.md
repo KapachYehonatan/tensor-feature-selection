@@ -16,7 +16,7 @@ permanent choices.
 - Keep CV prediction separate from full-data statistics. Fit filtering, clustering and
   selection on training folds only.
 - Supplied values are raw relative abundances. Changing them is a scientific decision.
-- Python is `.venv/bin/python`. Long jobs run through `python -m execution.resources
+- Python is `.venv/bin/python`. Long jobs run through `python -m experiments.run_limited
   experiments.<name>` with `nohup`; report the PID.
 
 ## How to work: advisor stance
@@ -43,7 +43,7 @@ Act as an experienced thesis advisor: organized, critical, led by scientific rea
   shaped a decision.
 - **Engineering**: refactors, plotting, speed-ups with no scientific change. No spec is
   needed, but the tests must still pass:
-  `OPENBLAS_NUM_THREADS=1 .venv/bin/python -m unittest tests.test_experiment`.
+  `OPENBLAS_NUM_THREADS=1 .venv/bin/python -m unittest discover tests`.
 
 ## Skills
 - `experiment-step`: plan, run, report and log one experiment.
@@ -51,7 +51,12 @@ Act as an experienced thesis advisor: organized, critical, led by scientific rea
 - `method-proposal`: design a new method, from baseline and theory to a ground-truth test.
 
 ## Layout
-Follow the existing layout (`datasets/ methods/ metrics/ execution/ experiments/
-reporting/ outputs/ tests/`), not the global default. Experiments are short Python
-definitions in `experiments/`. Public figures go in `outputs/<exp>/` and supporting tables
-in `outputs/<exp>/.cache/`.
+Follow the existing layout, not the global default. The code follows the four pipeline
+stages: clustering → selection → test → multiple testing correction (see `README.md`).
+- `methods/`: one module per stage (`clustering/`, `selection.py`, `statistical_tests.py`,
+  `correction.py`) and `method.py`, which combines one option per stage into a `Method`.
+- `evaluation/`: one module per evaluated stage.
+- `experiments/`: the runner, the cache, and one short definition file per experiment.
+- `datasets/`, `reporting/`, `tests/` (one test file per stage), `scripts/` (one-off tools).
+Tables go in `outputs/<exp>/tables/` and figures in `outputs/<exp>/figures/`. Results from
+before the refactor are in `outputs/archive/pre_refactor_2026-11/`.
