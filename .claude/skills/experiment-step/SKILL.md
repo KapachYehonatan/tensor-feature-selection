@@ -4,9 +4,9 @@ description: Plan, run, report and log one experiment in the tensor_feature_sele
   as a pre-specified, honestly reported step. Use this whenever the user asks to test, compare,
   evaluate or benchmark something (a method, variant, threshold, dataset, metric or setting),
   asks "does X work / help / beat Y", wants to run or rerun an experiment, or wants a claim for
-  the thesis, even if they don't say "experiment". Also use it for quick exploratory looks, in its
-  short exploratory mode. Do not use it for pure refactors, plotting style or explaining an
-  existing result (use assumption-check for critical review).
+  the thesis, even if they don't say "experiment". Do not use it for quick exploratory looks or
+  brainstorming (use explore), pure refactors, plotting style or explaining an existing result
+  (use assumption-check for critical review).
 ---
 
 # Experiment step
@@ -16,14 +16,9 @@ run → honest report → log entry → stop. This keeps each step judgeable, pr
 unplanned variants (forking paths inflate false positives), and builds the thesis on a written
 chain of evidence.
 
-## Choose the mode first
-- **Experiment** (default): anything whose result could become a claim or drive a decision.
-  Follow all stages.
-- **Exploratory**: a quick look to inform a plan (sparsity of a cohort, runtime of a stage,
-  a distribution). Say "Exploratory:" up front, run it in the scratchpad, make no claims,
-  and skip the spec. If it changes what we do next, add a one-line `[exploratory]` entry to
-  the log. If an exploratory look starts to answer the scientific question, stop and write
-  a spec.
+## When to use
+Use it for anything whose result could become a claim or drive a final decision, and follow
+all stages. Quick looks and brainstorming belong to the `explore` skill.
 
 ## Stage 0: context (always)
 Read `docs/research_log.md` and the relevant `outputs/<exp>/tables/` tables. In 2–4 lines,
@@ -83,6 +78,8 @@ Looking at the outcome comparison itself is not.
   it. Do not silently swap in another test, metric or subset. New ideas that come up while
   running are noted as possible next steps, not run.
 - Before a major code change, run the unit tests or a toy case first.
+- The code that produces the result lives in the repo (`experiments/` or `scripts/`), not
+  in the scratchpad, so the log entry stays reproducible.
 
 ## Stage 3: report (fixed template)
 **E<n> result: <short title>**

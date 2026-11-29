@@ -1,9 +1,10 @@
 ---
 name: method-proposal
-description: Design a new feature-selection or multiple-testing method (or a substantial variant) for
-  the tensor_feature_selection thesis, from motivation and baselines through a formal definition,
-  assumptions and guarantees, to a ground-truth test plan. Use this whenever the user proposes or
-  asks for a new method, statistic, e-value, clustering/aggregation scheme or correction ("what if
+description: Design a new method (or a substantial variant) for any stage of the
+  tensor_feature_selection thesis (clustering, aggregation, selection, test or correction), from
+  motivation and baselines through a formal definition, assumptions and guarantees, to a
+  ground-truth test plan. Use this whenever the user proposes or asks for a new method,
+  algorithm, statistic, e-value, clustering/aggregation scheme or correction ("what if
   we ...", "I have an idea for ...", "can we design ...", "how should we handle dependence ..."),
   even if they don't call it a proposal. Do not use it for tuning an existing setting (that is
   experiment-step).
@@ -25,18 +26,21 @@ Before writing, read `docs/research_log.md` and the code of the closest existing
    e.g. "Gene-collapsed discoveries are highly redundant: median |corr| 0.404 (E3)". If the
    problem is not documented yet, the first step is an `experiment-step` that documents it.
 
-2. **Baseline first:** the simplest existing or standard method that might already solve
-   the problem. Candidates include collapsed MW/BY, the join filter, BH vs BY, Lasso or
-   stability selection, and knockoffs (sibling repo `../Microbiome_Knockoffs`).
+2. **Baseline first:** the simplest existing or standard method in the same stage that might
+   already solve the problem: a collapse or the Bernoulli-join for clustering, Lasso,
+   stability selection or knockoffs (`../Microbiome_Knockoffs`) for selection, collapsed
+   MW/BY for testing, BH vs BY for correction. Check `docs/references.md` for published
+   methods that do the same.
    - Give its current number, or how to get it cheaply.
    - If the baseline already solves the problem, say so and stop.
 
-3. **Definition:** in LaTeX, written as follows:
-   - the data model and what a "null feature" means;
-   - $H_0$ per feature, or per group or cluster;
-   - the statistic, or the e-value / p-value;
-   - the selection rule;
-   - the error rate targeted (FDR, FWER, or prediction only).
+3. **Definition:** in LaTeX, in the notation of `docs/stages/notation.md`:
+   - the input and output in its stage (e.g. features → partition, cluster features →
+     ranked list, statistics → rejections);
+   - the objective, rule or statistic that defines it, and each parameter with its value;
+   - whether it uses $y$ (stages 1 and 2 normally must not);
+   - if it makes an inferential claim: $H_0$ per feature, group or cluster, and the error
+     rate targeted (FDR, FWER, or prediction only).
 
    Put display equations on their own lines, with blank lines around them and outside
    lists. Use only simple commands (`\frac`, `\sum`, `\hat`, `\left( \right)`, `\mathrm`).
@@ -47,19 +51,21 @@ Before writing, read `docs/research_log.md` and the code of the closest existing
      (bacterium, gene) dependence, confounding);
    - what breaks if it fails.
 
-5. **Guarantee:** what is provable (e.g. FDR ≤ q under arbitrary dependence via e-BH),
-   with a proof sketch or a citation. If nothing is provable, say "empirical only"; the
-   simulation then carries all the weight.
+5. **Guarantee:** any property that is known or derivable, e.g. FDR ≤ q under arbitrary
+   dependence via e-BH, nested levels, or a merge loss that bounds the exact one. Give a
+   short argument or a citation. If nothing is provable, say "empirical only"; the
+   ground-truth test then carries all the weight.
 
-6. **Complexity:** time and memory, given p ≈ 10^5–10^6 sparse pairs. It must never need the
-   dense tensor or a full p × p matrix.
+6. **Complexity:** time and memory, given d ≈ 10^5–10^6 sparse features. It must never need
+   the dense tensor or a full d × d matrix.
 
-7. **Ground-truth test plan:** semi-synthetic simulation before real data.
-   - Keep the real X of 1–2 cohorts, to preserve their sparsity and dependence.
-   - Plant the label signal on known features or clusters, at several signal strengths, plus
-     one global-null setting.
-   - Metrics: empirical FDR and power (TPR), with SE over replicates, and the number of
-     replicates.
+7. **Ground-truth test plan:** a small-scale test where the right answer is known, before
+   real data.
+   - Prefer semi-synthetic data: keep the real X of 1–2 cohorts (their sparsity and
+     dependence) and plant the known structure (clusters or signal features) at several
+     strengths, plus one null setting.
+   - Metrics: the stage's metrics from its stage doc (for inference: empirical FDR and power,
+     with SE over replicates), and the number of replicates.
    - Compare against the baseline(s) from step 2.
    - If no simulator exists yet, building it is its own `experiment-step`, run first.
 
