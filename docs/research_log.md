@@ -8,7 +8,19 @@ Entries E1–E4 were reconstructed on 2026-11-23 from git history and the saved 
 `outputs/archive/pre_refactor_2026-11/*/tables/`. Their numbers were recomputed from those tables; their questions and
 decisions are inferred and should be corrected where wrong.
 
-## Current state (2026-11-23)
+## Current state (2026-11-29)
+- **Pipeline:** four stages, clustering → selection → test → correction (refactor of
+  2026-11-23). Stage 1 (clustering) is the current focus; stages 2–4 have no stage doc yet.
+- **Stage 1 procedures** (E5 decision, E7b; see `docs/stages/1_clustering.md`): Identity,
+  Bacteria collapse, Gene collapse, Bernoulli-join, Bernoulli-join - bacteria, Block
+  co-clustering, Ward ρ² - bacteria and PC1 ρ² - bacteria (levels |ρ| 0.5 / 0.7 / 0.9),
+  Random control. Aggregations: mean, medoid, detected fraction.
+- **Stage 1 metrics:** redundancy reduction (RR, from λ), fidelity, compression, genus
+  purity, GO lift. RR and fidelity are threshold-free and compare across cohorts.
+- **Stage 1 status:** the 16-cohort run (E6) with all 9 procedures finished on 2026-11-26.
+  Results are not analysed yet, by choice: the method list is still exploratory.
+
+The rest of this section describes the pre-refactor comparison (E1–E4):
 - **Data:** 16 cMD/ASAP cohorts, binary disease-vs-control. Features are (bacterium, gene)
   pairs, roughly 0.1–2.3M raw pairs per cohort, with n ≈ 65–1,800 participants. Values are
   raw relative abundances.
@@ -157,6 +169,234 @@ decisions are inferred and should be corrected where wrong.
 - Decision: The pipeline is the refactored code from now on. Rerun main_comparison and
   join_correlation_filter in full to regenerate the tables in the new format.
 
+## 2026-11-23 → 2026-11-24 E5: Stage 1 clustering exploration, JoS_2022 pilot  [exploratory]
+- Question: Which clustering procedures and aggregations reduce the dependence between
+  tested features while staying faithful to their members and biologically coherent?
+  Label-free, so it makes no claims and creates no forking paths on y.
+- Pilot: 11 procedures, 22 partitions and 5 aggregations on JoS_2022, full data, scored by
+  6 metric groups (about 45 columns). Archived in `outputs/archive/clustering_pilot_2026-11-23/`.
+- Findings (mean aggregation unless stated):
+  - **The dependence is within genomes.** 89% of the 305M |φ| ≥ 0.7 edges join two genes of
+    the same bacterium. The same gene in different bacteria is almost never co-detected:
+    the gene-constrained join found only 30k edges.
+  - **Gene-axis procedures do not reduce redundancy.** Gene collapse, taxonomy × gene and
+    the gene-constrained join leave the median max |Spearman| to another cluster at the raw
+    level (0.90).
+  - **The bacterium-constrained join matches the Bernoulli-join.**
+    - Bacterium-constrained: compression 0.19, redundancy median 0.61, representativeness
+      0.65, GO Jaccard 0.20.
+    - Bernoulli-join: 0.18, 0.60, 0.63, 0.21.
+    - The constrained join is pure in bacterium; the Bernoulli-join is only 45% genus-pure.
+  - **Leiden matters for representativeness, not redundancy.** φ components at 0.7 give the
+    same redundancy, but one component holds 257k features (representativeness 0.39).
+  - **Taxonomic collapses** (63–277 clusters) have the lowest redundancy (0.35–0.41) but poor
+    representativeness (0.21–0.60) and GO coherence near random (0.06 vs 0.05).
+  - **Aggregations.** Maximum is the worst; the first principal component equals the mean.
+    The medoid has the highest representativeness, but it was sampled in large clusters.
+- Decisions (2026-11-24, with the user):
+  - **Five metrics** replace the 45 columns:
+    - compression m / p;
+    - redundancy, the mean number of cluster features with |Spearman| ≥ 0.7;
+    - fidelity, the mean |Spearman| between each member and its cluster feature;
+    - genus purity;
+    - GO lift, GO coherence over a size-matched random partition.
+  - **Exact computation.** Redundancy, fidelity and the medoid are exact. A raw Spearman
+    graph cached once per cohort is reused for all singleton pairs, and the φ graph for
+    detected-fraction singletons. Only GO lift keeps sampling (50 pairs per cluster),
+    because its error is about ±0.003.
+  - **Medoid kept in fidelity.** Its self term weighs only about 2% of the members.
+  - **Dropped procedures:**
+    - taxonomy hierarchy (bacteria collapse is its species level);
+    - taxonomy × gene hierarchy;
+    - gene-constrained join;
+    - φ components;
+    - the standalone Bernoulli-join (it is hierarchical join level 0);
+    - block co-clustering levels 0.7 and 0.5.
+  - **Dropped aggregations:** maximum and first principal component.
+  - **Remaining:** identity, bacteria collapse, gene collapse, hierarchical join
+    (0.7/0.8/0.9), bacterium join, and block co-clustering (0.3); each with mean, detected
+    fraction and medoid.
+- Next: rescore JoS_2022 with the five metrics, then QinJ_2012.
+
+## 2026-11-24 → 2026-11-25 E5 (cont.): threshold-free metrics and GO lift checks  [exploratory]
+- Question: Can redundancy and fidelity drop the fixed 0.7 threshold, and is GO lift stable?
+  Definitions are in `docs/stages/1_clustering.md`; the analysis is in
+  `notebooks/01_clustering_metric_validation.ipynb`.
+- **λ and fidelity (proposed, not yet in code).**
+  - λ is the mean of (n − 1)ρ² over pairs of cluster features (1 = chance). It is exact through
+    the n × n Gram matrix, so it needs no threshold, sampling or pair graph.
+  - Fidelity is the mean ρ² of each feature with its own cluster feature, singletons included.
+  - On JoS_2022, λ ranks the partitions exactly as the thresholded mean degree did.
+  - **Synthetic blocks.** Both metrics behave as expected:
+    - the null gives λ = 1;
+    - the oracle partition is best;
+    - both are monotone under label corruption;
+    - λ catches under-merging and fidelity catches over-merging.
+  - **Two scale caveats.** λ − 1 grows with n and shrinks with the number of independent
+    units, so raw λ is compared only within a dataset.
+  - **One failure.** Under a strong global factor (γ = 0.3), averaging amplifies the shared
+    factor, and the oracle scores worse than Identity. Projecting out the top principal
+    components is the open fix to test.
+- **Genus purity stays members-only.** With singletons counted as pure it equals
+  s + (1 − s) × purity, where s is the singleton share. Gene collapse would then pass
+  Hierarchical join L0 (0.77 vs 0.53) only because it merges less.
+- **GO lift changes (decision, implemented 2026-11-25).**
+  - **No UniRef50 fallback.** Annotated features drop from 66% to 61%. Lift rises by 1–5%,
+    within noise, and the order is unchanged. The fallback adds generic, inherited terms.
+  - **Null from 10⁶ random feature pairs,** once per dataset, instead of one size-matched random
+    partition.
+    - The random-partition null varied by 3% between seeds, whatever the number of pairs
+      (50, 200 or 1,000), because most clusters hold only 1–3 possible pairs.
+    - The pair-sample null has the same mean (0.0486) and varies by 0.26%.
+    - The four best partitions (Hierarchical join L0 4.21, Bacterium join 4.14, Block
+      co-clustering 4.10, Hierarchical join L1 3.95) are now separable; before, all four were
+      within noise.
+    - The earlier "±0.003" error estimate was wrong.
+  - **200 pairs per cluster** instead of 50.
+
+## 2026-11-25 E5 (cont.): final stage 1 methods and metrics for the main run  [decision]
+- **Method list (with the user).**
+  - Kept: Identity, Bacteria collapse, Gene collapse, Bernoulli-join (t = 0.7) and Block
+    co-clustering.
+  - Renamed: Bacterium join → "Bernoulli-join - bacteria". The class is still `BacteriumJoin`,
+    so its cache stays valid.
+  - Removed: the Hierarchical join. Only its level 0 (the Bernoulli-join) is kept, and the
+    class is deleted.
+  - Added: Random control, the Bernoulli-join labels shuffled across features (seed 42). It
+    has the same cluster sizes and random members.
+- **Metrics in code.**
+  - λ and fidelity (ρ², singletons included) replace the thresholded redundancy and
+    member-only |ρ| fidelity.
+  - The Spearman pair graph and the degree table are no longer built.
+  - λ ships with the global-factor caveat (S6). It is compared within one dataset only; the
+    top-PC projection fix is open.
+- **Ideas checked and not adopted** (exploratory, JoS_2022, full data):
+  - **HSIC** (Gaussian kernel on ranks) instead of Spearman, on 10⁵ random and 10⁵
+    same-bacterium pairs. At α = 0.001, HSIC-only dependence was 1.1% of random and 0.6%
+    of same-bacterium pairs, and weak (median ρ² 0.03, CKA 0.04). Spearman-only was 2.0%
+    and 38%. Only 553 of the 305M |φ| ≥ 0.7 edges are negative. Dropped: rank
+    correlation captures the dependence that matters.
+  - **Latent rank per bacterium.** Effective dimension (participation ratio of the Gram
+    eigenvalues) of one bacterium's gene features: median 2.3 (10–90%: 1.3–6.0), against 67
+    for size-matched random feature sets. The top axis carries 66% of the variance. Reading:
+    the dependence is low-rank within genomes, plausibly species presence plus a few
+    strains. A per-bacterium NMF "strain partition" was proposed and parked.
+  - **Bernoulli-join singletons.** 92k of the 101k clusters (91.5%) are singletons, holding
+    16% of the features; 1,130 clusters of size ≥ 10 hold 80%. Their median prevalence
+    (0.19) is not low. Their best ρ² with any non-singleton cluster feature has median 0.25
+    (|ρ| ≈ 0.5); 5% reach 0.5. So coarsening the communities cannot bring m below about
+    92k. Attaching singletons to the nearest cluster (threshold on ρ²) was proposed and
+    parked.
+
+## 2026-11-25 → 2026-11-26 E6: stage 1 on all 16 cohorts  [exploratory]
+- Run: `experiments/clustering_comparison.py`, the 7 procedures × 3 aggregations of the E5
+  decision, five metrics on the full data of every cohort. It took 5.1 h, with no errors.
+  Launched without a pre-specified decision rule, at the user's request.
+- Checks: every cohort has 19 rows; Random control GO lift 0.94–1.07, genus purity ≤ 0.006;
+  Identity fidelity 1. Raw-feature λ ranges from 1.62 to 6.36 across cohorts, so raw λ is
+  not comparable between them.
+- **Metric decision (with the user, 2026-11-26).** Redundancy is now reported as the
+  **redundancy reduction** RR = 1 − (λ − 1)/(λ_Identity − 1): the share of the cohort's raw
+  excess squared correlation that the clustering removes. The n − 1 scale cancels, so it
+  compares across cohorts. The E5 and E6 tables got the column from their saved λ, with no rerun.
+- A decision rule was agreed: dominance in RR (by ≥ 0.05) and fidelity (by ≥ 0.02) in at least
+  12 of 16 cohorts. The analysis is not done yet: the method list is still growing, so E6
+  stays exploratory and makes no claims.
+
+## 2026-11-26 E7: Ward on squared correlations vs ClustOfVar-like variants, small scale  [experiment]
+- Question: on one bacterium's features, does the ClustOfVar (CLV) criterion (merge loss of
+  the top eigenvalue μ1) give different partitions from Ward on squared correlations (W)?
+  And is a scalable CLV shortcut faithful to exact CLV (C0)?
+- Spec:
+  - Changed: the algorithm. W; C0 (brute force); CA (the W tree cut by CLV loss); CB (CLV
+    greedy over the 10 nearest neighbours, each cluster summarized by PC1, with the merge
+    loss as an upper bound); CB_all (CB over all pairs, a diagnostic).
+  - Fixed: Spearman ranks; levels calibrated so that two single features merge iff
+    |ρ| ≥ 0.5, 0.7 or 0.9; mean and medoid aggregation.
+  - Comparisons: at the calibrated levels, and at C0's number of clusters.
+  - Data: synthetic sets of about 340 features (S1 base, S2 sign flips, S3 nested,
+    S4 null; 5 seeds), and JoS_2022 bacteria with 360, 467 and 848 features.
+  - Decision rule: "agree" means ARI ≥ 0.9, |Δ fidelity| ≤ 0.01 (mean and medoid) and
+    |Δ compression| ≤ 0.02, at every level.
+  - Code: a prototype, `scripts/ward_variants.py` (copied from the scratchpad on
+    2026-11-29, unchanged). Outputs in `outputs/ward_variants/`.
+- Result:
+  - **Checks:** all four correctness checks passed before the run (CB with exact eigenvalues
+    reproduces C0; the upper bound holds; the cut calibration is right; every variant
+    ignores sign).
+  - **Shortcuts vs C0, calibrated levels:** CA agrees in 18 of 21 cells, CB in 18 of 21 and
+    CB_all in 21 of 21. Every failure is on the real 360- and 848-feature bacteria at
+    |ρ| 0.5 or 0.7, with ARI 0.82–0.85.
+  - **W vs C0 at matched m:** W agrees in 18 of 21 cells. It fails on the real bacteria at
+    |ρ| 0.5 and 0.7, with ARI 0.82–0.90. Fidelity stays within 0.006, and the redundancy
+    reduction is up to 0.08 lower for W.
+  - **Synthetic data barely discriminated.** At r = 0.7 almost nothing merges at the 0.7 and
+    0.9 levels (C0 compression 0.86–1.0), and S4 is all singletons at every level. At the 0.5
+    level all variants recover the blocks similarly: ARI with the truth 0.56 for C0 vs 0.52
+    for W on S1, and 0.60 vs 0.55 on S3.
+  - **S2:** sign flips cut mean-aggregation fidelity (0.72 → 0.59) but not medoid fidelity
+    (0.62 → 0.64), as expected. On the real bacteria, 0% of the pairs with |ρ| ≥ 0.5 are
+    negative.
+  - **Runtime at 20k features:** W about 11.6 s for one tree (the logged 34.8 s built it three
+    times, a timing bug), with a 2.2 GB peak; CA 12.2 s including the tree; CB 7.5 s, 1.3 GB.
+    C0 takes 1–5 s at d ≤ 848.
+  - **Within one bacterium the redundancy reduction is small or negative** (−0.07 to 0.28 for
+    C0). The bacterium's shared presence factor plays the role of the S6 global factor.
+- Conclusion (by the rule):
+  - Neither shortcut agrees with exact CLV, so there is no CLV procedure for now.
+  - CLV's partitions differ from W's on real bacteria, but with nearly equal fidelity, so
+    they are different clusters rather than better ones.
+  - The diagnostic CB_all agrees everywhere: the PC1 summary is faithful, and CB's failure
+    comes from restricting candidates to 10 neighbours.
+- Limitations:
+  - The synthetic setting (r = 0.7) was too weak to separate the variants, so the evidence
+    rests on 3 real bacteria of one cohort.
+  - ARI ≥ 0.9 is strict when several partitions are nearly equivalent.
+  - Within-bacterium redundancy reduction is dominated by the presence factor.
+- Decision (user): test CB with wider candidate sets first (E7b).
+
+## 2026-11-26 E7b: scaled ClustOfVar with wider candidate sets  [experiment]
+- Question: which candidate set makes CB agree with exact CLV (C0), while staying feasible on
+  an 85k-feature bacterium?
+- Spec:
+  - Changed: CB's candidate set. k nearest neighbours by ρ², with k = 10, 25, 50, 100; or all
+    pairs with |ρ| ≥ 0.4 or 0.3.
+  - Fixed: the data, levels and agreement rule of E7.
+  - Decision rule, fixed before running: take the smallest set that agrees with C0 in all 21
+    cells and needs ≤ 30 min and ≤ 100 GB when extrapolated from a 20k slice to 85k.
+  - Code: `scripts/ward_variants_cb.py` (copied from the scratchpad on 2026-11-29, unchanged). Tables: `outputs/ward_variants/tables/candidates*.csv`.
+- Result:
+  - **Agreement (cells out of 21):** k = 10: 18; k = 25: 20; k = 50: 21; k = 100: 21;
+    |ρ| ≥ 0.4: 21; |ρ| ≥ 0.3: 21.
+  - **Worst real-bacterium ARI with C0:** 0.82 at k = 10, 0.89 at k = 25, 0.97 at k = 50.
+  - **Cost on the 20k slice:**
+    - k = 50: 0.8M candidate pairs, 24 s, 1.4 GB peak. Extrapolated to 85k with quadratic
+      growth: about 7 min and about 6 GB.
+    - k = 100: 53 s, 1.6 GB.
+    - The threshold sets already have 110–145M pairs at 20k (d² growth), so they are not
+      feasible in this implementation.
+- Conclusion: **CB with 50 nearest neighbours** is the scalable ClustOfVar procedure. Since W
+  disagreed with C0 in E7, both W and CB (k = 50) are implemented.
+- Limitations:
+  - Agreement is shown on 3 real bacteria of up to 848 features. Whether 50 neighbours
+    suffice in 85k-feature bacteria is not tested; only the cost is extrapolated.
+  - The runtime extrapolation assumes quadratic growth; the measured growth was below that.
+- Decision (user, 2026-11-26): implement both as stage 1 procedures,
+  `SquaredWard` ("Ward ρ² - bacteria") and `LatentComponentJoin` ("Latent component -
+  bacteria", 50 neighbours; display name changed to "PC1 ρ² - bacteria" on 2026-11-29), in `methods/clustering/agglomerative.py`, with levels at
+  |ρ| 0.5 / 0.7 / 0.9. Both are added to the E6 procedure list.
+- Pilot (JoS_2022, 2026-11-26):
+  - **Fit times** for all bacteria: Ward 2.6 min, latent component 8.5 min. The whole cohort
+    run took 17 min, and the existing rows were unchanged (difference ≤ 2·10⁻¹⁶).
+  - **Largest bacterium (53k features):**
+    - Ward: 1.6 min, 22.7 GB peak; identical to the cache and to the E7 prototype.
+    - Latent component: 1.7 min, 4.4 GB; identical to the cache, but differs slightly from
+      the prototype.
+  - **The latent-component difference is rounding-level tie-breaking.** Re-normalizing the unit
+    vectors (a change of about 10⁻¹⁶) changes the partitions by ARI 0.9997 at |ρ| 0.5 and by
+    less than 10⁻⁴ at 0.7 and 0.9. The method is deterministic but not bit-stable under rounding.
+  - The 16-cohort E6 rerun was launched with both procedures.
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real
@@ -176,3 +416,9 @@ decisions are inferred and should be corrected where wrong.
    on per-cohort differences), not means alone.
 5. **KarlssonFH_2013 and YeZ_2018** have no discoveries under any method. It is unclear
    whether that reflects no signal or low power.
+6. **Stage 1, parked** (not ranked among themselves):
+   - The E6 dominance analysis (rule agreed in E6), once the method list is final.
+   - Coarser levels for Ward ρ² and PC1 ρ² (|ρ| 0.4 / 0.3): feasibility and cost.
+   - The λ global-factor caveat (S6): the top-PC projection fix.
+   - Per-bacterium NMF "strain partition" (E5 latent-rank check).
+   - Attaching Bernoulli-join singletons to the nearest cluster (E5).

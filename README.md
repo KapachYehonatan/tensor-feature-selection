@@ -10,7 +10,7 @@ Methods should generalize beyond these datasets.
 | Stage | Question | Code | Current options |
 |---|---|---|---|
 | 0. Preprocessing | Which features are observed often enough? | `methods/preprocessing.py` | prevalence filter |
-| 1. Clustering | How do we reduce the dimension, and how is a cluster turned into one feature? | `methods/clustering/` | partitions: `Identity`, `AxisCollapse`, `TaxonomyHierarchy`, `TaxonomyGeneHierarchy`, `BernoulliJoin`, `ConstrainedJoin`, `HierarchicalJoin`, `PhiComponents`, `BlockCoClustering`; aggregations: `mean`, `detected_fraction`, `maximum`, `first_component`, `medoid` |
+| 1. Clustering | How do we reduce the dimension, and how is a cluster turned into one feature? | `methods/clustering/` | partitions: `Identity`, `AxisCollapse`, `BernoulliJoin`, `BacteriumJoin`, `BlockCoClustering`, `SquaredWard`, `LatentComponentJoin`, `RandomControl`; aggregations: `mean`, `detected_fraction`, `medoid` |
 | 2. Selection | In what order, and which features, do we select? | `methods/selection.py` | `flat`, `correlation_filter` |
 | 3. Test | What is the evidence of association with the target? | `methods/statistical_tests.py` | `mann_whitney` (p), `bins_evalue` (e) |
 | 4. MMC | Which features are discoveries under multiple testing? | `methods/correction.py` | `by`, `ebh` |
@@ -18,9 +18,9 @@ Methods should generalize beyond these datasets.
 Stage 1 clusterings return nested partitions (features × levels, coarse to fine) and may
 use a `FeatureContext`: the (bacterium, gene) axes, the taxonomy and a cached φ graph.
 Annotations come from `datasets/annotations.py`: the taxonomy from the MetaPhlAn database
-and GO terms from the HUMAnN UniRef90 maps (with a UniRef50 fallback). All stage 1
-fitting is label-free. `experiments/clustering_exploration.py` scores every procedure,
-level and aggregation (E5).
+and GO terms from the direct HUMAnN UniRef90 map. All stage 1
+fitting is label-free. `experiments/clustering_exploration.py` scores every procedure
+and aggregation (E5); methods and metrics are defined in `docs/stages/1_clustering.md`.
 
 A method picks one option per stage (`methods/method.py`), and optionally an
 aggregation and a level:
@@ -46,7 +46,7 @@ Data passed between stages:
 
 | Stage | Module | Metrics |
 |---|---|---|
-| 1. Clustering | `clustering.py` | M1 compression; M2 captured dependence; M3 residual redundancy; M4 representativeness; M5 taxonomic and M6 GO coherence (against a size-matched random partition) |
+| 1. Clustering | `clustering.py` | compression; redundancy reduction (share of the raw features' excess λ − 1 removed, where λ = mean (n − 1)ρ² over pairs, 1 = chance); fidelity (mean ρ² of every feature with its cluster feature, singletons included); genus purity; GO lift (against random feature pairs) |
 | 2. Selection | `selection.py` | CV Top-K AUROC (fold mean, SD, pooled OOF); redundancy of the Top-K |
 | 3. Test | (to be defined) | |
 | 4. MMC | `correction.py` | discoveries; their redundancy; shuffle p-value; global-null rate of ≥ 1 discovery |
@@ -65,7 +65,7 @@ scripts/       one-off utilities (extract_old_partitions.py)
 tests/         one test file per stage, plus datasets and an end-to-end toy run
 outputs/       <experiment>/tables/*.csv and <experiment>/figures/*.png (git-ignored)
                archive/pre_refactor_2026-11/: results of E3 and E4 before the refactor
-cache/         inputs/ (exported cohorts), clustering/ and shuffles/ (git-ignored)
+cache/         inputs/ (exported cohorts), clustering/, graphs/ and shuffles/ (git-ignored)
 ```
 
 ## Running
@@ -77,13 +77,15 @@ nohup .venv/bin/python -m experiments.run_limited experiments.main_comparison > 
 ```
 
 `run_limited` runs the experiment in a systemd scope with `MemoryMax=200G` and no swap,
-with one native thread per math library, and logs to `outputs/<experiment>/logs/`.
+and logs to `outputs/<experiment>/logs/`. Every step uses `Experiment.workers` threads
+(default 24, or `--workers N`); datasets run one after the other.
 An experiment writes all its tables after each dataset:
 `clustering.csv`, `predictions.csv.gz`, `prediction_summary.csv`, `topk_redundancy.csv` and
 `discoveries.csv`.
 
-**Cache.** Only the expensive results are cached: Bernoulli-join labels
-(`cache/clustering/<dataset>/<scope>/`) and shuffled discovery counts
+**Cache.** Only the expensive results are cached: join labels
+(`cache/clustering/<dataset>/<scope>/`), the exact φ graphs at 0.7
+(`cache/graphs/<dataset>/<scope>/`) and shuffled discovery counts
 (`cache/shuffles/<dataset>/full/`). Each folder is keyed by a hash of its settings
 (`settings.json`), the training rows and the prevalence settings, **not by code**:
 delete the matching folder after changing a method's code. The pre-refactor stage cache

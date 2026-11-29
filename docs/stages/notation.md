@@ -1,0 +1,29 @@
+# Notation (shared by all stage docs)
+
+## Data
+- Samples $i = 1, \dots, n$, with binary target $y_i \in \{0, 1\}$ (control, disease).
+- Features $j = 1, \dots, d$: the (bacterium, gene) cells kept by the prevalence filter. A
+  feature has bacterium $b(j)$ and gene $g(j)$, a UniRef90 family.
+- $x_j \in \mathbb{R}^n$: the raw relative abundance of feature $j$ in every sample, used unchanged.
+- $\delta_j \in \{0, 1\}^n$: its detections, $\delta_{ij} = 1$ if $x_{ij} > 0$.
+- Prevalence filter: keep feature $j$ if $\sum_i \delta_{ij} \ge \max\left( 5, \lceil 0.05 n \rceil \right)$.
+- $p$ is reserved for p-values and probabilities, never for the number of features.
+
+## Partitions and cluster features
+- A partition assigns every feature to a cluster $c(j) \in \{1, \dots, m\}$. Cluster $C_k$ is
+  the set of features with $c(j) = k$; it is a singleton if $|C_k| = 1$.
+- $z_k \in \mathbb{R}^n$: the cluster feature that represents $C_k$ in the later stages. It
+  is produced by an aggregation.
+- A partition with several levels is nested: each cluster of a finer level lies inside
+  one cluster of the level above it.
+
+## Correlations
+- $\rho(u, v)$: Spearman correlation, the Pearson correlation of average ranks (ties share
+  their mean rank).
+- $\phi(u, v)$: phi coefficient, the Pearson correlation of two binary vectors. On 0/1
+  vectors it equals Spearman.
+- $\rho_{kl} = \rho(z_k, z_l)$: the correlation between two cluster features.
+
+## Fitting rule
+Stages 1 and 2 never use $y$, except where a stage doc says so. Everything is fitted on the
+training rows of a fold, or on all samples in the full-data scope.
