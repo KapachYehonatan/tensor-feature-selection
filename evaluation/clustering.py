@@ -1,20 +1,20 @@
 """Stage 1 evaluation: label-free metrics of a partition and of its aggregated features.
 
-M1 compression, M2 captured dependence, M3 residual redundancy, M4 representativeness,
-M5 taxonomic coherence, M6 GO coherence. M5 and M6 are compared with a random
-partition of the same features with the same cluster sizes.
+Five metrics: compression, redundancy reduction (the share of the raw features' excess
+redundancy λ - 1 that clustering removes; λ is the mean (n - 1) rho^2 over pairs, 1 = chance), fidelity (mean rho^2 of every feature with its own cluster feature), genus
+purity and GO lift (GO coherence against random feature pairs). Spearman correlations
+rho are dot products of standardized ranks divided by the number of samples.
+Definitions: docs/stages/1_clustering.md.
 """
 import numpy as np
-from scipy import sparse
 
-from methods.clustering.aggregation import cluster_members, standardized_ranks
+from methods.clustering.aggregation import cluster_members
 
 SEED = 42
-TAXONOMY_RANKS = ("species", "genus", "family", "order", "class", "phylum")
 
 
 def cluster_summary(labels, info):
-    """M1: size and shape of a partition.
+    """Size and shape of a partition (for the main pipeline's clustering table).
 
     Args:
         labels: Cluster label per feature.
@@ -32,137 +32,141 @@ def cluster_summary(labels, info):
                 size_q99=quantiles[2], size_max=int(sizes.max()), **scalars)
 
 
-def captured_dependence(labels, graph, threshold):
-    """M2: share of the strong-dependence edges (|phi| >= threshold) that fall inside a cluster.
+def inflation(ranks):
+    """Redundancy λ: mean (n - 1) rho^2 over all pairs of columns (1 = independent by chance).
+
+    Exact through the n × n Gram matrix G = R R': the sum of rho^2 over all ordered pairs,
+    self-pairs included, is ||G||_F^2 / n^2, and each self-pair adds exactly 1.
 
     Args:
-        labels: Cluster label per feature.
-        graph: (i, j, phi) exact phi edges.
-        threshold: Minimum |phi| of the edges counted.
+        ranks: Samples × cluster features standardized ranks (constant columns removed).
 
     Returns:
-        Captured share (NaN if there is no such edge).
+        λ (NaN with fewer than two columns).
     """
-    i, j, phi = graph
-    strong = np.abs(phi) >= np.float32(threshold)
-    if not strong.any():
+    n, m = ranks.shape
+    if m < 2:
         return np.nan
-    return float(np.mean(labels[i[strong]] == labels[j[strong]]))
+    gram = ranks @ ranks.T
+    pair_sum = (np.sum(gram ** 2) / n ** 2 - m) / 2  # sum of rho^2 over pairs k < l
+    return float(2 * (n - 1) * pair_sum / (m * (m - 1)))
 
 
-def residual_redundancy(Z, n_draws=1000, block=10_000):
-    """M3: for sampled cluster features, the largest |Spearman| with any other cluster feature.
+def redundancy_reduction(cluster_lambda, raw_lambda):
+    """Share of the raw features' excess redundancy that the cluster features remove.
+
+    1 = cluster features at chance level, 0 = no reduction, < 0 = more redundant than the raw
+    features. The n - 1 scale of λ cancels, so values compare across datasets.
 
     Args:
-        Z: Samples × clusters matrix.
-        n_draws: Number of sampled clusters (seed 42).
-        block: Columns per matrix product.
+        cluster_lambda: λ of the cluster features.
+        raw_lambda: λ of the raw features of the same dataset (Identity).
 
     Returns:
-        Dict with the median of the maxima and the shares at or above 0.7 and 0.9.
+        1 - (cluster_lambda - 1) / (raw_lambda - 1).
     """
-    Z = sparse.csc_matrix(Z)
-    varies = np.flatnonzero(Z.max(axis=0).toarray().ravel() > Z.min(axis=0).toarray().ravel())
-    n = Z.shape[0]
-    if len(varies) < 2:
-        return dict(redundancy_median=np.nan, redundancy_share_07=np.nan, redundancy_share_09=np.nan)
-    drawn = np.random.default_rng(SEED).choice(len(varies), min(n_draws, len(varies)), replace=False)
-    drawn_ranks = standardized_ranks(Z[:, varies[drawn]].toarray())
-    largest = np.zeros(len(drawn))
-    # Correlations of the drawn columns with every column, block by block
-    for start in range(0, len(varies), block):
-        columns = np.arange(start, min(start + block, len(varies)))
-        correlation = np.abs(drawn_ranks.T @ standardized_ranks(Z[:, varies[columns]].toarray())) / n
-        correlation[drawn[:, None] == columns[None, :]] = 0  # exclude each drawn column itself
-        largest = np.maximum(largest, correlation.max(axis=1))
-    return dict(redundancy_median=float(np.median(largest)), redundancy_share_07=float(np.mean(largest >= .7)),
-                redundancy_share_09=float(np.mean(largest >= .9)))
+    return 1 - (cluster_lambda - 1) / (raw_lambda - 1)
 
 
-def representativeness(X, labels, Z, ids, max_members=2000):
-    """M4: mean |Spearman| between each member of a non-singleton cluster and its cluster feature.
+def fidelity(member_ranks, labels, ranks, ids):
+    """Mean rho^2 of every feature with its own cluster feature, singletons included.
 
-    Clusters above max_members are represented by a random sample of members (seed 42),
-    weighted by the full cluster size.
+    A feature whose cluster feature was dropped (constant) counts as 0: nothing represents it.
 
     Args:
-        X: Samples × features matrix.
+        member_ranks: Samples × features standardized ranks of the raw features.
         labels: Cluster label per feature.
-        Z: Samples × clusters matrix (columns in the order of ids).
-        ids: Cluster label of each Z column.
-        max_members: Largest number of members scored per cluster.
+        ranks: Samples × cluster features standardized ranks.
+        ids: Cluster label of each column of ranks.
 
     Returns:
-        Dict with the member-weighted mean and the share of members at or above 0.5.
+        Mean over all features.
     """
-    X, Z = sparse.csc_matrix(X), sparse.csc_matrix(Z)
-    rng = np.random.default_rng(SEED)
-    cluster_ids, members_of = cluster_members(labels)
-    column_of = dict(zip(ids, range(len(ids))))
-    total, above, weight = 0., 0., 0
-    for cluster, members in zip(cluster_ids, members_of):
-        if len(members) == 1 or cluster not in column_of:
-            continue
-        scored = members if len(members) <= max_members else rng.choice(members, max_members, replace=False)
-        # Spearman correlation of every scored member with the cluster feature
-        feature = standardized_ranks(Z[:, [column_of[cluster]]].toarray())
-        correlation = np.abs(standardized_ranks(X[:, scored].toarray()).T @ feature).ravel() / X.shape[0]
-        total += correlation.mean() * len(members)
-        above += np.mean(correlation >= .5) * len(members)
-        weight += len(members)
-    if not weight:
-        return dict(representativeness=np.nan, representative_share_05=np.nan)
-    return dict(representativeness=total / weight, representative_share_05=above / weight)
+    n = member_ranks.shape[0]
+    cluster_ids, column = np.unique(labels, return_inverse=True)
+    position = np.full(len(cluster_ids), -1)
+    position[np.searchsorted(cluster_ids, ids)] = np.arange(len(ids))
+    represented = np.flatnonzero(position[column] >= 0)
+    # Correlation of each feature with its cluster feature, a block of features at a time
+    total, step = 0., 100_000
+    for start in range(0, len(represented), step):
+        block = represented[start:start + step]
+        rho = np.einsum("ij,ij->j", member_ranks[:, block], ranks[:, position[column[block]]]) / n
+        total += np.sum(rho ** 2)
+    return total / len(labels)
 
 
-def taxonomic_coherence(labels, taxonomy):
-    """M5: share of non-singleton-cluster members whose cluster is pure at each rank or a finer one.
+def genus_purity(labels, bacterium, genus):
+    """Share of non-singleton-cluster members whose cluster is one bacterium or one known genus.
 
     Args:
         labels: Cluster label per feature.
-        taxonomy: features × 6 taxon codes (species ... phylum), -1 if unknown.
+        bacterium: Bacterium index per feature.
+        genus: Genus code per feature, -1 if unknown (never matches another bacterium).
 
     Returns:
-        Dict T_<rank> for the 6 ranks (cumulative from species to phylum).
+        Member-weighted share of pure clusters (NaN if there is no non-singleton cluster).
     """
-    _, members_of = cluster_members(labels)
-    multi = [members for members in members_of if len(members) > 1]
-    if not multi:
-        return {f"taxonomy_{rank}": np.nan for rank in TAXONOMY_RANKS}
-    sizes = np.array([len(members) for members in multi])
-    pure_so_far = np.zeros(len(multi), dtype=bool)
-    result = {}
-    for rank, name in enumerate(TAXONOMY_RANKS):
-        # Unknown taxa never match anything: give each feature its own negative code
-        codes = np.where(taxonomy[:, rank] >= 0, taxonomy[:, rank], -1 - np.arange(len(taxonomy)))
-        pure = np.array([codes[members].min() == codes[members].max() for members in multi])
-        pure_so_far |= pure
-        result[f"taxonomy_{name}"] = float(sizes[pure_so_far].sum() / sizes.sum())
-    return result
+    # Unknown genera get their own code per bacterium, so they only match the same bacterium
+    genus = np.where(genus >= 0, genus, -1 - bacterium)
+    order = np.argsort(labels, kind="stable")
+    starts = np.flatnonzero(np.r_[True, labels[order][1:] != labels[order][:-1]])
+    sizes = np.diff(np.r_[starts, len(labels)])
+    pure = single_valued(bacterium[order], starts) | single_valued(genus[order], starts)
+    multi = sizes > 1
+    return float(sizes[multi & pure].sum() / sizes[multi].sum()) if multi.any() else np.nan
 
 
-def go_coherence(labels, gene, go, max_pairs=50):
-    """M6: mean GO Jaccard similarity of sampled member pairs with different, annotated genes.
+def single_valued(codes, starts):
+    """Whether every cluster holds a single code.
+
+    Args:
+        codes: Code per feature, features sorted by cluster.
+        starts: Position of each cluster's first feature in that order.
+
+    Returns:
+        Boolean per cluster.
+    """
+    return np.minimum.reduceat(codes, starts) == np.maximum.reduceat(codes, starts)
+
+
+def jaccard(go, first, second):
+    """GO Jaccard similarity of gene pairs.
+
+    Args:
+        go: genes × GO terms boolean sparse matrix.
+        first, second: Gene indices of the pairs (both annotated).
+
+    Returns:
+        Jaccard similarity per pair.
+    """
+    shared = np.asarray(go[first].multiply(go[second]).sum(axis=1)).ravel()
+    union = go.getnnz(axis=1)[first] + go.getnnz(axis=1)[second] - shared
+    return shared / union
+
+
+def go_coherence(labels, gene, go, max_pairs=200):
+    """Mean GO Jaccard similarity of sampled member pairs with different, annotated genes.
 
     Args:
         labels: Cluster label per feature.
         gene: Gene index per feature (rows of go).
         go: genes × GO terms boolean sparse matrix.
-        max_pairs: Largest number of sampled pairs per cluster (seed 42).
+        max_pairs: Largest number of sampled pairs per cluster (seed 42). Most clusters have
+            fewer possible pairs, so the estimate is close to exact.
 
     Returns:
-        Dict with the GO coherence, the share of pairs sharing a term, and the coverage
-        (share of non-singleton clusters, and of their features, with at least one pair).
+        Coherence (mean over clusters with a scored pair, NaN if none), and the share of
+        non-singleton-cluster features in clusters with a scored pair.
     """
     rng = np.random.default_rng(SEED)
     annotated = np.asarray(go.getnnz(axis=1) > 0)
     _, members_of = cluster_members(labels)
     first, second, owner = [], [], []
-    n_multi, n_multi_features, covered_features = 0, 0, 0
+    n_multi_features, covered_features = 0, 0
     for members in members_of:
         if len(members) < 2:
             continue
-        n_multi += 1
         n_multi_features += len(members)
         # Candidate pairs: annotated members, then keep pairs of different genes
         candidates = members[annotated[gene[members]]]
@@ -179,24 +183,49 @@ def go_coherence(labels, gene, go, max_pairs=50):
         owner.append(np.full(len(a), len(owner)))
         covered_features += len(members)
     if not first:
-        return dict(go_coherence=np.nan, go_share_any=np.nan, go_cluster_coverage=0., go_feature_coverage=0.)
-    first, second, owner = np.concatenate(first), np.concatenate(second), np.concatenate(owner)
-    # Jaccard of the two term sets, for all pairs at once
-    shared = np.asarray(go[first].multiply(go[second]).sum(axis=1)).ravel()
-    union = go.getnnz(axis=1)[first] + go.getnnz(axis=1)[second] - shared
-    jaccard = shared / union
-    per_cluster = np.bincount(owner, jaccard) / np.bincount(owner)
-    return dict(go_coherence=float(per_cluster.mean()), go_share_any=float(np.mean(shared > 0)),
-                go_cluster_coverage=len(per_cluster) / n_multi, go_feature_coverage=covered_features / n_multi_features)
+        return np.nan, 0.
+    owner = np.concatenate(owner)
+    per_cluster = np.bincount(owner, jaccard(go, np.concatenate(first), np.concatenate(second))) / np.bincount(owner)
+    return float(per_cluster.mean()), covered_features / n_multi_features
 
 
-def random_partition(labels):
-    """Random partition of the same features with the same cluster sizes (seed 42).
+def go_null(gene, go, n_pairs=1_000_000):
+    """Mean GO Jaccard similarity of random feature pairs with different, annotated genes (seed 42).
+
+    This is the expected coherence of a random partition: there a member pair is a random
+    feature pair. Computed once per dataset, it is about 10 times less noisy than scoring
+    one random partition.
+
+    Args:
+        gene: Gene index per feature (rows of go).
+        go: genes × GO terms boolean sparse matrix.
+        n_pairs: Number of sampled pairs.
+
+    Returns:
+        Null coherence (NaN if fewer than two different annotated genes).
+    """
+    rng = np.random.default_rng(SEED)
+    annotated = np.flatnonzero(np.asarray(go.getnnz(axis=1) > 0)[gene])
+    if len(np.unique(gene[annotated])) < 2:
+        return np.nan
+    # Draw twice the pairs, then keep pairs of different genes
+    a, b = rng.choice(annotated, (2, 2 * n_pairs))
+    different = gene[a] != gene[b]
+    return float(jaccard(go, gene[a[different][:n_pairs]], gene[b[different][:n_pairs]]).mean())
+
+
+def go_lift(labels, gene, go, null):
+    """GO coherence of the partition divided by the null coherence of random feature pairs.
 
     Args:
         labels: Cluster label per feature.
+        gene: Gene index per feature.
+        go: genes × GO terms boolean sparse matrix.
+        null: Null coherence of the dataset (see go_null).
 
     Returns:
-        Permuted labels.
+        Lift (1 = random; NaN when no cluster has two different annotated genes or the
+        null is not positive), and the GO feature coverage of the partition.
     """
-    return np.random.default_rng(SEED).permutation(labels)
+    coherence, coverage = go_coherence(labels, gene, go)
+    return (coherence / null if null > 0 else np.nan), coverage

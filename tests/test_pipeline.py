@@ -96,12 +96,19 @@ class PipelineTests(unittest.TestCase):
                 runner.run_clustering_evaluation(experiment, PROCEDURES, AGGREGATIONS)
                 metrics = pd.read_csv(experiment.tables / "clustering_metrics_toy.csv")
                 self.assertEqual(set(metrics.procedure), set(PROCEDURES))
+                self.assertEqual(list(metrics.columns), ["dataset", "procedure", "level", "n_features", "n_clusters",
+                                                         "compression", "genus_purity", "go_lift", "aggregation",
+                                                         "redundancy_lambda", "redundancy_reduction", "fidelity"])
                 identity = metrics[metrics.procedure.eq("Identity")]
                 self.assertEqual(list(identity.aggregation), ["mean"])
-                self.assertEqual(identity.captured_07.iloc[0], 0)
+                self.assertAlmostEqual(identity.fidelity.iloc[0], 1)
+                self.assertAlmostEqual(identity.redundancy_reduction.iloc[0], 0)
                 self.assertEqual(set(metrics[metrics.procedure.eq("Bernoulli-join")].aggregation), set(AGGREGATIONS))
+                # The random control keeps the Bernoulli-join cluster sizes
+                joins = metrics[metrics.procedure.isin(["Bernoulli-join", "Random control"])]
+                self.assertEqual(joins.n_clusters.nunique(), 1)
                 plot_clustering(experiment)
-                self.assertEqual(len(list(experiment.figures.glob("clustering_*.png"))), 3)
+                self.assertEqual(len(list(experiment.figures.glob("clustering_*.png"))), 4)
 
 
 if __name__ == "__main__":

@@ -232,99 +232,171 @@ def plot_join_filter(experiment):
          f"Join correlation filtering: CV AUROC (mean ± SD over {experiment.n_folds} folds) and Top-K redundancy")
 
 
-AGGREGATION_MARKERS = dict(mean="o", detected_fraction="s", maximum="^", first_component="D", medoid="v")
+LEVEL_MARKERS = ("o", "s", "^")  # level 0 (coarsest) to 2 (finest)
+TRADEOFF_AGGREGATION = "medoid"  # the trade-off figures show one aggregation per procedure
+
+
+def dataset_grid(n_datasets, width, height):
+    """One panel per dataset, four per row, each with its own axes.
+
+    Args:
+        n_datasets: Number of panels.
+        width, height: Size of one panel in inches.
+
+    Returns:
+        Figure, flat array of axes (unused ones hidden).
+    """
+    columns = min(4, n_datasets)
+    rows = -(-n_datasets // columns)
+    fig, axes = plt.subplots(rows, columns, figsize=(width * columns, height * rows), squeeze=False)
+    for ax in axes.flat[n_datasets:]:
+        ax.set_visible(False)
+    return fig, axes.flat
 
 
 def plot_clustering(experiment):
-    """Draw the stage 1 exploration figures from the clustering_metrics_<dataset>.csv tables.
+    """Draw the stage 1 exploration figures from the clustering_metrics tables.
 
     Args:
         experiment: The Experiment whose tables are read.
     """
     metrics = pd.concat([pd.read_csv(path) for path in sorted(experiment.tables.glob("clustering_metrics_*.csv"))])
     metrics["partition"] = metrics.procedure + " L" + metrics.level.astype(str)
-    procedures = list(dict.fromkeys(metrics.procedure))
-    colors = {name: plt.get_cmap("tab20")(i % 20) for i, name in enumerate(procedures)}
+    colors = {name: plt.get_cmap("tab10")(i % 10) for i, name in enumerate(dict.fromkeys(metrics.procedure))}
     datasets = list(dict.fromkeys(metrics.dataset))
-    plot_tradeoff(experiment, metrics, datasets, colors)
+    # One aggregation for the trade-off; Identity has only the mean, which equals the medoid for singletons
+    tradeoff = metrics[metrics.aggregation.eq(TRADEOFF_AGGREGATION) | metrics.procedure.eq("Identity")]
     partitions = metrics.drop_duplicates(["dataset", "partition"])
-    plot_captured_dependence(experiment, partitions, datasets, colors)
-    plot_coherence(experiment, partitions, datasets, colors)
+    plot_tradeoff(experiment, tradeoff, datasets, colors)
+    plot_coherence(experiment, partitions, datasets, colors, "genus_purity",
+                   "Genus purity: share of members in one-genus clusters")
+    plot_coherence(experiment, partitions, datasets, colors, "go_lift", "GO lift: GO coherence / random feature pairs")
+    plot_summary(experiment, tradeoff, partitions, colors)
+
+
+def level_handles():
+    """Legend handles for the level markers and the redundancy reduction reference lines."""
+    handles = [Line2D([], [], color="gray", marker=marker, linestyle="", label=f"Level {level}")
+               for level, marker in enumerate(LEVEL_MARKERS)]
+    handles.append(Line2D([], [], color="gray", linestyle="--", label="RR 0: no reduction (raw features)"))
+    handles.append(Line2D([], [], color="gray", linestyle=":", label="RR 1: cluster features at chance level"))
+    return handles
 
 
 def plot_tradeoff(experiment, metrics, datasets, colors):
-    """Residual redundancy (M3) against representativeness (M4), per dataset.
+    """Redundancy reduction against fidelity of every partition, per dataset (one aggregation).
 
     Args:
         experiment: The Experiment.
-        metrics: Clustering metrics, one row per partition and aggregation.
+        metrics: Clustering metrics, one row per partition (TRADEOFF_AGGREGATION).
         datasets: Datasets to draw.
         colors: Procedure name -> color.
     """
-    fig, axes = plt.subplots(1, len(datasets), figsize=(9 * len(datasets), 7), squeeze=False)
-    for ax, dataset in zip(axes.flat, datasets):
+    fig, axes = dataset_grid(len(datasets), 8, 6)
+    for ax, dataset in zip(axes, datasets):
         part = metrics[metrics.dataset.eq(dataset)]
         for row in part.itertuples():
-            ax.scatter(row.representativeness, row.redundancy_median, color=colors[row.procedure],
-                       marker=AGGREGATION_MARKERS[row.aggregation], s=30 + 300 * row.compression, alpha=.8)
-        ax.set(title=dataset, xlabel="Representativeness: mean |Spearman| member vs cluster feature (higher is better)",
-               ylabel="Residual redundancy: median max |Spearman| to another cluster (lower is better)")
+            ax.scatter(row.fidelity, row.redundancy_reduction, color=colors[row.procedure],
+                       marker=LEVEL_MARKERS[row.level], s=30 + 300 * row.compression, alpha=.8)
+        ax.axhline(0, color="gray", linestyle="--")
+        ax.axhline(1, color="gray", linestyle=":")
+        ax.set(title=dataset, xlabel="Fidelity: mean rho^2 of each feature with its cluster feature (higher is better)",
+               ylabel="Redundancy reduction: share of raw excess λ - 1 removed (higher is better)")
         ax.grid(alpha=.2)
-    markers = [Line2D([], [], color="gray", marker=marker, linestyle="", label=name)
-               for name, marker in AGGREGATION_MARKERS.items()]
-    save_clustering(fig, experiment, colors, markers, "clustering_tradeoff.png",
-                    "Stage 1 trade-off; color = procedure, marker = aggregation, size = clusters / features")
+    save_clustering(fig, experiment, colors, level_handles(), "clustering_tradeoff.png",
+                    f"Stage 1 trade-off ({TRADEOFF_AGGREGATION} aggregation); color = procedure, "
+                    "marker = level, size = clusters / features")
 
 
-def plot_captured_dependence(experiment, partitions, datasets, colors):
-    """Captured dependence (M2) against compression (M1), levels of a procedure joined by a line.
+def mean_and_se(table, column):
+    """Mean and standard error over datasets of one metric, per partition (NaN rows ignored).
+
+    Args:
+        table: One row per dataset and partition.
+        column: Metric column.
+
+    Returns:
+        DataFrame indexed by partition with columns mean and se.
+    """
+    grouped = table.groupby("partition", sort=False)[column]
+    return pd.DataFrame(dict(mean=grouped.mean(), se=grouped.std() / np.sqrt(grouped.count())))
+
+
+def plot_summary(experiment, tradeoff, partitions, colors):
+    """Scores averaged over all datasets: the trade-off, compression, genus purity and GO lift (mean ± SE).
+
+    Args:
+        experiment: The Experiment.
+        tradeoff: One row per dataset and partition, TRADEOFF_AGGREGATION.
+        partitions: One row per dataset and partition (partition-level metrics).
+        colors: Procedure name -> color.
+    """
+    n_datasets = partitions.dataset.nunique()
+    procedure = partitions.drop_duplicates("partition").set_index("partition").procedure
+    level = partitions.drop_duplicates("partition").set_index("partition").level
+    fig, axes = plt.subplots(1, 4, figsize=(26, 7), gridspec_kw=dict(width_ratios=(2.2, 1, 1, 1)))
+
+    # Trade-off: mean fidelity against mean redundancy reduction, with standard errors
+    rr, fid = mean_and_se(tradeoff, "redundancy_reduction"), mean_and_se(tradeoff, "fidelity")
+    for name in rr.index:
+        axes[0].errorbar(fid.loc[name, "mean"], rr.loc[name, "mean"], xerr=fid.loc[name, "se"],
+                         yerr=rr.loc[name, "se"], color=colors[procedure[name]], marker=LEVEL_MARKERS[level[name]],
+                         markersize=9, linestyle="", elinewidth=1, capsize=2)
+    axes[0].axhline(0, color="gray", linestyle="--")
+    axes[0].axhline(1, color="gray", linestyle=":")
+    axes[0].set(title=f"Trade-off ({TRADEOFF_AGGREGATION} aggregation)",
+                xlabel="Fidelity: mean rho^2 of each feature with its cluster feature (higher is better)",
+                ylabel="Redundancy reduction (higher is better)")
+    axes[0].grid(alpha=.2)
+
+    # Partition-level metrics as horizontal bars, partitions in the same order in every panel
+    bars = [("compression", "Compression: clusters / features (log scale)", None),
+            ("genus_purity", "Genus purity", None), ("go_lift", "GO lift", 1)]
+    positions = np.arange(len(procedure))
+    for ax, (column, xlabel, reference) in zip(axes[1:], bars):
+        summary = mean_and_se(partitions, column).reindex(procedure.index)
+        ax.barh(positions, summary["mean"], xerr=summary["se"], color=[colors[p] for p in procedure],
+                capsize=2, error_kw=dict(elinewidth=1))
+        if reference is not None:
+            ax.axvline(reference, color="gray", linestyle="--")
+        ax.set(xlabel=xlabel, yticks=positions, title=xlabel.split(":")[0].split(" (")[0])
+        ax.set_yticklabels(procedure.index if ax is axes[1] else [], fontsize=8)
+        ax.set_ylim(len(positions) - .5, -.5)  # the same rows in every panel, even where a metric is undefined
+        ax.grid(axis="x", alpha=.2)
+    axes[1].set_xscale("log")
+    save_clustering(fig, experiment, colors, level_handles(), "clustering_summary.png",
+                    f"Stage 1 scores averaged over {n_datasets} datasets (mean ± SE; missing bar: not defined)")
+
+
+def plot_coherence(experiment, partitions, datasets, colors, column, ylabel):
+    """One coherence metric (genus purity or GO lift) of every partition, one panel per dataset.
 
     Args:
         experiment: The Experiment.
         partitions: One row per partition.
         datasets: Datasets to draw.
         colors: Procedure name -> color.
+        column: Metric column.
+        ylabel: Axis label of the metric.
     """
-    fig, axes = plt.subplots(1, len(datasets), figsize=(9 * len(datasets), 7), squeeze=False)
-    for ax, dataset in zip(axes.flat, datasets):
-        part = partitions[partitions.dataset.eq(dataset)]
-        for procedure, rows in part.groupby("procedure", sort=False):
-            ax.plot(rows.compression, rows.captured_07, color=colors[procedure], marker="o")
-        ax.set(title=dataset, xscale="log", ylim=(-.02, 1.02), xlabel="Compression: clusters / features (log scale)",
-               ylabel="Captured dependence: share of |phi| >= 0.7 edges inside a cluster")
-        ax.grid(alpha=.2)
-    save_clustering(fig, experiment, colors, [], "clustering_captured_dependence.png",
-                    "Stage 1: dependence captured inside clusters against compression")
-
-
-def plot_coherence(experiment, partitions, datasets, colors):
-    """Genus purity (M5) and GO coherence (M6) of every partition next to their size-matched null.
-
-    Args:
-        experiment: The Experiment.
-        partitions: One row per partition.
-        datasets: Datasets to draw.
-        colors: Procedure name -> color.
-    """
-    columns = [("taxonomy_genus", "Share of members in genus-pure clusters"), ("go_coherence", "GO coherence (mean Jaccard)")]
-    fig, axes = plt.subplots(len(columns), len(datasets), figsize=(12 * len(datasets), 10), squeeze=False)
-    for column_index, dataset in enumerate(datasets):
+    fig, axes = dataset_grid(len(datasets), 7, 5)
+    for ax, dataset in zip(axes, datasets):
         part = partitions[partitions.dataset.eq(dataset)]
         positions = np.arange(len(part))
-        for row_index, (column, ylabel) in enumerate(columns):
-            ax = axes[row_index, column_index]
-            ax.bar(positions - .2, part[column], width=.4, color=[colors[p] for p in part.procedure])
-            ax.bar(positions + .2, part["null_" + column], width=.4, color="lightgray")
-            ax.set(title=dataset, xticks=positions, xlabel="Partition (procedure, level)", ylabel=ylabel)
-            ax.set_xticklabels(part.partition, rotation=90, fontsize=7)
-            ax.grid(axis="y", alpha=.2)
-    null = [Line2D([], [], color="lightgray", linewidth=8, label="Size-matched random partition")]
-    save_clustering(fig, experiment, colors, null, "clustering_coherence.png",
-                    "Stage 1 coherence of non-singleton clusters (colored) against a size-matched null (gray)")
+        ax.bar(positions, part[column], color=[colors[p] for p in part.procedure])
+        if column == "go_lift":
+            ax.axhline(1, color="gray", linestyle="--")
+        ax.set(title=dataset, xticks=positions, xlabel="Partition (procedure, level)", ylabel=ylabel)
+        ax.set_xticklabels(part.partition, rotation=60, ha="right", fontsize=8)
+        ax.grid(axis="y", alpha=.2)
+    random = [Line2D([], [], color="gray", linestyle="--", label="Random partition (lift 1)")] \
+        if column == "go_lift" else []
+    save_clustering(fig, experiment, colors, random, f"clustering_{column}.png",
+                    f"Stage 1 {ylabel.split(':')[0]} of non-singleton clusters (missing bar: not defined)")
 
 
 def save_clustering(fig, experiment, colors, extra_handles, filename, title):
-    """Add title and legends (procedures plus extra handles), then save into the figures folder.
+    """Add title and a legend to the right (procedures plus extra handles), then save into the figures folder.
 
     Args:
         fig: Figure.
@@ -336,8 +408,8 @@ def save_clustering(fig, experiment, colors, extra_handles, filename, title):
     """
     fig.suptitle(title)
     handles = [Line2D([], [], color=c, linewidth=3, label=n) for n, c in colors.items()] + extra_handles
-    fig.legend(handles=handles, loc="lower center", ncol=6, fontsize=8)
-    fig.tight_layout(rect=(0, .1, 1, .95))
+    fig.tight_layout(rect=(0, 0, 1, .95))
+    fig.legend(handles=handles, loc="center left", bbox_to_anchor=(1, .5), fontsize=9)
     experiment.figures.mkdir(parents=True, exist_ok=True)
-    fig.savefig(experiment.figures / filename, dpi=150)
+    fig.savefig(experiment.figures / filename, dpi=150, bbox_inches="tight")
     plt.close(fig)

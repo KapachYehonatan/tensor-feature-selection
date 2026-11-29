@@ -112,7 +112,10 @@ def metaphlan_lineages():
 
 
 def go_matrix(genes):
-    """GO terms of each UniRef90 gene; genes without terms take those of their UniRef50 parent.
+    """GO terms of each UniRef90 gene, from the direct UniRef90 -> GO map only.
+
+    Genes without a direct annotation stay unannotated: inheriting the terms of a UniRef50
+    parent assumes shared function and adds generic terms (E5 GO check, 2026-11-25).
 
     Args:
         genes: UniRef90 identifiers in index order.
@@ -123,27 +126,10 @@ def go_matrix(genes):
     gene_index = {gene: index for index, gene in enumerate(genes)}
     term_index = {}
     rows, columns = [], []
-    # Direct UniRef90 -> GO annotation
     for term, members in read_mapping("map_go_uniref90.txt.gz", gene_index):
         column = term_index.setdefault(term, len(term_index))
         rows += [gene_index[member] for member in members]
         columns += [column] * len(members)
-    annotated = set(rows)
-
-    # UniRef50 parents of the genes still without terms
-    parent_of = {}
-    missing = {gene: index for gene, index in gene_index.items() if index not in annotated}
-    for parent, members in read_mapping("map_uniref50_uniref90.txt.gz", missing):
-        for member in members:
-            parent_of[member] = parent
-    children = {}
-    for member, parent in parent_of.items():
-        children.setdefault(parent, []).append(missing[member])
-    for term, parents in read_mapping("map_go_uniref50.txt.gz", children):
-        column = term_index.setdefault(term, len(term_index))
-        for parent in parents:
-            rows += children[parent]
-            columns += [column] * len(children[parent])
 
     values = np.ones(len(rows), dtype=bool)
     matrix = sparse.csr_matrix((values, (rows, columns)), shape=(len(genes), len(term_index)), dtype=bool)

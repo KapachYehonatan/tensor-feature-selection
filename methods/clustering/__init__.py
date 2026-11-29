@@ -13,9 +13,10 @@ from dataclasses import dataclass
 import numpy as np
 
 from datasets.loading import AXIS_NAMES
+from methods.clustering.agglomerative import LatentComponentJoin, SquaredWard
 from methods.clustering.aggregation import AGGREGATIONS, mean
-from methods.clustering.bernoulli_join import BernoulliJoin, ConstrainedJoin, HierarchicalJoin
-from methods.clustering.structured import BlockCoClustering, PhiComponents, TaxonomyGeneHierarchy, TaxonomyHierarchy
+from methods.clustering.bernoulli_join import BacteriumJoin, BernoulliJoin
+from methods.clustering.structured import BlockCoClustering
 
 
 @dataclass
@@ -67,6 +68,37 @@ class AxisCollapse:
             labels (features × 1, bacterium or gene index), empty info dict.
         """
         return context.axes[:, AXIS_NAMES.index(self.axis)][:, None], {}
+
+
+@dataclass(frozen=True)
+class RandomControl:
+    """A base partition with its labels shuffled across features: same cluster sizes, random members."""
+    base: object = BernoulliJoin()
+    seed: int = 42
+
+    def fit(self, X, context):
+        """Fit the base clustering, then shuffle its labels.
+
+        Args:
+            X: Samples × features matrix.
+            context: FeatureContext of the base clustering.
+
+        Returns:
+            labels (features × levels), info of the base clustering.
+        """
+        labels, info = self.base.fit(X, context)
+        return self.shuffle(labels), info
+
+    def shuffle(self, labels):
+        """Permute the features of every level with one seeded permutation.
+
+        Args:
+            labels: features × levels base labels.
+
+        Returns:
+            Shuffled labels of the same shape.
+        """
+        return labels[np.random.default_rng(self.seed).permutation(len(labels))]
 
 
 def represent(X, labels, train, aggregation=mean):

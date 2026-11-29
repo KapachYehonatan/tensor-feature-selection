@@ -1,4 +1,4 @@
-"""Settings-keyed cache for the expensive outputs: cluster labels and shuffled discovery counts.
+"""Settings-keyed cache for the expensive outputs: cluster labels, correlation graphs and shuffle counts.
 
 A cached result lives in cache/<kind>/<dataset>/<scope>/<name>-<hash8>/ with the
 settings that produced it in settings.json. The key does not include code, so
@@ -114,43 +114,46 @@ def load_labels(directory, kept):
     return labels, json.loads((directory / "info.json").read_text())
 
 
-def graph_folder(dataset, scope, train, threshold, prevalence):
-    """Cache folder of the exact phi graph of one training split.
+def graph_folder(dataset, scope, train, threshold, prevalence, statistic="phi"):
+    """Cache folder of an exact correlation graph of one training split.
 
     Args:
         dataset, scope: Dataset and scope names.
         train: Training row indices.
-        threshold: Minimum |phi| of the edges.
+        threshold: Minimum absolute correlation of the edges.
         prevalence: Prevalence filter settings.
+        statistic: "phi" (detections) or "spearman" (values); it names the folder.
 
     Returns:
         Path of the folder.
     """
     settings = dict(threshold=threshold, train_rows=rows_hash(train), prevalence=prevalence)
-    return folder("graphs", dataset, scope, "phi", settings)
+    return folder("graphs", dataset, scope, statistic, settings)
 
 
 def save_graph(directory, edges):
-    """Save phi edges (i, j, phi) as three .npy files; phi.npy is written last.
+    """Save edges (i, j[, phi]) as .npy files; j.npy is written last, so a partial save is never loaded.
 
     Args:
         directory: Cache folder.
-        edges: Tuple of arrays i, j, phi.
+        edges: Tuple of arrays i, j and optionally phi.
     """
-    for name, values in zip(("i", "j", "phi.tmp"), edges):
-        np.save(directory / f"{name}.npy", values)
-    (directory / "phi.tmp.npy").replace(directory / "phi.npy")
+    names = ("i", "j", "phi")[:len(edges)]
+    for name, values in zip(names, edges):
+        np.save(directory / f"{name}.tmp.npy", values)
+    for name in sorted(names, key=lambda name: name == "j"):
+        (directory / f"{name}.tmp.npy").replace(directory / f"{name}.npy")
 
 
 def load_graph(directory):
-    """Load cached phi edges.
+    """Load cached edges.
 
     Args:
         directory: Cache folder.
 
     Returns:
-        (i, j, phi), or None if nothing is cached.
+        (i, j[, phi]), or None if nothing is cached.
     """
-    if not (directory / "phi.npy").exists():
+    if not (directory / "j.npy").exists():
         return None
-    return tuple(np.load(directory / f"{name}.npy") for name in ("i", "j", "phi"))
+    return tuple(np.load(directory / f"{name}.npy") for name in ("i", "j", "phi") if (directory / f"{name}.npy").exists())

@@ -65,16 +65,11 @@ class BernoulliJoin:
 
 
 @dataclass(frozen=True)
-class ConstrainedJoin(BernoulliJoin):
-    """Bernoulli-join using only edges inside one bacterium or inside one gene.
-
-    constraint="same_bacterium": gene modules co-detected within one genome.
-    constraint="same_gene": species whose copies of one gene are co-detected.
-    """
-    constraint: str = "same_bacterium"
+class BacteriumJoin(BernoulliJoin):
+    """Bernoulli-join using only edges inside one bacterium: gene modules co-detected within one genome."""
 
     def fit(self, X, context):
-        """Keep the edges allowed by the constraint, then partition.
+        """Keep the edges between features of the same bacterium, then partition.
 
         Args:
             X: Samples × features matrix.
@@ -84,40 +79,8 @@ class ConstrainedJoin(BernoulliJoin):
             labels (features × 1), info.
         """
         i, j, phi = self.edges(X, context)
-        axis = context.axes[:, 0 if self.constraint == "same_bacterium" else 1]
-        allowed = axis[i] == axis[j]
+        bacterium = context.axes[:, 0]
+        allowed = bacterium[i] == bacterium[j]
         labels, info = self.partition(i[allowed], j[allowed], phi[allowed], X.shape[1])
         return labels[:, None], dict(info, n_edges_requested=int(allowed.sum()))
 
-
-@dataclass(frozen=True)
-class HierarchicalJoin(BernoulliJoin):
-    """Bernoulli-join refined inside each cluster at higher thresholds (nested levels).
-
-    Level 1 is the Bernoulli-join. Each next level keeps the edges with |phi| at least
-    its threshold (and at least the previous effective threshold) whose ends share a
-    cluster of the previous level, and partitions them again with Leiden.
-    """
-    refine: tuple = (.80, .90)
-
-    def fit(self, X, context):
-        """Partition at the base threshold, then refine level by level.
-
-        Args:
-            X: Samples × features matrix.
-            context: FeatureContext.
-
-        Returns:
-            labels (features × levels, coarse to fine), info of every level.
-        """
-        i, j, phi = self.edges(X, context)
-        weight = np.abs(phi)
-        labels, info = self.partition(i, j, phi, X.shape[1])
-        levels, infos = [labels], [info]
-        for threshold in self.refine:
-            threshold = max(threshold, infos[-1]["effective_threshold"])
-            inside = (weight >= np.float32(threshold)) & (levels[-1][i] == levels[-1][j])
-            labels, info = self.partition(i[inside], j[inside], phi[inside], X.shape[1], threshold)
-            levels.append(labels)
-            infos.append(info)
-        return np.column_stack(levels), dict(levels=infos)

@@ -5,10 +5,11 @@ fold's training rows. The full-data scope evaluates discoveries and compares
 them with discoveries on shuffled labels. The two never mix.
 """
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import product
 from pathlib import Path
 import argparse
+import inspect
 import time
 
 import numpy as np
@@ -17,27 +18,26 @@ from sklearn.model_selection import StratifiedKFold
 
 from datasets.annotations import load_annotations
 from datasets.loading import load
-from evaluation.clustering import (captured_dependence, cluster_summary, go_coherence, random_partition,
-                                   representativeness, residual_redundancy, taxonomic_coherence)
+from evaluation.clustering import (cluster_summary, fidelity, genus_purity, go_lift, go_null, inflation,
+                                  redundancy_reduction)
 from evaluation.correction import discovery_statistics, label_permutations
 from evaluation.selection import mean_absolute_correlation, predict_top_k, summarize_predictions
 from experiments import cache
-from methods.clustering import (AxisCollapse, FeatureContext, Identity, TaxonomyGeneHierarchy, TaxonomyHierarchy,
-                                represent)
-from methods.clustering.aggregation import mean
+from methods.clustering import AxisCollapse, FeatureContext, Identity, RandomControl, represent
+from methods.clustering.aggregation import mean, standardized_ranks
 from methods.clustering.bernoulli_join.phi_graph import phi_edges
 from methods.method import family_size, select_features
 from methods.preprocessing import prevalence_filter
 
 OUTPUTS = Path(__file__).resolve().parents[1] / "outputs"
-CHEAP_CLUSTERINGS = (Identity, AxisCollapse, TaxonomyHierarchy, TaxonomyGeneHierarchy)  # fitted in seconds, never cached
+CHEAP_CLUSTERINGS = (Identity, AxisCollapse)  # fitted in seconds, never cached
 SHUFFLE_BATCH = 8
-GRAPH_THRESHOLD = .70
+GRAPH_THRESHOLD = .70  # of the cached phi graph
 
 
 @dataclass(frozen=True)
 class Experiment:
-    """Datasets, methods and evaluation settings of one experiment."""
+    """Datasets, methods and evaluation settings of one experiment (workers: threads of every step)."""
     name: str
     datasets: tuple
     methods: tuple
@@ -48,6 +48,7 @@ class Experiment:
     n_shuffles: int = 999
     prevalence: float = .05
     min_samples: int = 5
+    workers: int = 24
 
     @property
     def ks(self):
@@ -161,7 +162,7 @@ def fit_methods(data, scope, train, experiment):
 
         # Stage 3: evidence on the training labels
         if (stage1, method.test) not in evidence:
-            evidence[stage1, method.test] = method.test(Z_train)(data.y[train])[0]
+            evidence[stage1, method.test] = prepare_test(method.test, Z_train, experiment.workers)(data.y[train])[0]
 
         # Stages 2 and 4: ranking and corrected discoveries
         n_hypotheses = family_size(method, len(ids), data.X.shape[1])
@@ -182,13 +183,17 @@ def fit_clusters(data, scope, train, kept, clustering, context, experiment):
         kept: Prevalence-kept feature columns.
         clustering: The clustering.
         context: FeatureContext of the kept features.
-        experiment: The Experiment (prevalence settings).
+        experiment: The Experiment (prevalence settings, workers).
 
     Returns:
         labels (kept features × levels), info dict.
     """
     if isinstance(clustering, CHEAP_CLUSTERINGS):
         return clustering.fit(data.X[train][:, kept], context)
+    if isinstance(clustering, RandomControl):
+        labels, info = fit_clusters(data, scope, train, kept, clustering.base, context, experiment)
+        return clustering.shuffle(labels), info
+    clustering = replace(clustering, workers=experiment.workers)  # workers are not part of the cache key
     directory = cache.clustering_folder(data.name, scope, train, clustering, experiment.prevalence_settings)
     saved = cache.load_labels(directory, kept)
     if saved is not None:
@@ -199,6 +204,22 @@ def fit_clusters(data, scope, train, kept, clustering, context, experiment):
     info["seconds"] = time.time() - start
     cache.save_labels(directory, kept, labels, info)
     return labels, info
+
+
+def prepare_test(test, Z, workers):
+    """Prepare a stage 3 test on Z, with the experiment's threads if the test takes them.
+
+    Args:
+        test: Test function (see methods/statistical_tests.py).
+        Z: Samples × features matrix.
+        workers: Number of threads.
+
+    Returns:
+        test(Y) -> evidence.
+    """
+    if "workers" in inspect.signature(test).parameters:
+        return test(Z, workers=workers)
+    return test(Z)
 
 
 def prediction_tables(data, fitted, train, valid, fold, experiment):
@@ -323,7 +344,7 @@ def count_shuffled_discoveries(data, methods, Z, ids, experiment):
         Dict method -> discovery count per shuffle.
     """
     labels = label_permutations(data.y, data.name + "/full_data", experiment.n_shuffles, experiment.seed)
-    test = methods[0].test(Z)
+    test = prepare_test(methods[0].test, Z, experiment.workers)
     counts = {method: np.empty(experiment.n_shuffles, dtype=int) for method in methods}
     for start in range(0, experiment.n_shuffles, SHUFFLE_BATCH):
         batch = test(labels[start:start + SHUFFLE_BATCH])
@@ -355,11 +376,10 @@ def write_tables(tables, directory):
 def run_clustering_evaluation(experiment, procedures, aggregations):
     """Stage 1 exploration: label-free metrics of every procedure, level and aggregation on the full data.
 
-    Writes one table per dataset, tables/clustering_metrics_<dataset>.csv, updated after
-    every procedure.
+    Writes tables/clustering_metrics_<dataset>.csv (the five metrics), updated after every procedure.
 
     Args:
-        experiment: The Experiment (datasets, prevalence settings, output folder).
+        experiment: The Experiment (datasets, prevalence settings, workers, output folder).
         procedures: Dict name -> clustering.
         aggregations: Dict name -> aggregation function.
     """
@@ -373,15 +393,22 @@ def run_clustering_evaluation(experiment, procedures, aggregations):
         axes = data.feature_axes[kept]
         context = FeatureContext(axes=axes, taxonomy=annotations.taxonomy[axes[:, 0]],
                                  graph=full_graph(data, train, kept, X, experiment), graph_threshold=GRAPH_THRESHOLD)
-        print(f"{dataset}: features={len(kept)}, phi edges={len(context.graph[0])}", flush=True)
-        rows = []
+
+        # Shared by every partition: raw ranks and the GO null (mean GO Jaccard of random feature pairs)
+        shared = dict(ranks=standardized_ranks(X.toarray()), go=annotations.go,
+                      go_null=go_null(axes[:, 1], annotations.go))
+        # λ of the raw features: the reference of the redundancy reduction
+        shared["raw_lambda"] = inflation(shared["ranks"])
+        print(f"{dataset}: features={len(kept)}, phi edges={len(context.graph[0])}, "
+              f"GO null {shared['go_null']:.4f}", flush=True)
+        metric_rows = []
         for name, procedure in procedures.items():
             start = time.time()
             labels, info = fit_clusters(data, "full", train, kept, procedure, context, experiment)
             for level in range(labels.shape[1]):
-                rows += level_rows(dataset, name, level, labels[:, level], level_info(info, level),
-                                   X, context, annotations.go, aggregations)
-            pd.DataFrame(rows).to_csv(experiment.tables / f"clustering_metrics_{dataset}.csv", index=False)
+                metric_rows += level_rows(dataset, name, level, labels[:, level], X, context, shared, aggregations)
+                print(f"{dataset}: {name} L{level} {scalar_info(info, level)}", flush=True)
+            pd.DataFrame(metric_rows).to_csv(experiment.tables / f"clustering_metrics_{dataset}.csv", index=False)
             print(f"{dataset}: {name} done in {(time.time() - start) / 60:.1f} min", flush=True)
 
 
@@ -393,7 +420,7 @@ def full_graph(data, train, kept, X, experiment):
         train: Rows used (all samples for the full scope).
         kept: Prevalence-kept feature columns.
         X: Samples × kept features matrix.
-        experiment: The Experiment (prevalence settings).
+        experiment: The Experiment (prevalence settings, workers).
 
     Returns:
         (i, j, phi) edge arrays.
@@ -402,54 +429,59 @@ def full_graph(data, train, kept, X, experiment):
     edges = cache.load_graph(directory)
     if edges is None:
         print(f"{data.name}: building the phi graph", flush=True)
-        edges = phi_edges(X[train], GRAPH_THRESHOLD)
+        edges = phi_edges(X[train], GRAPH_THRESHOLD, experiment.workers)
         cache.save_graph(directory, edges)
     return edges
 
 
-def level_info(info, level):
-    """Diagnostics of one level.
+def scalar_info(info, level):
+    """Scalar diagnostics of one level, for the log.
 
     Args:
         info: Diagnostics returned by a clustering.
         level: Level index.
 
     Returns:
-        The level's own entry for hierarchical joins, else the shared info.
+        Dict of the scalar entries (a hierarchical join keeps one entry per level).
     """
-    return info["levels"][level] if "levels" in info else info
+    info = info["levels"][level] if "levels" in info else info
+    return {key: value for key, value in info.items() if np.isscalar(value)}
 
 
-def level_rows(dataset, procedure, level, labels, info, X, context, go, aggregations):
-    """Metrics of one partition, one row per aggregation (only the mean if every cluster is a singleton).
+def level_rows(dataset, procedure, level, labels, X, context, shared, aggregations):
+    """The five metrics of one partition, one row per aggregation (only the mean if all clusters are singletons).
 
     Args:
         dataset, procedure: Names for the table.
         level: Level index (0 = coarsest).
         labels: Cluster label per feature.
-        info: Diagnostics of this level.
         X: Samples × features matrix (all samples).
-        context: FeatureContext with axes, taxonomy and graph.
-        go: genes × GO terms matrix.
+        context: FeatureContext with axes and taxonomy.
+        shared: Dict with the raw ranks and their λ, the GO matrix and the GO null.
         aggregations: Dict name -> aggregation function.
 
     Returns:
-        List of row dicts.
+        Metric rows (list of dicts).
     """
-    # Partition metrics (M1, M2, M5, M6) and the size-matched null of M5 and M6
-    null = random_partition(labels)
-    partition = dict(dataset=dataset, procedure=procedure, level=level, **cluster_summary(labels, info),
-                     captured_07=captured_dependence(labels, context.graph, .7),
-                     captured_09=captured_dependence(labels, context.graph, .9),
-                     **taxonomic_coherence(labels, context.taxonomy), **go_coherence(labels, context.axes[:, 1], go),
-                     **{f"null_{key}": value for key, value in {**taxonomic_coherence(null, context.taxonomy),
-                                                                 **go_coherence(null, context.axes[:, 1], go)}.items()})
-    # Aggregation metrics (M3, M4)
-    all_singletons = partition["n_clusters"] == partition["n_features"]
+    # Partition metrics: compression, genus purity, GO lift
+    n_clusters = len(np.unique(labels))
+    lift, go_coverage = go_lift(labels, context.axes[:, 1], shared["go"], shared["go_null"])
+    partition = dict(dataset=dataset, procedure=procedure, level=level, n_features=len(labels),
+                     n_clusters=n_clusters, compression=n_clusters / len(labels),
+                     genus_purity=genus_purity(labels, context.axes[:, 0], context.taxonomy[:, 1]), go_lift=lift)
+    print(f"{dataset}: {procedure} L{level} GO feature coverage {go_coverage:.3f}", flush=True)
+
     rows = []
-    for name, aggregation in (dict(mean=mean) if all_singletons else aggregations).items():
+    for name, aggregation in (dict(mean=mean) if n_clusters == len(labels) else aggregations).items():
+        # Aggregation metrics: λ and fidelity, on the cluster features that vary
         Z, ids = aggregation(X, labels, np.arange(X.shape[0]))
-        rows.append(dict(partition, aggregation=name, **residual_redundancy(Z), **representativeness(X, labels, Z, ids)))
+        ranks = standardized_ranks(Z.toarray())
+        varies = ranks.any(axis=0)
+        ranks, ids = ranks[:, varies], ids[varies]
+        cluster_lambda = inflation(ranks)
+        rows.append(dict(partition, aggregation=name, redundancy_lambda=cluster_lambda,
+                         redundancy_reduction=redundancy_reduction(cluster_lambda, shared["raw_lambda"]),
+                         fidelity=fidelity(shared["ranks"], labels, ranks, ids)))
     return rows
 
 
@@ -462,7 +494,8 @@ def main(experiment, plot):
     """
     parser = argparse.ArgumentParser(description=f"Run the {experiment.name} experiment.")
     parser.add_argument("--plot-only", action="store_true", help="Redraw figures from saved tables.")
+    parser.add_argument("--workers", type=int, default=experiment.workers, help="Threads of every step.")
     args = parser.parse_args()
     if not args.plot_only:
-        run(experiment)
+        run(replace(experiment, workers=args.workers))
     plot(experiment)
