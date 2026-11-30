@@ -397,6 +397,112 @@ The rest of this section describes the pre-refactor comparison (E1–E4):
     less than 10⁻⁴ at 0.7 and 0.9. The method is deterministic but not bit-stable under rounding.
   - The 16-cohort E6 rerun was launched with both procedures.
 
+## 2026-11-29 E7c: coarser levels (|ρ| 0.4, 0.3) for the within-bacterium procedures  [experiment]
+- Question: at |ρ| 0.4 and 0.3, does PC1 ρ² - bacteria (50 neighbours) still agree with exact
+  ClustOfVar (C0), at a feasible cost?
+- Motivation (E6 medians, medoid): RR rises from 0.07 (r = 0.9) to 0.38–0.40 (r = 0.5) but is 0.03
+  at Bacteria collapse, the r → 0 limit, so the RR peak lies at r < 0.5, which was not sampled.
+- Spec:
+  - Changed: the levels, r ∈ {0.4, 0.3}; 0.5 / 0.7 / 0.9 rerun as the E7b baseline.
+  - Fixed: the E7/E7b data (4 synthetic settings × 5 seeds; JoS_2022 bacteria 42, 341 and 247
+    with 360, 467 and 848 features), Spearman ranks, mean and medoid aggregation, k = 50.
+  - Code under test: the production `LatentComponentJoin` and `SquaredWard` functions (E7b tested
+    the prototype). Ward ρ² vs C0 (calibrated and at C0's m) is reported for reference only.
+  - Decision rule, fixed before running: E7's agreement rule (synthetic cells averaged over seeds,
+    which reproduces E7b's logged 18 / 20 / 21 counts) in all 14 new cells, and an extrapolated
+    cost at 85k features within 30 min and 100 GB. Yes: add (0.3, 0.4) to both procedures. No:
+    add them to Ward only.
+  - Code: `scripts/ward_variants_coarse.py`. Tables: `outputs/ward_variants/tables/coarse_levels*.csv`.
+- Result:
+  - **Baseline reproduced:** the production code agrees with C0 in 21 of 21 cells at 0.5–0.9, and
+    the 20k-slice cost with three levels (25.2 s, 1.41 GB) matches E7b (24 s, 1.4 GB).
+  - **PC1 ρ² vs C0:** 14 of 14 new cells agree. Worst ARI 0.926 (bacterium 42, r = 0.3); the worst
+    |Δ fidelity| is 0.004 and the worst |Δ compression| 0.003.
+  - **Cost, five levels, 20k slice:** 29.3 s, 1.41 GB. Extrapolated to 85k features: about 9 min
+    (quadratic growth), and 6 GB (linear) to 25 GB (quadratic).
+  - **Ward ρ² vs C0 (reference):** at matched m, the disagreement grows at coarser levels on the
+    real bacteria (ARI 0.61–0.83 at r = 0.3, against 0.82–0.93 at 0.5), with fidelity still within
+    0.011. At the calibrated levels Ward merges less than C0 (compression 0.11–0.17 vs 0.07–0.13
+    at r = 0.3).
+  - **Within one bacterium RR stays small** (−0.07 to 0.34 for C0 at r = 0.3), as in E7: the shared
+    presence factor (S6) dominates within-bacterium λ.
+- Conclusion (by the rule): PC1 ρ² with 50 neighbours agrees with exact ClustOfVar at r = 0.4 and
+  0.3, at a feasible cost, so both levels can be added to both procedures.
+- Limitations:
+  - Agreement is shown only for d ≤ 848. Whether k = 50 suffices on large bacteria is untested;
+    plausibly the k needed grows with the number of |ρ| ≥ r partners per feature, which grows as
+    r falls (conjecture).
+  - Chance-level |ρ|: 3/√(n − 1) is above 0.3 in YeZ_2018 (0.375), KarlssonFH_2013 (0.308) and
+    NagySzakalD_2017 (0.302), so r = 0.3 merges there are within noise.
+- Decision: pending (user).
+
+## 2026-11-29 Choosing the merge level r per dataset  [exploratory]
+Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `outputs/scratch/`.
+- **Coarser levels on JoS_2022** (pilot of the E7c levels, `outputs/scratch/coarse_levels_pilot/`). The 0.5 / 0.7 / 0.9
+  rows match E6 exactly. At r = 0.4 and 0.3 both RR and fidelity fall (RR 0.495 → 0.463 → 0.413), so on JoS
+  r = 0.5 is better than both coarser levels. In E6, the RR gain from 0.7 to 0.5 grows with n (−0.02 to 0.05 in the
+  six smallest cohorts, 0.11–0.23 in the six largest). Verdict: no fixed r suits all cohorts.
+- **Chance level by shuffling** (each feature's samples permuted independently; M_j = largest |ρ| with a partner of
+  the same bacterium). The shuffle SD of ρ is exactly 1/√(n − 1), but the tail is far heavier than normal, from
+  sparse co-detection: the 95% level is 0.405 instead of 0.323 (848-feature bacterium) and 0.529 instead of 0.394
+  (53k features). Within a bacterium 98.8% of real pairs exceed the chance level. Verdict: use the shuffle, not the
+  normal formula.
+- **Fixed 0.5 vs adaptive vs fitted-fixed** (`outputs/scratch/shuffle_levels_ward/`). Adaptive: each bacterium cut at
+  the 95% quantile of its own M_j. Fitted-fixed: one r per dataset, the 95% quantile of M_j pooled over all features.
+
+  | Cohort | Variant | r | Compression | RR | Fidelity | GO lift |
+  |---|---|---|---|---|---|---|
+  | JoS_2022 (n = 156) | Fixed | 0.500 | 0.209 | 0.495 | 0.814 | 2.26 |
+  | | Adaptive | 0.14–0.53 | 0.170 | 0.393 | 0.787 | 2.32 |
+  | | Fitted-fixed | 0.464 | 0.192 | 0.486 | 0.803 | 2.29 |
+  | QinJ_2012 (n = 363) | Fixed | 0.500 | 0.142 | 0.368 | 0.807 | 2.82 |
+  | | Adaptive | 0.23–0.29 (10–90%) | 0.091 | 0.360 | 0.773 | 3.02 |
+  | | Fitted-fixed | 0.271 | 0.092 | 0.383 | 0.774 | 3.03 |
+
+  - Adaptive: drop. It is worse than fitted-fixed on RR in both cohorts, at the same or lower fidelity. Small
+    bacteria get low levels (few partners), so they over-merge.
+  - Fitted-fixed: keep, needs an experiment. It follows n as expected (0.464 vs 0.271). On JoS it is close to
+    fixed 0.5. On QinJ it gives 35% fewer clusters, higher RR and GO lift, and fidelity 0.033 lower.
+  - Caveat: two cohorts, and every metric is in-sample.
+- **Pair FDR at the shuffle level** (JoS_2022, 3 bacteria per size band plus the largest; expected chance pairs
+  from the shuffles divided by real pairs above r). Even in small bacteria, nearly every pair above r_b is real:
+  FDR at r_b ≤ 0.012 for bacteria with ≥ 5 features (0.04 for a 2-feature one), and the 53k-feature bacterium
+  has 963 expected chance pairs against 480M real ones. FDR reaches 5% already at r = 0.15–0.19 in every size
+  band. Verdict: within a bacterium almost every pair is a real dependence, so chance calibration (per-feature
+  maximum or pair FDR) cannot choose the merge level; r needs a redundancy criterion (directions A, C or D).
+
+## 2026-11-30 Speed-ups and a parallel runner for the full pipeline  [engineering]
+- Why: the coming run sends every procedure (except Block co-clustering and Random control) through stages
+  2–4 on 5 folds + full data. Stage 1 is cached on folds only for Bernoulli-join; serially the run would take
+  about 50 h. Baseline timings on JoS_2022 and QinJ_2012 showed that memory, not CPU, limits how many fits
+  can run at once (Ward ρ² peaks at 50 GB on QinJ, Bernoulli-join - bacteria at 33 GB on JoS).
+- Changes (no output changes; each checked for exact equality):
+  - **Bernoulli-join - bacteria** computes φ inside each bacterium (1–2.5% of all pairs) instead of the full
+    graph. Edges and labels identical to the E6 cache on JoS_2022 full (270 M edges).
+  - **Leiden graph** is built from streamed edge pairs, with weights passed as an array: python-igraph
+    otherwise copies a 2-column array and a weight attribute into Python lists (about 150 B per edge).
+    Identical partitions on JoS's two largest components and a whole fold; that fold's peak fell from
+    32.6 to 18.1 GB at the same speed.
+  - **Ward ρ²** uses an in-place nearest-neighbour-chain Ward (numba) with scipy's arithmetic: trees identical
+    to scipy's linkage on test data with ties and on JoS bacteria up to the largest (53k features); peak
+    21.9 → 11.4 GB and 128 → 82 s on that bacterium.
+  - **Medoid** ranks many clusters at once (ranks are per column): identical medoids for every procedure on
+    JoS and QinJ; 3× faster for Gene collapse, Ward and PC1; evaluation peak on QinJ 16 → 10 GB.
+  - **Shuffle counts** with flat selection count the corrected discoveries without ranking (ranking was 3/4 of
+    the shuffle loop). Recounts through the old path are identical (JoS, 999 shuffles, 3 procedures).
+  - **PC1 ρ²** unchanged: its profile has no single hot spot (heap pops 28%, neighbour search 29%, loss
+    evaluations 18%, loop 19%). A compiled merge loop is a possible later step.
+- **Parallel runner** (`experiments/parallel.py`, `--processes N`): stage 1 fits per (dataset, scope,
+  clustering), shuffle counts per (dataset, method group), then evaluation per (dataset, scope), each in a
+  fresh process; a task starts only while the reserved peak memory fits in 180 GB (a model per clustering,
+  replaced by the measured peak of the same cohort's finished tasks).
+- Verification: JoS_2022 + QinJ_2012 with the coming procedures (Ward / PC1 at r 0.5): the parallel run took
+  65.5 min wall for 336 min of tasks. A serial `runner.run` of the same experiment on the same caches gives
+  identical tables (clustering, discoveries, Top-K redundancy, prediction summary and all 53,976 out-of-fold
+  predictions; difference 0). Evaluation alone took 34.5 min serially and 6.8 min in parallel.
+- Projection for the 16-cohort run (simulated schedule from measured times and peaks): about 5 h (4–6 h),
+  bounded by memory; stage 1 about 4–4.5 h, shuffles and evaluation under 1 h.
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real
@@ -418,7 +524,8 @@ The rest of this section describes the pre-refactor comparison (E1–E4):
    whether that reflects no signal or low power.
 6. **Stage 1, parked** (not ranked among themselves):
    - The E6 dominance analysis (rule agreed in E6), once the method list is final.
-   - Coarser levels for Ward ρ² and PC1 ρ² (|ρ| 0.4 / 0.3): feasibility and cost.
+   - How many neighbours PC1 ρ² needs as the bacterium grows (E7c limitation): k vs 2k
+     self-consistency on slices of growing d.
    - The λ global-factor caveat (S6): the top-PC projection fix.
    - Per-bacterium NMF "strain partition" (E5 latent-rank check).
    - Attaching Bernoulli-join singletons to the nearest cluster (E5).

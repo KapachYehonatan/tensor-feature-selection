@@ -12,9 +12,10 @@ validated against exact ClustOfVar in E7 and E7b (docs/research_log.md).
 from dataclasses import dataclass
 import heapq
 
+from numba import njit
 import numpy as np
 from scipy import sparse
-from scipy.cluster.hierarchy import fcluster, linkage
+from scipy.cluster.hierarchy import fcluster
 
 from methods.clustering.aggregation import cluster_members, standardized_ranks
 
@@ -134,7 +135,121 @@ def squared_ward_tree(U, block=2000):
             row = rho[i, i + 1:]
             condensed[position:position + len(row)] = np.sqrt(np.clip(2 * (1 - row ** 2), 0, None))
             position += len(row)
-    return linkage(condensed, "ward")
+    return ward_linkage(condensed, d)
+
+
+def ward_linkage(condensed, n):
+    """scipy's linkage(condensed, "ward"), computed in place: the same tree with half the memory.
+
+    scipy's nearest-neighbour chain copies the distances; this one overwrites them, so the
+    input is destroyed. Each step repeats scipy's arithmetic, so the trees are identical.
+
+    Args:
+        condensed: Condensed Euclidean distances (float64), overwritten.
+        n: Number of observations.
+
+    Returns:
+        scipy linkage matrix.
+    """
+    tree = nn_chain_ward(condensed, n)
+    tree = tree[np.argsort(tree[:, 2], kind="mergesort")]
+    relabel(tree, n)
+    return tree
+
+
+@njit(cache=True)
+def condensed_index(n, i, j):
+    """Position of the pair (i, j), i != j, in a condensed distance vector of n observations."""
+    if i < j:
+        return n * i - (i * (i + 1)) // 2 + (j - i - 1)
+    return n * j - (j * (j + 1)) // 2 + (i - j - 1)
+
+
+@njit(cache=True)
+def nn_chain_ward(D, n):
+    """Nearest-neighbour chain Ward agglomeration on condensed distances D (modified in place), as scipy's nn_chain.
+
+    Args:
+        D: Condensed distances.
+        n: Number of observations.
+
+    Returns:
+        Unsorted merges (n - 1) × 4: the two clusters by representative, distance, size.
+    """
+    tree = np.empty((n - 1, 4))
+    size = np.ones(n, dtype=np.int64)
+    chain = np.empty(n, dtype=np.int64)
+    chain_length = 0
+    y = 0
+    for k in range(n - 1):
+        if chain_length == 0:
+            chain_length = 1
+            for i in range(n):
+                if size[i] > 0:
+                    chain[0] = i
+                    break
+        # Follow nearest neighbours until two clusters are each other's nearest neighbour
+        while True:
+            x = chain[chain_length - 1]
+            if chain_length > 1:
+                y = chain[chain_length - 2]  # preferred on ties, so the chain never cycles
+                current_min = D[condensed_index(n, x, y)]
+            else:
+                current_min = np.inf
+            for i in range(n):
+                if size[i] == 0 or x == i:
+                    continue
+                dist = D[condensed_index(n, x, i)]
+                if dist < current_min:
+                    current_min = dist
+                    y = i
+            if chain_length > 1 and y == chain[chain_length - 2]:
+                break
+            chain[chain_length] = y
+            chain_length += 1
+        # Merge x into y; the merged cluster keeps the index y
+        chain_length -= 2
+        if x > y:
+            x, y = y, x
+        nx, ny = size[x], size[y]
+        tree[k, 0], tree[k, 1], tree[k, 2], tree[k, 3] = x, y, current_min, nx + ny
+        size[x] = 0
+        size[y] = nx + ny
+        # Lance-Williams update of the Ward distances to the merged cluster
+        for i in range(n):
+            ni = size[i]
+            if ni == 0 or i == y:
+                continue
+            d_xi = D[condensed_index(n, i, x)]
+            d_yi = D[condensed_index(n, i, y)]
+            t = 1.0 / (nx + ny + ni)
+            D[condensed_index(n, i, y)] = np.sqrt((ni + nx) * t * d_xi * d_xi + (ni + ny) * t * d_yi * d_yi
+                                                  - ni * t * current_min * current_min)
+    return tree
+
+
+@njit(cache=True)
+def relabel(tree, n):
+    """Name the merges of a distance-sorted tree as scipy does: cluster n + k is the k-th merge (union-find).
+
+    Args:
+        tree: Sorted merges, modified in place.
+        n: Number of observations.
+    """
+    parent = np.arange(2 * n - 1)
+    size = np.ones(2 * n - 1, dtype=np.int64)
+    for k in range(n - 1):
+        roots = [int(tree[k, 0]), int(tree[k, 1])]
+        for side in range(2):
+            root = roots[side]
+            while parent[root] != root:
+                root = parent[root]
+            roots[side] = root
+        first, second = min(roots[0], roots[1]), max(roots[0], roots[1])
+        tree[k, 0], tree[k, 1] = first, second
+        parent[first] = parent[second] = n + k
+        size[n + k] = size[first] + size[second]
+        tree[k, 3] = size[n + k]
 
 
 def ward_levels(U, correlations):

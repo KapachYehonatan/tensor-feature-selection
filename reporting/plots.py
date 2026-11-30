@@ -4,6 +4,8 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+from matplotlib.colors import to_rgba
+from matplotlib.patches import Ellipse
 import numpy as np
 import pandas as pd
 
@@ -322,8 +324,30 @@ def mean_and_se(table, column):
     return pd.DataFrame(dict(mean=grouped.mean(), se=grouped.std() / np.sqrt(grouped.count())))
 
 
+def covariance_ellipse(ax, x, y, color, coverage=.95):
+    """Draw the contour of a bivariate normal fitted to the points that holds `coverage` of its mass.
+
+    Args:
+        ax: Axes.
+        x, y: Point coordinates (NaN pairs ignored).
+        color: Edge and fill color.
+        coverage: Probability mass inside the ellipse.
+    """
+    points = np.column_stack([x, y])
+    points = points[~np.isnan(points).any(axis=1)]
+    if len(points) < 3:
+        return
+    # Axes of the ellipse: eigenvectors of the covariance, half-lengths sqrt(chi2_2 quantile × eigenvalue)
+    values, vectors = np.linalg.eigh(np.cov(points.T))
+    scale = np.sqrt(-2 * np.log(1 - coverage))  # chi-square quantile with 2 degrees of freedom
+    width, height = 2 * scale * np.sqrt(np.clip(values[::-1], 0, None))
+    angle = np.degrees(np.arctan2(vectors[1, -1], vectors[0, -1]))
+    ax.add_patch(Ellipse(points.mean(axis=0), width, height, angle=angle, facecolor=to_rgba(color, .1),
+                         edgecolor=to_rgba(color, .7), linewidth=1.2))
+
+
 def plot_summary(experiment, tradeoff, partitions, colors):
-    """Scores averaged over all datasets: the trade-off, compression, genus purity and GO lift (mean ± SE).
+    """Scores over all datasets: the trade-off per dataset, compression, genus purity and GO lift (mean ± SE).
 
     Args:
         experiment: The Experiment.
@@ -334,17 +358,22 @@ def plot_summary(experiment, tradeoff, partitions, colors):
     n_datasets = partitions.dataset.nunique()
     procedure = partitions.drop_duplicates("partition").set_index("partition").procedure
     level = partitions.drop_duplicates("partition").set_index("partition").level
-    fig, axes = plt.subplots(1, 4, figsize=(26, 7), gridspec_kw=dict(width_ratios=(2.2, 1, 1, 1)))
+    fig, axes = plt.subplots(1, 4, figsize=(30, 9), gridspec_kw=dict(width_ratios=(3, 1, 1, 1)))
 
-    # Trade-off: mean fidelity against mean redundancy reduction, with standard errors
+    # Trade-off: every dataset as a small point with a 95% covariance ellipse, the mean ± SE on top
     rr, fid = mean_and_se(tradeoff, "redundancy_reduction"), mean_and_se(tradeoff, "fidelity")
     for name in rr.index:
+        color, marker = colors[procedure[name]], LEVEL_MARKERS[level[name]]
+        part = tradeoff[tradeoff.partition.eq(name)]
+        axes[0].scatter(part.fidelity, part.redundancy_reduction, color=color, marker=marker, s=12, alpha=.4)
+        covariance_ellipse(axes[0], part.fidelity, part.redundancy_reduction, color)
         axes[0].errorbar(fid.loc[name, "mean"], rr.loc[name, "mean"], xerr=fid.loc[name, "se"],
-                         yerr=rr.loc[name, "se"], color=colors[procedure[name]], marker=LEVEL_MARKERS[level[name]],
-                         markersize=9, linestyle="", elinewidth=1, capsize=2)
+                         yerr=rr.loc[name, "se"], color=color, marker=marker, markersize=9, markeredgecolor="black",
+                         linestyle="", elinewidth=1, capsize=2)
     axes[0].axhline(0, color="gray", linestyle="--")
     axes[0].axhline(1, color="gray", linestyle=":")
-    axes[0].set(title=f"Trade-off ({TRADEOFF_AGGREGATION} aggregation)",
+    axes[0].set(title=f"Trade-off ({TRADEOFF_AGGREGATION} aggregation)\nsmall points = datasets, "
+                      "ellipse = 95% contour of a fitted normal, large point = mean ± SE",
                 xlabel="Fidelity: mean rho^2 of each feature with its cluster feature (higher is better)",
                 ylabel="Redundancy reduction (higher is better)")
     axes[0].grid(alpha=.2)
@@ -365,7 +394,7 @@ def plot_summary(experiment, tradeoff, partitions, colors):
         ax.grid(axis="x", alpha=.2)
     axes[1].set_xscale("log")
     save_clustering(fig, experiment, colors, level_handles(), "clustering_summary.png",
-                    f"Stage 1 scores averaged over {n_datasets} datasets (mean ± SE; missing bar: not defined)")
+                    f"Stage 1 scores over {n_datasets} datasets (bars: mean ± SE; missing bar: not defined)")
 
 
 def plot_coherence(experiment, partitions, datasets, colors, column, ylabel):
@@ -393,6 +422,53 @@ def plot_coherence(experiment, partitions, datasets, colors, column, ylabel):
         if column == "go_lift" else []
     save_clustering(fig, experiment, colors, random, f"clustering_{column}.png",
                     f"Stage 1 {ylabel.split(':')[0]} of non-singleton clusters (missing bar: not defined)")
+
+
+RULE_COLORS = {"Fixed 0.5": "tab:blue", "z-scale": "tab:orange", "Fitted-fixed 0.05": "tab:green",
+               "Fitted-fixed 0.01": "tab:olive", "Adaptive 0.05": "tab:red", "Adaptive 0.01": "tab:purple"}
+
+
+def plot_threshold_choice(experiment):
+    """E8 figures: RR and fidelity against r per cohort with each rule's choice, and the RR peak against n.
+
+    Args:
+        experiment: The Experiment whose tables (clustering metrics and rule_choice) are read.
+    """
+    metrics = pd.concat([pd.read_csv(path) for path in sorted(experiment.tables.glob("clustering_metrics_*.csv"))])
+    rules = pd.read_csv(experiment.tables / "rule_choice.csv")
+    datasets = list(dict.fromkeys(metrics.dataset))
+    curves = [Line2D([], [], color="black", label="RR on the grid"),
+              Line2D([], [], color="gray", linestyle="--", label="Fidelity on the grid")]
+
+    # Per cohort: the grid curves, each rule at its r (adaptive at the r with the same fidelity)
+    fig, axes = dataset_grid(len(datasets), 6, 4.5)
+    for ax, dataset in zip(axes, datasets):
+        grid = metrics[metrics.dataset.eq(dataset) & metrics.procedure.eq("Grid")].sort_values("r")
+        ax.plot(grid.r, grid.redundancy_reduction, color="black")
+        ax.plot(grid.r, grid.fidelity, color="gray", linestyle="--")
+        for row in rules[rules.dataset.eq(dataset)].itertuples():
+            ax.scatter(row.r_equivalent, row.redundancy_reduction, color=RULE_COLORS[row.rule], s=40, zorder=3)
+        n = rules.loc[rules.dataset.eq(dataset), "n"].iloc[0]
+        ax.set(title=f"{dataset} (n = {n})", xlabel="Merge level r (|rho| at which two single features merge)",
+               ylabel="RR (solid) and fidelity (dashed)")
+        ax.grid(alpha=.2)
+    save_clustering(fig, experiment, RULE_COLORS, curves, "rr_vs_r.png",
+                    "Ward ρ² - bacteria: redundancy reduction and fidelity against r (medoid); dots = rules")
+
+    # RR peak against n, with c / sqrt(n - 1) for the median c over all cohorts
+    peaks = rules.drop_duplicates("dataset")
+    c = np.median(peaks.r_peak * np.sqrt(peaks.n - 1))
+    n_values = np.linspace(peaks.n.min(), peaks.n.max(), 200)
+    fig, ax = plt.subplots(figsize=(7, 5))
+    ax.scatter(peaks.n, peaks.r_peak, color="black")
+    ax.vlines(peaks.n, peaks.near_peak_low, peaks.near_peak_high, color="gray", alpha=.5)
+    ax.plot(n_values, c / np.sqrt(n_values - 1), color="tab:orange")
+    ax.set(xlabel="Samples n", ylabel="r at the RR peak (bar: levels within 0.01 of the peak RR)",
+           title=f"RR peak against cohort size; curve = {c:.2f} / sqrt(n - 1)")
+    ax.grid(alpha=.2)
+    experiment.figures.mkdir(parents=True, exist_ok=True)
+    fig.savefig(experiment.figures / "peak_vs_n.png", dpi=150, bbox_inches="tight")
+    plt.close(fig)
 
 
 def save_clustering(fig, experiment, colors, extra_handles, filename, title):

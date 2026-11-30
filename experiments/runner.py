@@ -28,6 +28,7 @@ from methods.clustering.aggregation import mean, standardized_ranks
 from methods.clustering.bernoulli_join.phi_graph import phi_edges
 from methods.method import family_size, select_features
 from methods.preprocessing import prevalence_filter
+from methods.selection import flat
 
 OUTPUTS = Path(__file__).resolve().parents[1] / "outputs"
 CHEAP_CLUSTERINGS = (Identity, AxisCollapse)  # fitted in seconds, never cached
@@ -101,15 +102,33 @@ def run_dataset(data, experiment):
     rows = defaultdict(list)
     for scope, train, valid in scopes(data.y, experiment.n_folds, experiment.seed):
         print(f"{data.name}/{scope}", flush=True)
-        fitted = fit_methods(data, scope, train, experiment)
-        rows["clustering"] += [dict(dataset=data.name, scope=scope, method=method.name,
-                                    **cluster_summary(result["labels"], result["info"]))
-                               for method, result in fitted.items()]
-        if scope == "full":
-            rows["topk_redundancy"] += topk_redundancy_rows(data, fitted, experiment)
-            rows["discoveries"] += discovery_rows(data, fitted, experiment)
-        else:
-            rows["predictions"] += prediction_tables(data, fitted, train, valid, int(scope.split("_")[1]), experiment)
+        for name, scope_table in scope_rows(data, scope, train, valid, experiment).items():
+            rows[name] += scope_table
+    return rows
+
+
+def scope_rows(data, scope, train, valid, experiment):
+    """Evaluate every method on one scope: predictions on a fold, discoveries on the full data.
+
+    Args:
+        data: The Dataset.
+        scope: Scope name.
+        train, valid: Training and validation rows.
+        experiment: The Experiment.
+
+    Returns:
+        Dict table name -> rows (dicts, or dataframes for predictions).
+    """
+    rows = defaultdict(list)
+    fitted = fit_methods(data, scope, train, experiment)
+    rows["clustering"] = [dict(dataset=data.name, scope=scope, method=method.name,
+                               **cluster_summary(result["labels"], result["info"]))
+                          for method, result in fitted.items()]
+    if scope == "full":
+        rows["topk_redundancy"] = topk_redundancy_rows(data, fitted, experiment)
+        rows["discoveries"] = discovery_rows(data, fitted, experiment)
+    else:
+        rows["predictions"] = prediction_tables(data, fitted, train, valid, int(scope.split("_")[1]), experiment)
     return rows
 
 
@@ -350,10 +369,27 @@ def count_shuffled_discoveries(data, methods, Z, ids, experiment):
         batch = test(labels[start:start + SHUFFLE_BATCH])
         for (offset, evidence), method in product(enumerate(batch), methods):
             n_hypotheses = family_size(method, len(ids), data.X.shape[1])
-            counts[method][start + offset] = len(select_features(method, Z, ids, evidence, n_hypotheses, 0)[1])
+            counts[method][start + offset] = discovery_count(method, Z, ids, evidence, n_hypotheses)
         if start % 200 == 0:
             print(f"{data.name}: shuffles {start}/{experiment.n_shuffles}", flush=True)
     return counts
+
+
+def discovery_count(method, Z, ids, evidence, n_hypotheses):
+    """Number of discoveries of a method on given evidence; flat selection needs no ranking for this.
+
+    Args:
+        method: The Method.
+        Z, ids: Cluster matrix and cluster IDs.
+        evidence: P-values or log e-values per column.
+        n_hypotheses: Size of the corrected family.
+
+    Returns:
+        Number of discoveries.
+    """
+    if method.selection is flat:
+        return int(np.count_nonzero(method.correction(evidence, n_hypotheses)))
+    return len(select_features(method, Z, ids, evidence, n_hypotheses, 0)[1])
 
 
 def write_tables(tables, directory):
@@ -495,7 +531,11 @@ def main(experiment, plot):
     parser = argparse.ArgumentParser(description=f"Run the {experiment.name} experiment.")
     parser.add_argument("--plot-only", action="store_true", help="Redraw figures from saved tables.")
     parser.add_argument("--workers", type=int, default=experiment.workers, help="Threads of every step.")
+    parser.add_argument("--processes", type=int, help="Run in parallel tasks (experiments/parallel.py).")
     args = parser.parse_args()
-    if not args.plot_only:
+    if args.processes and not args.plot_only:
+        from experiments.parallel import run_parallel  # imported here: it imports this module
+        run_parallel(experiment, args.processes)
+    elif not args.plot_only:
         run(replace(experiment, workers=args.workers))
     plot(experiment)

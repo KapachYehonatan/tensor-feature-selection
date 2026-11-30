@@ -87,11 +87,12 @@ def leiden_component(i, j, weight, resolution, seed):
         vertices: Sorted feature positions of the component, membership: cluster of each.
     """
     vertices = np.unique(np.r_[i, j])
-    local_edges = np.column_stack((np.searchsorted(vertices, i), np.searchsorted(vertices, j)))
-    graph = ig.Graph(n=len(vertices), edges=local_edges, directed=False)
-    graph.es["weight"] = weight.tolist()
+    # Edges pair by pair and weights as an array: a 2-column array or a weight attribute would first become
+    # Python lists (about 150 bytes per edge); the graph and the partition are the same
+    graph = ig.Graph(n=len(vertices), edges=zip(np.searchsorted(vertices, i), np.searchsorted(vertices, j)),
+                     directed=False)
     ig.set_random_number_generator(random.Random(seed))
-    partition = graph.community_leiden(objective_function="modularity", weights="weight",
+    partition = graph.community_leiden(objective_function="modularity", weights=weight,
                                        resolution=resolution, n_iterations=-1)
     return vertices, np.asarray(partition.membership, dtype=np.int64)
 

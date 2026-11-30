@@ -45,7 +45,7 @@ def detected_fraction(X, labels, rows=None):
     return mean(detected, labels)
 
 
-def medoid(X, labels, rows, block=50_000_000):
+def medoid(X, labels, rows, block=50_000_000, batch=50_000_000):
     """The member with the highest total |Spearman| to the other members on the fitting rows (exact).
 
     Args:
@@ -53,6 +53,7 @@ def medoid(X, labels, rows, block=50_000_000):
         labels: Cluster label per feature.
         rows: Fitting rows.
         block: Largest number of correlations held in memory at once.
+        batch: Largest number of rank values held in memory at once.
 
     Returns:
         Z (the medoid's values), ids.
@@ -61,17 +62,43 @@ def medoid(X, labels, rows, block=50_000_000):
     X_rows = X[rows]
     ids, members_of = cluster_members(labels)
     chosen = np.array([members[0] for members in members_of])
-    for k, members in enumerate(members_of):
-        if len(members) <= 2:
-            continue  # with two members both are equally central
-        ranks = standardized_ranks(X_rows[:, members].toarray())
-        # Total |Spearman| of each member to all members, a block of members at a time
-        total = np.empty(len(members))
-        step = max(1, block // len(members))
-        for start in range(0, len(members), step):
-            total[start:start + step] = np.abs(ranks[:, start:start + step].T @ ranks).sum(axis=1)
-        chosen[k] = members[np.argmax(total)]  # includes the self-correlation, 1 for every varying member
+    # With two members both are equally central; larger clusters are ranked many at once (ranks are per column)
+    large = [k for k, members in enumerate(members_of) if len(members) > 2]
+    for group in size_batches(large, [len(members_of[k]) for k in large], max(1, batch // len(rows))):
+        all_ranks = standardized_ranks(X_rows[:, np.concatenate([members_of[k] for k in group])].toarray())
+        start = 0
+        for k in group:
+            members = members_of[k]
+            ranks = all_ranks[:, start:start + len(members)]  # column-major, like a cluster ranked alone
+            start += len(members)
+            # Total |Spearman| of each member to all members, a block of members at a time
+            total = np.empty(len(members))
+            step = max(1, block // len(members))
+            for first in range(0, len(members), step):
+                total[first:first + step] = np.abs(ranks[:, first:first + step].T @ ranks).sum(axis=1)
+            chosen[k] = members[np.argmax(total)]  # includes the self-correlation, 1 for every varying member
     return X[:, chosen].tocsr(), ids
+
+
+def size_batches(items, sizes, limit):
+    """Split items into consecutive batches whose sizes sum to at most limit (an item larger than limit is alone).
+
+    Args:
+        items: Items in order.
+        sizes: Size of each item.
+        limit: Largest total size of a batch.
+
+    Returns:
+        List of item lists.
+    """
+    batches, current, total = [], [], 0
+    for item, size in zip(items, sizes):
+        if current and total + size > limit:
+            batches.append(current)
+            current, total = [], 0
+        current.append(item)
+        total += size
+    return batches + [current] if current else batches
 
 
 def cluster_members(labels):

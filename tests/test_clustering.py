@@ -3,13 +3,14 @@ import unittest
 
 import numpy as np
 from scipy import sparse, stats
+from scipy.cluster.hierarchy import linkage
 
 from evaluation.clustering import (fidelity, genus_purity, go_coherence, go_lift, go_null, inflation,
                                    redundancy_reduction)
 from methods.clustering import (AxisCollapse, BacteriumJoin, BernoulliJoin, BlockCoClustering, FeatureContext,
                                 Identity, LatentComponentJoin, RandomControl, SquaredWard, represent)
 from methods.clustering.agglomerative import (latent_component_merges, nearest_neighbours, rank1_merged,
-                                              ward_levels)
+                                              ward_levels, ward_linkage)
 from methods.clustering.aggregation import detected_fraction, mean, medoid, standardized_ranks
 from methods.clustering.bernoulli_join.leiden import fallback_thresholds, leiden_labels
 from methods.clustering.bernoulli_join.phi_graph import EPSILON, phi_edges
@@ -109,6 +110,17 @@ class StructuredClusteringTests(unittest.TestCase):
         per_cluster = np.unique(np.column_stack((labels[:, 0], context.axes[:, 0])), axis=0)
         self.assertEqual(len(per_cluster), len(np.unique(labels[:, 0])))
 
+    def test_bacterium_join_edges_per_bacterium_equal_filtered_graph(self):
+        X = correlated_detections(80, 12, np.random.default_rng(4))
+        context = toy_context(X.shape[1], X)
+        join = BacteriumJoin(workers=1)
+        filtered = join.within_bacterium_edges(X, context)
+        per_bacterium = join.within_bacterium_edges(X, toy_context(X.shape[1]))
+        self.assertGreater(len(filtered[0]), 0)
+        for expected, actual in zip(filtered, per_bacterium):
+            np.testing.assert_array_equal(expected, actual)
+        np.testing.assert_array_equal(join.fit(X, context)[0], join.fit(X, toy_context(X.shape[1]))[0])
+
     def test_random_control_keeps_sizes_and_is_reproducible(self):
         X = correlated_detections(80, 12, np.random.default_rng(3))
         context = toy_context(X.shape[1], X)
@@ -132,7 +144,7 @@ class AggregationTests(unittest.TestCase):
         rng = np.random.default_rng(4)
         X = correlated_detections(50, 8, rng)
         labels = rng.integers(0, 4, X.shape[1])
-        Z, ids = medoid(X, labels, np.arange(50), block=7)  # small blocks exercise the blocking
+        Z, ids = medoid(X, labels, np.arange(50), block=7, batch=50 * 5)  # small blocks and batches
         ranks = standardized_ranks(X.toarray())
         correlation = np.abs(ranks.T @ ranks) / 50
         for column, cluster in enumerate(ids):
@@ -275,6 +287,17 @@ class AgglomerativeClusteringTests(unittest.TestCase):
             original, negated = run(U), run(flipped)
             for level in range(3):
                 self.assertTrue(same_partition(original[:, level], negated[:, level]))
+
+    def test_in_place_ward_equals_scipy(self):
+        rng = np.random.default_rng(13)
+        for d in (2, 3, 20, 300):
+            U = block_vectors(rng, noise=1.)[:, :d] if d <= 20 else rng.normal(size=(30, d))
+            U[:, d // 2] = U[:, 0]  # an exact duplicate: a zero distance and ties
+            U = standardized_ranks(U) / np.sqrt(U.shape[0])
+            rho = np.clip(U.T @ U, -1, 1)[np.triu_indices(d, 1)]
+            condensed = np.sqrt(np.clip(2 * (1 - rho ** 2), 0, None))
+            expected = linkage(condensed.copy(), "ward")
+            np.testing.assert_array_equal(ward_linkage(condensed, d), expected)
 
     def test_rank1_merge_never_exceeds_the_exact_eigenvalue(self):
         rng = np.random.default_rng(12)
