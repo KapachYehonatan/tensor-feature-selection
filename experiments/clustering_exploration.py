@@ -14,8 +14,8 @@ PROCEDURES = {
     "Bernoulli-join": BernoulliJoin(),
     "Bernoulli-join - bacteria": BacteriumJoin(),  # class name kept: it is part of the cache key
     "Block co-clustering": BlockCoClustering(),
-    "Ward ρ² - bacteria": SquaredWard(),  # levels |rho| 0.5 / 0.7 / 0.9
-    "PC1 ρ² - bacteria": LatentComponentJoin(),  # scalable ClustOfVar, levels as Ward
+    "Ward ρ² - bacteria": SquaredWard(),  # one partition per merge-level rule (E9); E6 ran levels 0.5 / 0.7 / 0.9
+    "PC1 ρ² - bacteria": LatentComponentJoin(),  # scalable ClustOfVar, rules as Ward
     "Random control": RandomControl(BernoulliJoin()),  # Bernoulli-join sizes, random members
 }
 EXPERIMENT = Experiment("clustering_exploration", ("JoS_2022", "QinJ_2012"), methods=())

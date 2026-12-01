@@ -504,8 +504,8 @@ def level_rows(dataset, procedure, level, labels, X, context, shared, aggregatio
     lift, go_coverage = go_lift(labels, context.axes[:, 1], shared["go"], shared["go_null"])
     partition = dict(dataset=dataset, procedure=procedure, level=level, n_features=len(labels),
                      n_clusters=n_clusters, compression=n_clusters / len(labels),
-                     genus_purity=genus_purity(labels, context.axes[:, 0], context.taxonomy[:, 1]), go_lift=lift)
-    print(f"{dataset}: {procedure} L{level} GO feature coverage {go_coverage:.3f}", flush=True)
+                     genus_purity=genus_purity(labels, context.axes[:, 0], context.taxonomy[:, 1]), go_lift=lift,
+                     go_coverage=go_coverage)
 
     rows = []
     for name, aggregation in (dict(mean=mean) if n_clusters == len(labels) else aggregations).items():

@@ -8,17 +8,19 @@ Entries E1–E4 were reconstructed on 2026-11-23 from git history and the saved 
 `outputs/archive/pre_refactor_2026-11/*/tables/`. Their numbers were recomputed from those tables; their questions and
 decisions are inferred and should be corrected where wrong.
 
-## Current state (2026-11-29)
+## Current state (2026-12-01)
 - **Pipeline:** four stages, clustering → selection → test → correction (refactor of
   2026-11-23). Stage 1 (clustering) is the current focus; stages 2–4 have no stage doc yet.
-- **Stage 1 procedures** (E5 decision, E7b; see `docs/stages/1_clustering.md`): Identity,
+- **Stage 1 procedures** (E5 decision, E7b, E9; see `docs/stages/1_clustering.md`): Identity,
   Bacteria collapse, Gene collapse, Bernoulli-join, Bernoulli-join - bacteria, Block
-  co-clustering, Ward ρ² - bacteria and PC1 ρ² - bacteria (levels |ρ| 0.5 / 0.7 / 0.9),
-  Random control. Aggregations: mean, medoid, detected fraction.
+  co-clustering, Ward ρ² - bacteria and PC1 ρ² - bacteria (one partition per merge-level rule:
+  fixed 0.5, fitted-fixed, adaptive, adaptive-floor), Random control. Aggregations kept: mean and
+  medoid (E10 decision).
 - **Stage 1 metrics:** redundancy reduction (RR, from λ), fidelity, compression, genus
-  purity, GO lift. RR and fidelity are threshold-free and compare across cohorts.
-- **Stage 1 status:** the 16-cohort run (E6) with all 9 procedures finished on 2026-11-26.
-  Results are not analysed yet, by choice: the method list is still exploratory.
+  purity, GO lift with its GO coverage (revised 2026-12-01: simGIC on propagated BP + MF terms,
+  feature weighting). RR and fidelity are threshold-free and compare across cohorts.
+- **Stage 1 status:** E6 (stage 1 only) and E9 (stages 2–4 with fixed choices) ran on 16 cohorts;
+  prediction does not separate the procedures (E9).
 
 The rest of this section describes the pre-refactor comparison (E1–E4):
 - **Data:** 16 cMD/ASAP cohorts, binary disease-vs-control. Features are (bacterium, gene)
@@ -502,6 +504,197 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   predictions; difference 0). Evaluation alone took 34.5 min serially and 6.8 min in parallel.
 - Projection for the 16-cohort run (simulated schedule from measured times and peaks): about 5 h (4–6 h),
   bounded by memory; stage 1 about 4–4.5 h, shuffles and evaluation under 1 h.
+
+## 2026-11-30 E9: merge-level rules for Ward / PC1, and the full pipeline on 16 cohorts  [exploratory]
+- Question: do the stage 1 procedures, and the four merge-level rules for Ward ρ² and PC1 ρ², change what
+  the pipeline delivers: prediction and discoveries?
+- Setup (`experiments/pipeline_comparison.py`, parallel runner):
+  - Methods (13): Identity, Bacteria collapse, Gene collapse, Bernoulli-join, Bernoulli-join - bacteria, and
+    Ward ρ² / PC1 ρ² - bacteria × {fixed 0.5, fitted-fixed, adaptive, adaptive-floor} (α = 0.05; rules in
+    `docs/stages/1_clustering.md`). Block co-clustering and Random control are left out.
+  - Stages 2–4 fixed: medoid → flat → Mann-Whitney → BY 0.10. Seed-42 5-fold CV with Top-K at K = 1–10
+    and 20, 30, …, 100; full data with 999 label shuffles.
+  - Reported, without tests or a decision rule: AUROC at K = 10 and against K, `real_discoveries`,
+    `null_any_discovery_rate` (against 0.10 and 0.10 + 2 SE), `shuffle_p_value`, and the E6 RR and
+    fidelity of the full-data partitions. No real-data FDR estimate: that needs the simulator (open
+    question 1).
+  - E8 (`ward_threshold_choice`) is superseded and removed.
+- Pre-checks: on JoS_2022 full, the fixed 0.5 columns of the new Ward and PC1 are identical to the E6 level
+  0.5 partitions; r_D = 0.464 and the Ward adaptive partition (95,570 clusters) match the scratch comparison.
+- Pilot (JoS_2022, QinJ_2012; `outputs/scratch/pipeline_comparison_pilot/`): 50 min wall, no task above its
+  memory reservation. Reproductions exact: Ward fixed 0.5 RR 0.495 (E6); r_D 0.464 / 0.271 on the full data;
+  the E3 method (Bernoulli-join, mean) gives E3's AUROC at K = 1, 10, 50, discoveries (418 / 395) and shuffle
+  statistics. On the folds r_D is higher (0.51–0.52 JoS, 0.31 QinJ), as expected with 20% fewer samples.
+- Run (16 cohorts, `outputs/pipeline_comparison/`): 4 h 33 min wall (stage 1 3 h 18 min, shuffles 14 min,
+  evaluation 51 min, stage 1 metrics 5 min). 17 of 548 tasks peaked above their padded reservation, by at
+  most 7% (largest: LiJ_2017 fold_3 Bernoulli-join - bacteria, 32.7 GB against 30.7); the 200 GB scope was
+  never reached.
+- Results (empirical, descriptive; mean ± SE over 16 cohorts):
+
+  | Method | AUROC, K = 10 | Δ vs Identity (wins) | Tested / raw (median) | Discoveries (median) | Max null rate | RR | Fidelity |
+  |---|---|---|---|---|---|---|---|
+  | Identity | 0.726 ± 0.028 | | 1 | 2807 | 0.030 | 0 | 1 |
+  | Gene collapse | 0.734 ± 0.027 | +0.008 ± 0.006 (8) | 0.69 | 1821 | 0.034 | −0.03 | 0.81 |
+  | Bacteria collapse | 0.690 ± 0.020 | −0.036 ± 0.018 (6) | 0.0003 | 5.5 | 0.039 | −0.00 | 0.51 |
+  | Bernoulli-join | 0.714 ± 0.022 | −0.012 ± 0.020 (5) | 0.17 | 241 | 0.080 | 0.38 | 0.71 |
+  | Bernoulli-join - bacteria | 0.719 ± 0.025 | −0.007 ± 0.018 (3) | 0.18 | 182 | 0.081 | 0.42 | 0.72 |
+  | Ward, fixed 0.5 | 0.725 ± 0.026 | −0.001 ± 0.013 (8) | 0.15 | 314 | 0.059 | 0.38 | 0.83 |
+  | Ward, fitted-fixed | 0.730 ± 0.025 | +0.004 ± 0.012 (7) | 0.14 | 345 | 0.050 | 0.38 | 0.81 |
+  | Ward, adaptive | 0.732 ± 0.025 | +0.006 ± 0.012 (8) | 0.13 | 317 | 0.049 | 0.32 | 0.81 |
+  | Ward, adaptive-floor | 0.730 ± 0.025 | +0.004 ± 0.012 (7) | 0.14 | 338 | 0.051 | 0.36 | 0.81 |
+  | PC1, fixed 0.5 | 0.731 ± 0.026 | +0.005 ± 0.010 (7) | 0.14 | 293 | 0.057 | 0.41 | 0.82 |
+  | PC1, fitted-fixed | 0.732 ± 0.024 | +0.006 ± 0.014 (8) | 0.12 | 212 | 0.050 | 0.41 | 0.80 |
+  | PC1, adaptive | 0.728 ± 0.024 | +0.002 ± 0.013 (8) | 0.11 | 200 | 0.067 | 0.34 | 0.80 |
+  | PC1, adaptive-floor | 0.734 ± 0.024 | +0.008 ± 0.013 (8) | 0.12 | 213 | 0.052 | 0.38 | 0.80 |
+
+  - **Prediction does not separate the stage 1 choices.** At K = 10 all procedures except Bacteria
+    collapse and the two Bernoulli-joins are within ±0.01 of Identity, with SE about 0.012 on the
+    paired differences and wins near 8 / 16. Over the K grid the ordering changes from K to K (for example,
+    Identity is best at K = 100, 0.742, and the Ward / PC1 rules at K = 30, 0.73–0.74).
+  - **Rules against fixed 0.5:** Ward's three shuffle rules are +0.005 to +0.007 (wins 9–10 / 16), PC1's
+    −0.003 to +0.003 (wins 7–9), all about one SE. The rules compress a little more than fixed 0.5 (12–14%
+    against 14–15% of the raw features) at a fidelity cost of about 0.02; adaptive has the lowest RR (0.32 / 0.34).
+  - **Bacteria collapse** is the only clear loss (−0.036, median −0.04), and the Bernoulli-joins are
+    slightly below Identity (medians −0.02 to −0.03).
+  - **Validity under the global null holds everywhere:** the highest `null_any_discovery_rate` is 0.081
+    (HMP_2019, Bernoulli-join - bacteria), below 0.10 and the 0.119 band; the Bernoulli-joins have the
+    highest rates (mean 0.013), the rules 0.008–0.010, Identity 0.006.
+  - **Discoveries:** the discovered share of tested clusters is about 0.045 for every Ward / PC1 rule,
+    0.036 for the Bernoulli-joins and 0.072 for Identity. Discovery counts scale with the number of tested
+    clusters, so fewer clusters give fewer discoveries, with no sign of a rule that finds more per cluster.
+  - **Enrichment:** shuffle p ≤ 0.05 in 13–14 of 16 cohorts for every method. KarlssonFH_2013 and YeZ_2018
+    are not enriched under any method, and LiJ_2017 under 4.
+  - **Stability across cohorts (empirical):** the cohort SD of RR is 0.26–0.28 for the two Bernoulli-joins
+    and 0.07–0.10 for every Ward / PC1 rule; the SD of the AUROC difference to Identity at K = 10 is
+    0.072–0.078 against 0.042–0.055. With 16 cohorts the RR gap is clear, the AUROC gap only suggestive.
+  - **Top-K redundancy and RR disagree for the Bernoulli-joins.** Mean |r| of the full-data Top-K (K = 20, 50, 100) is
+    0.24–0.28 for them against 0.32–0.41 for Ward / PC1 (Identity 0.51–0.53), at similar RR. A scratch split on FengQ_2015
+    and QinJ_2012 (`redundancy_split.py`, scratchpad) shows that the two metrics look at different pairs:
+    - RR averages over all cluster pairs, 93–99% of them between bacteria; the 1–7% within-bacterium pairs
+      carry 22–66% of the remaining excess ρ².
+    - The Top-50 under Identity comes from only 4–7 bacteria (up to 31 features from one), with |r| 0.50–0.54
+      even between bacteria.
+    - Under Ward / PC1 the Top-50 are clusters of median size 7.5–12 from 8–12 bacteria (up to 28 from one);
+      under both Bernoulli-joins they are singletons (median size 1) from 11–14 bacteria, with |r| 0.09–0.14
+      between bacteria and weaker evidence (median −log10 p 5.1–6.4 against 6.1–6.8).
+    - Reading: the Bernoulli-joins absorb the strongly co-detected, disease-associated modules into large
+      communities, so their Top-K is filled with unmerged, weaker and less correlated features. Lower
+      Top-K redundancy here comes with lower AUROC, so it is not by itself a gain. Ranks against raw values
+      do not explain the gap: the Top-50 mean ρ² follows the mean |r| closely.
+- Reading: with medoid → MW → BY fixed, the merge-level rule matters little for prediction and validity;
+  it mainly moves the trade-off between compression and fidelity. Top-K AUROC is a weak criterion for
+  stage 1, because the Top-10 of many cohorts is already predictive without clustering. Whether a rule
+  improves FDR or power cannot be seen on real data (open question 1).
+
+## 2026-12-01 E10: cluster aggregation for prediction (continues E9)  [experiment]
+- Question: does a cluster feature that averages its members (mean, PC1 score) predict better than the medoid?
+- Motivation:
+  - E9: the merge-level rule does not move Top-10 AUROC. Under ridge, Identity's redundant Top-K already
+    averages copies of the strong signal, while a medoid is a single raw feature (conjecture).
+  - Existing tables (E3 mean against E9 medoid, same folds, 16 cohorts, K = 10): Bacteria collapse
+    +0.029 ± 0.011 (13 / 16 cohorts), Bernoulli-join +0.012 ± 0.006 (12 / 16), Gene collapse +0.008 ± 0.008 (7 / 16).
+- Spec (`experiments/aggregation_comparison.py`):
+  - Changed: the aggregation; medoid (E9), mean of raw values (E3), PC1 score (new: ECDF ranks fitted on the
+    training rows, top eigenvector weights; `docs/stages/1_clustering.md`). The PC1 score puts values on the
+    rank scale, so Identity is also run as "Identity, PC1 score" (Identity on the rank scale).
+  - Partitions, all from the cache: Ward ρ² and PC1 ρ² - bacteria at fitted-fixed (primary), Bacteria
+    collapse, Gene collapse, Bernoulli-join, Bernoulli-join - bacteria (secondary), and Identity raw and
+    PC1 score (references). 20 methods.
+  - Fixed: E9 / README protocol (flat, MW, BY 0.10, seed-42 5-fold CV, K = 1–10 and 20–100, 999 shuffles).
+  - Baseline: the same partition with medoid; the medoid rows must reproduce E9.
+  - Data: pilot on JoS_2022 and QinJ_2012, then all 16 cohorts.
+  - Primary metric: per-cohort difference in mean fold AUROC at K = 10, aggregation − medoid.
+    Secondary: AUROC over the K grid; discoveries and `null_any_discovery_rate`; RR and fidelity per aggregation.
+  - Decision rule: an aggregation beats medoid for a procedure if the two-sided Wilcoxon signed-rank over 16
+    cohorts gives p < 0.05 after Holm over the 4 primary comparisons (mean and PC1 score, for Ward and PC1),
+    and the median difference is ≥ +0.01. "PC1 score" against "Identity, PC1 score" separates averaging from
+    the rank transform (reported). The other partitions are descriptive.
+- Pilot (JoS_2022, QinJ_2012; `outputs/scratch/aggregation_comparison_pilot/`, 18 min, stage 1 from the cache):
+  - The medoid rows reproduce E9 exactly (prediction and discovery tables, difference 0; JoS Ward
+    fitted-fixed medoid RR 0.486, fidelity 0.803).
+  - A bug in the first pilot run: PC1 scores with negative weights went below 0, while `mann_whitney`
+    assumes non-negative sparse columns (the implicit zeros are ranked together at the bottom). Gene collapse
+    then had P(≥ 1 discovery) = 1.000 under label shuffles. Fixed by shifting such columns to a minimum of 0
+    (a constant shift; no rank and no scaled model changes); the rerun gives 0.000 / 0.002.
+  - Mean fold AUROC at K = 10, medoid / mean / PC1 score:
+
+    | Partition | JoS_2022 | QinJ_2012 |
+    |---|---|---|
+    | Ward ρ², fitted-fixed | 0.749 / 0.785 / 0.741 | 0.634 / 0.633 / 0.641 |
+    | PC1 ρ², fitted-fixed | 0.792 / 0.784 / 0.780 | 0.637 / 0.637 / 0.664 |
+    | Bernoulli-join | 0.732 / 0.735 / 0.753 | 0.651 / 0.644 / 0.632 |
+    | Bacteria collapse | 0.777 / 0.716 / 0.756 | 0.695 / 0.693 / 0.687 |
+    | Gene collapse | 0.747 / 0.808 / 0.741 | 0.641 / 0.638 / 0.695 |
+
+  - Averaging raises Ward / PC1 discoveries about 3-fold on QinJ (Ward 582 / 1,605 / 1,675) at a fidelity
+    cost of 0.04–0.07; P(≥ 1 discovery) ≤ 0.009 for every method.
+- Conclusion: none on the question. Two cohorts cannot resolve differences of about 0.01 (per-cohort SE about
+  0.03), and the differences of about 0.02 or more go both ways: mean +0.036 (Ward, JoS), +0.061 (Gene collapse, JoS)
+  and −0.061 (Bacteria collapse, JoS); PC1 score +0.027 (PC1 ρ², QinJ), +0.054 (Gene collapse, QinJ) and
+  −0.019 / +0.021 (Bernoulli-join, QinJ / JoS).
+- Decision (user, 2026-12-01): stop after the pilot, no 16-cohort run. Keep **mean** and **medoid** as the
+  aggregation options; drop the PC1 score (its code, test and doc section were removed, so the pilot tables are
+  the only record). The support for keeping the mean is the E3 mean against E9 medoid comparison above, not
+  this pilot.
+
+## 2026-12-01 Why GO lift is higher for the Bernoulli-joins  [exploratory]
+- Tried on FengQ_2015 and WirbelJ_2018 (drawn at random, seed 20261201, from the cohorts other than JoS and QinJ),
+  full data, cached labels; script `go_lift_audit.py` (scratchpad), tables `outputs/scratch/go_lift_audit/`. The
+  audit reproduces the logged GO lift of every partition exactly.
+- Pair level, no clustering (all within-bacterium pairs, up to 1,000 annotated features per bacterium): GO
+  Jaccard does not rise with |φ| or |ρ|. Most pairs are strongly correlated (about half have |ρ| ≥ 0.5 at
+  n ≈ 110), φ and ρ almost always agree, and the lift dips to 0.65–0.7 at 0.5–0.7. The four methods' scored
+  pairs sit at the same |φ| and |ρ| (0.78–0.87), where the surface predicts a lift of about 0.81 for all.
+  Random within-bacterium pairs score 0.82–0.91 against the global null. Verdict: drop "co-detection captures
+  function better than abundance".
+- Weighting: GO lift averages over clusters. The Bernoulli-joins have about 5,000 scored clusters (Ward / PC1
+  about 50,000), and 94% of their scored features are in clusters of more than 100 members (lift 1.3–1.6). Lift
+  (FengQ / WirbelJ), weighted per cluster → per feature → per pair:
+  Bernoulli-join 4.10 / 4.00 → 1.09 / 1.13 → 0.64 / 0.79; Bernoulli-join - bacteria 4.05 / 3.91 → 1.13 / 1.15
+  → 0.67 / 0.76; Ward fitted-fixed 2.36 / 2.45 → 1.53 / 1.54 → 0.87 / 0.83; PC1 fitted-fixed 2.42 / 2.51 →
+  1.53 / 1.52 → 0.91 / 0.78; Random control 1.01 / 0.96 → 0.95 / 0.98 → 0.89 / 0.95. At equal cluster size
+  the Bernoulli clusters are more coherent (size 3–5: 4.3–4.6 against 2.8–3.1), but these small clusters hold
+  only about 5% of their clustered features. Verdict: needs a decision on the metric's weighting.
+- Reading: the higher GO lift of the Bernoulli-joins is mostly the cluster weighting; per feature, Ward and PC1
+  group features more coherently. What makes small clusters coherent is cluster structure, not the pair's φ or ρ
+  (conjecture: functional modules are the deviations from a shared species factor).
+
+## 2026-12-01 GO lift revised: simGIC on propagated BP + MF terms, feature weighting  [decision]
+- Motivation: the GO lift audit above. The old lift averaged a plain GO Jaccard over clusters, on direct terms
+  only (median 2 terms per annotated feature; the 10 most frequent terms, led by "integral component of
+  membrane" and "ATP binding", covered 66% of annotated features).
+- Decision (user, 2026-12-01), defined in `docs/stages/1_clustering.md`:
+  - GO terms propagated to their ancestors with go-basic.obo (release 2026-07-26); biological process and
+    molecular function pooled, cellular component left out. Annotated prevalence-kept features: 48–55% per
+    cohort, median 14 terms (BP alone: 27–28%; any direct GO term: 62% on FengQ_2015).
+  - Gene similarity simGIC (Pesquita et al. 2008, the best measure in their evaluation; `docs/references.md`).
+  - Feature weighting, estimated from 10^6 sampled (feature, cluster-mate) pairs, against the mean simGIC of
+    random feature pairs; GO coverage (share of annotated features in scored clusters) as its companion.
+  - Derived here: the feature-weighted lift equals the member-count-weighted cluster coherence exactly when
+    every member of a cluster has the same number of valid mates; otherwise it differs by
+    sum_k N_k Cov(J, w) / sum_k a_k (0.0001 for Bernoulli-join on FengQ_2015).
+- Behaviour tests (FengQ_2015's real annotation, `go_lift_behaviour.py`, scratchpad), expected / observed:
+  - Random partitions (pairs, geometric sizes, Bernoulli-join sizes): 1 ± 0.03 / 0.992, 1.003, 1.000. Pass.
+  - 10 identical-annotation pairs + one random cluster of 1,000: 1.465 / 1.465 (the cluster-weighted value
+    would be 22.6). Pass.
+  - Features without BP / MF terms in clusters: no credit / NaN, coverage 0. Pass.
+  - Clusters sharing a rare term (share 0.1–0.3%) vs a frequent one (5–15%): rare > frequent > 1 / 13.1 > 5.0.
+    Pass.
+  - One coherent pair + singletons: high with coverage near 0 / 24.7, coverage 0.0000. Pass.
+  - Random clusters of the 20% most richly annotated features: > 1 (caveat) / 2.38. The global null does not
+    adjust for which features are clustered; for the real partitions the effect is 1–1.2% at most (mean
+    simGIC of their scored features to random features / null: 0.988–1.003 on FengQ_2015 and WirbelJ_2018).
+  - Sampling: Ward fitted-fixed on FengQ_2015 over 5 seeds, SD 0.003.
+- Re-score (`scripts/rescore_go_lift.py`): GO lift and GO coverage recomputed in every saved stage 1 table of
+  E5, E6 and E9 from the cached partitions, and their figures redrawn. Old values:
+  `outputs/scratch/go_lift_rescore/go_lift_jaccard_before.csv`. Median over 16 cohorts, old → new (GO coverage):
+  Ward ρ² 0.5 / 0.7 / 0.9 2.41 / 2.19 / 1.67 → 1.79 / 1.77 / 1.64 (0.94 / 0.86 / 0.54); PC1 ρ² 2.47 / 2.20 / 1.68
+  → 1.75 / 1.76 / 1.63; Ward and PC1 rules (E9) 1.72–1.79; Block co-clustering 3.80 → 1.29; Bernoulli-join
+  4.16 → 1.24; Bernoulli-join - bacteria 4.10 → 1.24; Bacteria collapse 1.10 → 1.08; Random control 1.01 →
+  1.00 (range 0.994–1.004). The ranking reverses: the within-bacterium agglomerations now have the most
+  coherent clusters.
+- GO lift values in earlier entries (E5, E6, "Choosing the merge level r", the audit above) use the old
+  definition.
 
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.

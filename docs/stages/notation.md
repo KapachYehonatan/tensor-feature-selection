@@ -24,6 +24,14 @@
   vectors it equals Spearman.
 - $\rho_{kl} = \rho(z_k, z_l)$: the correlation between two cluster features.
 
+## Merge levels (within-bacterium agglomeration)
+- $r$: merge level; two single features merge iff $\left| \rho \right| \ge r$.
+- $M_j$: the largest $\left| \rho \right|$ of feature $j$ with a partner of its bacterium after
+  shuffling every feature's samples independently.
+- $r_b$, $r_D$: the $1 - \alpha$ quantiles of $M_j$ within bacterium $b$ and over the whole cohort
+  (adaptive and fitted-fixed rules); $\alpha$ is the share of features allowed a chance partner above
+  the level. These are scalars, unlike the rank vectors $r_j$ of stage 1.
+
 ## Fitting rule
 Stages 1 and 2 never use $y$, except where a stage doc says so. Everything is fitted on the
 training rows of a fold, or on all samples in the full-data scope.

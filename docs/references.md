@@ -71,3 +71,20 @@ statistic itself is classical.
   from the data.
 - **Bichat et al. (2020).** Phylogeny in microbiome differential abundance has no effect on
   power or FDR. *Front. Microbiol.* 11, 649. A warning for our taxonomy collapses.
+
+## Functional coherence of clusters (GO)
+Search on 2026-12-01 (web, abstracts and package docs): an established metric for how functionally coherent
+gene clusters are, to replace the hand-made GO lift of stage 1.
+
+- **Pesquita et al. (2008).** Metrics for GO based protein semantic similarity: a systematic evaluation.
+  *BMC Bioinformatics* 9(Suppl 5), S4. doi:10.1186/1471-2105-9-S5-S4. simGIC (the information-content
+  weighted Jaccard of two genes' GO term sets, with terms propagated to their ancestors) performed best
+  overall, ahead of Resnik with best-match average. Candidate gene-pair similarity for GO lift.
+- **Datta & Datta (2006).** Methods for evaluating clustering algorithms for gene expression data using a
+  reference set of functional classes. *BMC Bioinformatics* 7, 397. The biological homogeneity index (BHI),
+  implemented in the R package clValid (Brock et al., *J. Stat. Softw.*, 2008): within-cluster agreement of
+  functional classes, averaged over clusters, in [0, 1]. The established cluster-validation index closest to
+  GO lift; it averages over clusters, the weighting that the 2026-12-01 audit found misleading here.
+- **Gene set coherence from pairwise similarity, against random sets.** Several papers score a gene set by
+  the GO similarity of its gene pairs and compare it with random sets (e.g. PMC2680416, PMC2588600); the
+  search found no single agreed benchmark that fixes the aggregation and the random baseline.

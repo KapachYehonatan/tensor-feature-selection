@@ -10,6 +10,7 @@ from scipy.io import mmwrite
 
 from datasets.acquisition import acquire
 from datasets.acquisition.prepare import prepare, prepare_matrix
+from datasets.annotations import propagate, read_ontology
 from datasets.loading import load
 from methods.preprocessing import prevalence_filter
 
@@ -70,6 +71,65 @@ class DatasetTests(unittest.TestCase):
         X = sparse.csr_matrix(np.column_stack((np.ones(40), np.r_[np.zeros(34), np.ones(6)], np.r_[np.ones(5), np.zeros(35)])))
         np.testing.assert_array_equal(prevalence_filter(X[:36]), [0, 2])
         np.testing.assert_array_equal(prevalence_filter(X), [0, 1, 2])
+
+
+
+
+class OntologyTests(unittest.TestCase):
+    def test_read_ontology_and_propagate(self):
+        # B is_a A (root); C is_a B and part_of D; D is_a A; E is obsolete; F is a molecular function (kept);
+        # G is a cellular component (dropped)
+        obo = """format-version: 1.2
+
+[Term]
+id: GO:A
+namespace: biological_process
+
+[Term]
+id: GO:B
+namespace: biological_process
+alt_id: GO:B2
+is_a: GO:A ! a
+
+[Term]
+id: GO:C
+namespace: biological_process
+is_a: GO:B ! b
+relationship: part_of GO:D ! d
+
+[Term]
+id: GO:D
+namespace: biological_process
+is_a: GO:A ! a
+
+[Term]
+id: GO:E
+namespace: biological_process
+is_obsolete: true
+
+[Term]
+id: GO:F
+namespace: molecular_function
+
+[Term]
+id: GO:G
+namespace: cellular_component
+
+[Typedef]
+id: part_of
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "go.obo"
+            path.write_text(obo)
+            parents, alias = read_ontology(path)
+        self.assertEqual(parents, {"GO:A": [], "GO:B": ["GO:A"], "GO:C": ["GO:B", "GO:D"], "GO:D": ["GO:A"],
+                                   "GO:F": []})
+        self.assertEqual(alias, {"GO:B2": "GO:B"})
+        terms = sorted(parents)
+        # Gene 0: C directly -> A, B, C, D; gene 1: D -> A, D; gene 2: F only
+        direct = sparse.csr_matrix(np.array([[0, 0, 1, 0, 0], [0, 0, 0, 1, 0], [0, 0, 0, 0, 1]], dtype=float))
+        np.testing.assert_array_equal(propagate(direct, terms, parents).toarray(),
+                                      [[1, 1, 1, 1, 0], [1, 0, 0, 1, 0], [0, 0, 0, 0, 1]])
 
 
 if __name__ == "__main__":

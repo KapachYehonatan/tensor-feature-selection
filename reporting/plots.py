@@ -12,8 +12,13 @@ import pandas as pd
 PALETTE = {"Bacteria-collapsed": "tab:orange", "Gene-collapsed": "tab:green", "Bernoulli-join": "tab:blue"}
 
 
+RULE_SHADES = {"Ward ρ² - bacteria": "Purples", "PC1 ρ² - bacteria": "Reds"}  # one hue per procedure with rules
+OTHER_COLORS = ("tab:gray", "tab:orange", "tab:green", "tab:brown", "tab:cyan", "tab:olive", "tab:pink")
+
+
 def method_colors(experiment):
-    """Color of each method: fixed for the baselines, tab10 for the others.
+    """Color of each method: fixed for the E3 baselines, shades of one hue for the rules of one procedure
+    ("<procedure>, <rule>"), distinct colors for the others.
 
     Args:
         experiment: The Experiment.
@@ -21,7 +26,18 @@ def method_colors(experiment):
     Returns:
         Dict method name -> color, in method order.
     """
-    return {m.name: PALETTE.get(m.name, plt.get_cmap("tab10")(i % 10)) for i, m in enumerate(experiment.methods)}
+    colors = {}
+    for method in experiment.methods:
+        procedure = method.name.partition(", ")[0]
+        if method.name in PALETTE:
+            colors[method.name] = PALETTE[method.name]
+        elif procedure in RULE_SHADES and ", " in method.name:
+            shade = sum(name.startswith(procedure + ", ") for name in colors)
+            colors[method.name] = plt.get_cmap(RULE_SHADES[procedure])(.4 + .18 * shade)
+        else:
+            colors[method.name] = OTHER_COLORS[sum(color in OTHER_COLORS for color in colors.values())
+                                               % len(OTHER_COLORS)]
+    return colors
 
 
 def k_tag(ks):
@@ -95,7 +111,7 @@ def method_bars(ax, table, dataset, colors, column, ylabel):
     values = [part.loc[name, column] if name in part.index else np.nan for name in names]
     ax.bar(range(len(names)), values, color=list(colors.values()))
     ax.set(title=dataset.replace("_unique", ""), xticks=range(len(names)), xlabel="Method", ylabel=ylabel)
-    ax.set_xticklabels(names, fontsize=8)
+    ax.set_xticklabels(names, fontsize=8, rotation=90 if len(names) > 6 else 0)
     ax.grid(axis="y", alpha=.2)
 
 
@@ -234,7 +250,7 @@ def plot_join_filter(experiment):
          f"Join correlation filtering: CV AUROC (mean ± SD over {experiment.n_folds} folds) and Top-K redundancy")
 
 
-LEVEL_MARKERS = ("o", "s", "^")  # level 0 (coarsest) to 2 (finest)
+LEVEL_MARKERS = ("o", "s", "^", "D")  # partition column: level 0-2 (coarse to fine) or the 4 Ward / PC1 rules
 TRADEOFF_AGGREGATION = "medoid"  # the trade-off figures show one aggregation per procedure
 
 
@@ -256,36 +272,45 @@ def dataset_grid(n_datasets, width, height):
     return fig, axes.flat
 
 
-def plot_clustering(experiment):
+def plot_clustering(experiment, metrics=None, colors=None):
     """Draw the stage 1 exploration figures from the clustering_metrics tables.
 
     Args:
-        experiment: The Experiment whose tables are read.
+        experiment: The Experiment whose figures folder is written (and whose tables are read by default).
+        metrics: Clustering metric rows to draw instead of the experiment's tables.
+        colors: Procedure name -> color; tab10 by default.
     """
-    metrics = pd.concat([pd.read_csv(path) for path in sorted(experiment.tables.glob("clustering_metrics_*.csv"))])
-    metrics["partition"] = metrics.procedure + " L" + metrics.level.astype(str)
-    colors = {name: plt.get_cmap("tab10")(i % 10) for i, name in enumerate(dict.fromkeys(metrics.procedure))}
+    if metrics is None:
+        metrics = pd.concat([pd.read_csv(path) for path in sorted(experiment.tables.glob("clustering_metrics_*.csv"))])
+    metrics = metrics.reset_index(drop=True)
+    # A procedure with one level is labelled by its name alone
+    several = metrics.groupby("procedure")["level"].transform("nunique").gt(1)
+    metrics["partition"] = metrics.procedure.where(~several, metrics.procedure + " L" + metrics.level.astype(str))
+    if colors is None:
+        colors = {name: plt.get_cmap("tab10")(i % 10) for i, name in enumerate(dict.fromkeys(metrics.procedure))}
     datasets = list(dict.fromkeys(metrics.dataset))
     # One aggregation for the trade-off; Identity has only the mean, which equals the medoid for singletons
     tradeoff = metrics[metrics.aggregation.eq(TRADEOFF_AGGREGATION) | metrics.procedure.eq("Identity")]
     partitions = metrics.drop_duplicates(["dataset", "partition"])
-    plot_tradeoff(experiment, tradeoff, datasets, colors)
+    levels = sorted(metrics.level.unique())
+    plot_tradeoff(experiment, tradeoff, datasets, colors, levels)
     plot_coherence(experiment, partitions, datasets, colors, "genus_purity",
                    "Genus purity: share of members in one-genus clusters")
-    plot_coherence(experiment, partitions, datasets, colors, "go_lift", "GO lift: GO coherence / random feature pairs")
-    plot_summary(experiment, tradeoff, partitions, colors)
+    plot_coherence(experiment, partitions, datasets, colors, "go_lift",
+                   "GO lift: mean simGIC to cluster-mates / random feature pairs")
+    plot_summary(experiment, tradeoff, partitions, colors, levels)
 
 
-def level_handles():
-    """Legend handles for the level markers and the redundancy reduction reference lines."""
-    handles = [Line2D([], [], color="gray", marker=marker, linestyle="", label=f"Level {level}")
-               for level, marker in enumerate(LEVEL_MARKERS)]
+def level_handles(levels):
+    """Legend handles for the markers of the drawn levels (only when there are several) and the RR reference lines."""
+    handles = [Line2D([], [], color="gray", marker=LEVEL_MARKERS[level], linestyle="", label=f"Level {level}")
+               for level in levels] if len(levels) > 1 else []
     handles.append(Line2D([], [], color="gray", linestyle="--", label="RR 0: no reduction (raw features)"))
     handles.append(Line2D([], [], color="gray", linestyle=":", label="RR 1: cluster features at chance level"))
     return handles
 
 
-def plot_tradeoff(experiment, metrics, datasets, colors):
+def plot_tradeoff(experiment, metrics, datasets, colors, levels):
     """Redundancy reduction against fidelity of every partition, per dataset (one aggregation).
 
     Args:
@@ -293,6 +318,7 @@ def plot_tradeoff(experiment, metrics, datasets, colors):
         metrics: Clustering metrics, one row per partition (TRADEOFF_AGGREGATION).
         datasets: Datasets to draw.
         colors: Procedure name -> color.
+        levels: Levels drawn (for the marker legend).
     """
     fig, axes = dataset_grid(len(datasets), 8, 6)
     for ax, dataset in zip(axes, datasets):
@@ -305,9 +331,9 @@ def plot_tradeoff(experiment, metrics, datasets, colors):
         ax.set(title=dataset, xlabel="Fidelity: mean rho^2 of each feature with its cluster feature (higher is better)",
                ylabel="Redundancy reduction: share of raw excess λ - 1 removed (higher is better)")
         ax.grid(alpha=.2)
-    save_clustering(fig, experiment, colors, level_handles(), "clustering_tradeoff.png",
+    save_clustering(fig, experiment, colors, level_handles(levels), "clustering_tradeoff.png",
                     f"Stage 1 trade-off ({TRADEOFF_AGGREGATION} aggregation); color = procedure, "
-                    "marker = level, size = clusters / features")
+                    + ("marker = level, " if len(levels) > 1 else "") + "size = clusters / features")
 
 
 def mean_and_se(table, column):
@@ -346,7 +372,7 @@ def covariance_ellipse(ax, x, y, color, coverage=.95):
                          edgecolor=to_rgba(color, .7), linewidth=1.2))
 
 
-def plot_summary(experiment, tradeoff, partitions, colors):
+def plot_summary(experiment, tradeoff, partitions, colors, levels):
     """Scores over all datasets: the trade-off per dataset, compression, genus purity and GO lift (mean ± SE).
 
     Args:
@@ -354,6 +380,7 @@ def plot_summary(experiment, tradeoff, partitions, colors):
         tradeoff: One row per dataset and partition, TRADEOFF_AGGREGATION.
         partitions: One row per dataset and partition (partition-level metrics).
         colors: Procedure name -> color.
+        levels: Levels drawn (for the marker legend).
     """
     n_datasets = partitions.dataset.nunique()
     procedure = partitions.drop_duplicates("partition").set_index("partition").procedure
@@ -393,7 +420,7 @@ def plot_summary(experiment, tradeoff, partitions, colors):
         ax.set_ylim(len(positions) - .5, -.5)  # the same rows in every panel, even where a metric is undefined
         ax.grid(axis="x", alpha=.2)
     axes[1].set_xscale("log")
-    save_clustering(fig, experiment, colors, level_handles(), "clustering_summary.png",
+    save_clustering(fig, experiment, colors, level_handles(levels), "clustering_summary.png",
                     f"Stage 1 scores over {n_datasets} datasets (bars: mean ± SE; missing bar: not defined)")
 
 
@@ -424,53 +451,6 @@ def plot_coherence(experiment, partitions, datasets, colors, column, ylabel):
                     f"Stage 1 {ylabel.split(':')[0]} of non-singleton clusters (missing bar: not defined)")
 
 
-RULE_COLORS = {"Fixed 0.5": "tab:blue", "z-scale": "tab:orange", "Fitted-fixed 0.05": "tab:green",
-               "Fitted-fixed 0.01": "tab:olive", "Adaptive 0.05": "tab:red", "Adaptive 0.01": "tab:purple"}
-
-
-def plot_threshold_choice(experiment):
-    """E8 figures: RR and fidelity against r per cohort with each rule's choice, and the RR peak against n.
-
-    Args:
-        experiment: The Experiment whose tables (clustering metrics and rule_choice) are read.
-    """
-    metrics = pd.concat([pd.read_csv(path) for path in sorted(experiment.tables.glob("clustering_metrics_*.csv"))])
-    rules = pd.read_csv(experiment.tables / "rule_choice.csv")
-    datasets = list(dict.fromkeys(metrics.dataset))
-    curves = [Line2D([], [], color="black", label="RR on the grid"),
-              Line2D([], [], color="gray", linestyle="--", label="Fidelity on the grid")]
-
-    # Per cohort: the grid curves, each rule at its r (adaptive at the r with the same fidelity)
-    fig, axes = dataset_grid(len(datasets), 6, 4.5)
-    for ax, dataset in zip(axes, datasets):
-        grid = metrics[metrics.dataset.eq(dataset) & metrics.procedure.eq("Grid")].sort_values("r")
-        ax.plot(grid.r, grid.redundancy_reduction, color="black")
-        ax.plot(grid.r, grid.fidelity, color="gray", linestyle="--")
-        for row in rules[rules.dataset.eq(dataset)].itertuples():
-            ax.scatter(row.r_equivalent, row.redundancy_reduction, color=RULE_COLORS[row.rule], s=40, zorder=3)
-        n = rules.loc[rules.dataset.eq(dataset), "n"].iloc[0]
-        ax.set(title=f"{dataset} (n = {n})", xlabel="Merge level r (|rho| at which two single features merge)",
-               ylabel="RR (solid) and fidelity (dashed)")
-        ax.grid(alpha=.2)
-    save_clustering(fig, experiment, RULE_COLORS, curves, "rr_vs_r.png",
-                    "Ward ρ² - bacteria: redundancy reduction and fidelity against r (medoid); dots = rules")
-
-    # RR peak against n, with c / sqrt(n - 1) for the median c over all cohorts
-    peaks = rules.drop_duplicates("dataset")
-    c = np.median(peaks.r_peak * np.sqrt(peaks.n - 1))
-    n_values = np.linspace(peaks.n.min(), peaks.n.max(), 200)
-    fig, ax = plt.subplots(figsize=(7, 5))
-    ax.scatter(peaks.n, peaks.r_peak, color="black")
-    ax.vlines(peaks.n, peaks.near_peak_low, peaks.near_peak_high, color="gray", alpha=.5)
-    ax.plot(n_values, c / np.sqrt(n_values - 1), color="tab:orange")
-    ax.set(xlabel="Samples n", ylabel="r at the RR peak (bar: levels within 0.01 of the peak RR)",
-           title=f"RR peak against cohort size; curve = {c:.2f} / sqrt(n - 1)")
-    ax.grid(alpha=.2)
-    experiment.figures.mkdir(parents=True, exist_ok=True)
-    fig.savefig(experiment.figures / "peak_vs_n.png", dpi=150, bbox_inches="tight")
-    plt.close(fig)
-
-
 def save_clustering(fig, experiment, colors, extra_handles, filename, title):
     """Add title and a legend to the right (procedures plus extra handles), then save into the figures folder.
 
@@ -489,3 +469,98 @@ def save_clustering(fig, experiment, colors, extra_handles, filename, title):
     experiment.figures.mkdir(parents=True, exist_ok=True)
     fig.savefig(experiment.figures / filename, dpi=150, bbox_inches="tight")
     plt.close(fig)
+
+
+PIPELINE_PANELS = (("auroc_cv_mean", "Mean fold AUROC, Top-10"),
+                   ("discovery_fraction", "Discoveries / tested clusters (BY 0.10)"),
+                   ("null_any_discovery_rate", "Share of label shuffles with ≥ 1 discovery"),
+                   ("redundancy_reduction", "Redundancy reduction (full data, medoid)"),
+                   ("fidelity", "Fidelity (full data, medoid)"))
+
+
+def pipeline_table(experiment, e6_tables):
+    """Per cohort and method: AUROC at K = 10, discoveries, shuffle statistics, and stage 1 RR and fidelity.
+
+    Args:
+        experiment: The Experiment whose tables are read.
+        e6_tables: Folder of the E6 stage 1 metrics (procedures without rules).
+
+    Returns:
+        DataFrame, one row per dataset and method.
+    """
+    summary = pd.read_csv(experiment.tables / "prediction_summary.csv")
+    auroc = summary.loc[summary.requested_k.eq(10), ["dataset", "method", "auroc_cv_mean"]]
+    discoveries = pd.read_csv(experiment.tables / "discoveries.csv")
+    discoveries["discovery_fraction"] = discoveries.real_discoveries / discoveries.tested_features
+    discoveries = discoveries[["dataset", "method", "real_discoveries", "discovery_fraction",
+                               "null_any_discovery_rate", "shuffle_p_value"]]
+    stage1 = pd.concat([pd.read_csv(path) for folder in (experiment.tables, e6_tables)
+                        for path in sorted(folder.glob("clustering_metrics_*.csv"))])
+    # The medoid row of each partition (Identity has only the mean row: every cluster is one feature)
+    stage1 = stage1.sort_values("aggregation", key=lambda aggregation: aggregation.ne("medoid"), kind="stable")
+    stage1 = stage1.drop_duplicates(["dataset", "procedure"]).rename(columns=dict(procedure="method"))
+    stage1 = stage1[["dataset", "method", "redundancy_reduction", "fidelity"]]
+    return auroc.merge(discoveries, on=["dataset", "method"]).merge(stage1, on=["dataset", "method"], how="left")
+
+
+def plot_pipeline_summary(experiment, e6_tables):
+    """E9 figures: per-method summaries over cohorts, and per-cohort AUROC differences; writes pipeline_summary.csv.
+
+    Args:
+        experiment: The Experiment whose tables are read.
+        e6_tables: Folder of the E6 stage 1 metrics (procedures without rules).
+    """
+    colors = method_colors(experiment)
+    table = pipeline_table(experiment, e6_tables)
+    table.to_csv(experiment.tables / "pipeline_summary.csv", index=False)
+    names = list(colors)
+    jitter = np.random.default_rng(0)
+
+    # Bars: mean ± SE over cohorts, dots: cohorts; last panel: share of cohorts with shuffle p ≤ 0.05
+    fig, axes = plt.subplots(1, len(PIPELINE_PANELS) + 1, figsize=(5 * (len(PIPELINE_PANELS) + 1), 7))
+    for ax, (column, label) in zip(axes, PIPELINE_PANELS):
+        for position, name in enumerate(names):
+            values = table.loc[table.method.eq(name), column].dropna()
+            if values.empty:
+                continue
+            ax.bar(position, values.mean(), yerr=values.std() / np.sqrt(len(values)), color=colors[name],
+                   alpha=.7, capsize=3)
+            ax.scatter(position + jitter.uniform(-.25, .25, len(values)), values, color="black", s=6, zorder=3)
+        if column == "discovery_fraction":
+            ax.set_yscale("symlog", linthresh=1e-4)
+        if column == "null_any_discovery_rate":
+            ax.axhline(.10, color="black", linestyle=":")
+            ax.axhline(.10 + 2 * np.sqrt(.1 * .9 / experiment.n_shuffles), color="black", linestyle="--", alpha=.5)
+        ax.set(title=label, ylabel=label, xticks=range(len(names)))
+        ax.set_xticklabels(names, rotation=90, fontsize=8)
+        ax.grid(axis="y", alpha=.2)
+    significant = table.assign(significant=table.shuffle_p_value.le(.05)).groupby("method").significant.mean()
+    axes[-1].bar(range(len(names)), [significant.get(name, np.nan) for name in names], color=list(colors.values()))
+    axes[-1].set(title="Cohorts with shuffle p ≤ 0.05", ylabel="Share of cohorts", ylim=(0, 1), xticks=range(len(names)))
+    axes[-1].set_xticklabels(names, rotation=90, fontsize=8)
+    axes[-1].grid(axis="y", alpha=.2)
+    save(fig, experiment, colors, "pipeline_summary.png",
+         f"Stages 2-4 over {table.dataset.nunique()} cohorts (bars: mean ± SE, dots: cohorts; "
+         "dotted line 0.10, dashed 0.10 + 2 SE)")
+
+    # Per-cohort AUROC differences: each rule against fixed 0.5, each procedure against Identity
+    wide = table.pivot(index="dataset", columns="method", values="auroc_cv_mean")
+    rule_pairs = [(name, name.partition(", ")[0] + ", fixed 0.5") for name in names
+                  if ", " in name and name.partition(", ")[0] in RULE_SHADES and not name.endswith("fixed 0.5")]
+    identity_pairs = [(name, "Identity") for name in names if name != "Identity"]
+    fig, axes = plt.subplots(1, 2, figsize=(16, 7), gridspec_kw=dict(width_ratios=(len(rule_pairs) + 1,
+                                                                                    len(identity_pairs) + 1)))
+    for ax, pairs, title in ((axes[0], rule_pairs, "Rule minus fixed 0.5 (same procedure)"),
+                             (axes[1], identity_pairs, "Method minus Identity")):
+        pairs = [(name, reference) for name, reference in pairs if name in wide and reference in wide]
+        for position, (name, reference) in enumerate(pairs):
+            difference = (wide[name] - wide[reference]).dropna()
+            ax.scatter(position + jitter.uniform(-.2, .2, len(difference)), difference, color=colors[name], s=15)
+            ax.hlines(difference.median(), position - .3, position + .3, color="black")
+        ax.axhline(0, color="gray", linewidth=.8)
+        ax.set(title=title, ylabel="Difference in mean fold AUROC at K = 10 (per cohort)",
+               xticks=range(len(pairs)))
+        ax.set_xticklabels([name for name, _ in pairs], rotation=90, fontsize=8)
+        ax.grid(axis="y", alpha=.2)
+    save(fig, experiment, colors, "pipeline_auroc_differences.png",
+         "Per-cohort AUROC differences at K = 10 (dots: cohorts, black line: median)")

@@ -41,8 +41,19 @@ $b(j) = b(l)$. Its clusters are gene modules that are co-detected within one bac
   across the $n$ fitting samples, ranked, centered and scaled. With $u_j = r_j / \sqrt{n}$, the
   Spearman correlation is $\rho(x_j, x_l) = u_j^\top u_l$, used for all pairs within the bacterium.
 - Features with constant abundance across the fitting samples stay singletons.
-- Three nested levels are set by $r \in \{0.5, 0.7, 0.9\}$, coarse to fine. Each is calibrated
-  so that two single features merge iff $\left| \rho \right| \ge r$.
+- The merge level $r$ is calibrated so that two single features merge iff $\left| \rho \right| \ge r$.
+  Four rules set it, and each gives its own partition (E9; E6 used the nested levels 0.5, 0.7, 0.9):
+  - **fixed 0.5:** $r = 0.5$ for every bacterium.
+  - **Shuffle levels.**
+    - Shuffle each feature's fitting samples independently, then let $M_j$ be the largest
+      $\left| \rho \right|$ of feature $j$ with any partner of its bacterium.
+    - A small bacterium pools up to 50 shuffles, so that its quantile rests on at least 1,000 maxima.
+    - Only the fitting rows are used, so in CV the levels are fitted per training fold.
+  - **adaptive:** $r_b$ is the $1 - \alpha$ quantile of $M_j$ over $j \in F_b$.
+  - **fitted-fixed:** $r_D$ is the $1 - \alpha$ quantile of $M_j$ over all features of the cohort (first
+    shuffle).
+  - **adaptive-floor:** $\max(r_b, r_D)$, so a bacterium is cut at least as strictly as with fitted-fixed.
+  - $\alpha = 0.05$. Ward ρ² and PC1 ρ² use the same shuffles (seed 42), so they get the same levels.
 
 **Ward ρ² - bacteria.** Ward's method on squared correlations. Each feature is mapped to
 $\Phi_j = u_j u_j^\top$; the squared distance between two maps ignores the sign of $\rho$:
@@ -167,28 +178,44 @@ is taxonomically pure. Higher is better.
   share of singleton features and reward leaving features unmerged. Fidelity includes
   singletons on purpose, because it measures the representation of every feature.
 
-**GO lift** (partition): how much more functionally coherent the clusters are than random
-feature pairs. 1 means random; higher is better.
-- Let $\Gamma(g)$ be the GO terms of gene $g$, from the direct UniRef90 map only. Genes
-  without a direct annotation are left out.
-- **Coherence of a set of pairs:** the mean Jaccard similarity of their GO term sets.
+**GO lift** (partition, revised 2026-12-01): how much more similar in function a clustered feature is to its
+cluster-mates than to random features. 1 means random; higher is better.
+- **Annotation.** $\Gamma(g)$ is the set of GO terms of gene $g$: its direct UniRef90 → GO terms (HUMAnN map),
+  propagated to all their ancestors (is_a, part_of) in the GO ontology (go-basic.obo, release 2026-07-26).
+  Biological process and molecular function terms are pooled; cellular component terms (a location, not a
+  function) are left out. Genes without such a term are unannotated. Pooling two branches departs from the
+  per-branch convention of the GO similarity tools; it keeps one number with about half of the features
+  annotated (BP alone: about 28%).
+- **Gene similarity: simGIC** (Pesquita et al. 2008). Each term has the information content
+  $\mathrm{IC}(t) = -\ln p_t$, where $p_t$ is the share of the cohort's annotated genes that carry $t$, so
+  generic terms count little:
 
 $$
-J(g, h) = \frac{\left| \Gamma(g) \cap \Gamma(h) \right|}{\left| \Gamma(g) \cup \Gamma(h) \right|}
+s(g, h) = \frac{\sum_{t \in \Gamma(g) \cap \Gamma(h)} \mathrm{IC}(t)}{\sum_{t \in \Gamma(g) \cup \Gamma(h)} \mathrm{IC}(t)}
 $$
 
-- **Partition coherence:** in each cluster with at least two different annotated genes, sample
-  up to 200 member pairs with different genes and average their $J$. Then average over these
-  clusters. Most clusters have fewer than 200 possible pairs, so this is close to exact.
-- **Null coherence:** the mean $J$ of $10^6$ random feature pairs with different annotated
-  genes, computed once per dataset. It is the expected coherence of a random partition, but
-  much less noisy than scoring one random partition.
+- **Scored features.** A cluster is scored if its annotated members have at least two different genes. $F$ is
+  the set of annotated features in scored clusters, and $m_j$ is feature $j$'s mean $s$ to its valid
+  cluster-mates (annotated members with a different gene). The null $c_0$ is the mean $s$ of random feature
+  pairs with different annotated genes.
 
 $$
-\mathrm{lift} = \frac{\mathrm{coherence}(\mathrm{partition})}{\mathrm{coherence}(\mathrm{random\ pairs})}
+\mathrm{lift} = \frac{1}{c_0} \cdot \frac{1}{\lvert F \rvert} \sum_{j \in F} m_j
 $$
 
-Sampling uses seed 42. On JoS_2022 the lift varies by about 0.2% between seeds.
+- **Feature weighting.** Every scored feature counts once, as in fidelity. Averaging over clusters instead
+  (the earlier definition, and the BHI of Datta & Datta 2006) let a few small coherent clusters dominate while
+  most features sat in large clusters of chance-level coherence (2026-12-01 audit). With equal numbers of
+  valid mates per member (always within one bacterium) the lift equals the cluster coherences weighted by
+  their annotated member counts.
+- **Estimation.** $10^6$ features are drawn uniformly from $F$, each with one valid cluster-mate drawn
+  uniformly; the null uses $10^6$ random pairs (seed 42). On FengQ_2015 the lift varies by SD 0.003 between
+  seeds.
+- **Companion: GO coverage**, the share of annotated features in $F$. A partition that clusters only a few,
+  coherent features scores high with coverage near 0, so the two are read together.
+- **Caveat (composition).** The null is the same for every partition, so a partition that clusters an
+  unusually richly annotated subset gets a lift above 1 even with random members (behaviour test S5: 2.4).
+  For the real partitions this effect is 1–1.2% at most (FengQ_2015, WirbelJ_2018).
 
 ### Summary
 | Metric | Depends on | Range | Best |
@@ -197,7 +224,7 @@ Sampling uses seed 42. On JoS_2022 the lift varies by about 0.2% between seeds.
 | Redundancy reduction | Partition, aggregation | ≤ about 1 | 1 |
 | Fidelity | Partition, aggregation | [0, 1] | 1 |
 | Genus purity | Partition | [0, 1] | 1 |
-| GO lift | Partition | ≥ 0 | Higher |
+| GO lift | Partition | ≥ 0 (1 = random) | Higher, with its GO coverage |
 
 **Caveat on λ (2026-11-25).** On synthetic blocks λ and fidelity behave as expected, except under
 a strong global factor, where averaging amplifies the shared factor and λ penalizes aggregation

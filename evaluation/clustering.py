@@ -2,13 +2,13 @@
 
 Five metrics: compression, redundancy reduction (the share of the raw features' excess
 redundancy λ - 1 that clustering removes; λ is the mean (n - 1) rho^2 over pairs, 1 = chance), fidelity (mean rho^2 of every feature with its own cluster feature), genus
-purity and GO lift (GO coherence against random feature pairs). Spearman correlations
+purity and GO lift (mean simGIC of a feature to its cluster-mates against random feature pairs). Spearman correlations
 rho are dot products of standardized ranks divided by the number of samples.
 Definitions: docs/stages/1_clustering.md.
 """
 import numpy as np
+from scipy import sparse
 
-from methods.clustering.aggregation import cluster_members
 
 SEED = 42
 
@@ -130,102 +130,118 @@ def single_valued(codes, starts):
     return np.minimum.reduceat(codes, starts) == np.maximum.reduceat(codes, starts)
 
 
-def jaccard(go, first, second):
-    """GO Jaccard similarity of gene pairs.
+def information_content(go):
+    """Information content of every GO term: -ln of the share of annotated genes that carry it (Resnik).
 
     Args:
-        go: genes × GO terms boolean sparse matrix.
-        first, second: Gene indices of the pairs (both annotated).
+        go: genes × GO terms boolean sparse matrix (propagated).
 
     Returns:
-        Jaccard similarity per pair.
+        IC per term (0 for unused terms and for terms every annotated gene carries).
     """
-    shared = np.asarray(go[first].multiply(go[second]).sum(axis=1)).ravel()
-    union = go.getnnz(axis=1)[first] + go.getnnz(axis=1)[second] - shared
-    return shared / union
+    annotated = go.getnnz(axis=1) > 0
+    share = np.asarray(go[annotated].sum(axis=0)).ravel() / max(annotated.sum(), 1)
+    return -np.log(np.where(share > 0, share, 1.))
 
 
-def go_coherence(labels, gene, go, max_pairs=200):
-    """Mean GO Jaccard similarity of sampled member pairs with different, annotated genes.
+def simgic_weights(go):
+    """IC-weighted GO matrix and each gene's total IC, the inputs of simgic.
 
     Args:
-        labels: Cluster label per feature.
-        gene: Gene index per feature (rows of go).
-        go: genes × GO terms boolean sparse matrix.
-        max_pairs: Largest number of sampled pairs per cluster (seed 42). Most clusters have
-            fewer possible pairs, so the estimate is close to exact.
+        go: genes × GO terms boolean sparse matrix (propagated).
 
     Returns:
-        Coherence (mean over clusters with a scored pair, NaN if none), and the share of
-        non-singleton-cluster features in clusters with a scored pair.
+        weighted (genes × terms, IC where a gene carries a term), total IC per gene (0 = unannotated).
     """
-    rng = np.random.default_rng(SEED)
-    annotated = np.asarray(go.getnnz(axis=1) > 0)
-    _, members_of = cluster_members(labels)
-    first, second, owner = [], [], []
-    n_multi_features, covered_features = 0, 0
-    for members in members_of:
-        if len(members) < 2:
-            continue
-        n_multi_features += len(members)
-        # Candidate pairs: annotated members, then keep pairs of different genes
-        candidates = members[annotated[gene[members]]]
-        if len(np.unique(gene[candidates])) < 2:
-            continue
-        a = rng.choice(candidates, 4 * max_pairs)
-        b = rng.choice(candidates, 4 * max_pairs)
-        different = gene[a] != gene[b]
-        a, b = a[different][:max_pairs], b[different][:max_pairs]
-        if not len(a):
-            continue
-        first.append(gene[a])
-        second.append(gene[b])
-        owner.append(np.full(len(a), len(owner)))
-        covered_features += len(members)
-    if not first:
-        return np.nan, 0.
-    owner = np.concatenate(owner)
-    per_cluster = np.bincount(owner, jaccard(go, np.concatenate(first), np.concatenate(second))) / np.bincount(owner)
-    return float(per_cluster.mean()), covered_features / n_multi_features
+    weighted = sparse.csr_matrix(go.multiply(information_content(go)[None, :]))
+    return weighted, np.asarray(weighted.sum(axis=1)).ravel()
+
+
+def simgic(weighted, total, first, second):
+    """simGIC of gene pairs (Pesquita et al. 2008): IC of the shared terms / IC of all their terms.
+
+    Args:
+        weighted, total: Output of simgic_weights.
+        first, second: Gene indices of the pairs (both with total IC > 0).
+
+    Returns:
+        Similarity per pair, in [0, 1].
+    """
+    shared = np.asarray(weighted[first].minimum(weighted[second]).sum(axis=1)).ravel()
+    return shared / (total[first] + total[second] - shared)
 
 
 def go_null(gene, go, n_pairs=1_000_000):
-    """Mean GO Jaccard similarity of random feature pairs with different, annotated genes (seed 42).
+    """Mean simGIC of random feature pairs with different, annotated genes (seed 42).
 
-    This is the expected coherence of a random partition: there a member pair is a random
-    feature pair. Computed once per dataset, it is about 10 times less noisy than scoring
-    one random partition.
+    This is the expected GO coherence of a random partition: there a feature's cluster-mate is a random
+    feature.
 
     Args:
         gene: Gene index per feature (rows of go).
-        go: genes × GO terms boolean sparse matrix.
+        go: genes × GO terms boolean sparse matrix (propagated).
         n_pairs: Number of sampled pairs.
 
     Returns:
-        Null coherence (NaN if fewer than two different annotated genes).
+        Null similarity (NaN if fewer than two different annotated genes).
     """
     rng = np.random.default_rng(SEED)
-    annotated = np.flatnonzero(np.asarray(go.getnnz(axis=1) > 0)[gene])
+    weighted, total = simgic_weights(go)
+    annotated = np.flatnonzero(total[gene] > 0)
     if len(np.unique(gene[annotated])) < 2:
         return np.nan
     # Draw twice the pairs, then keep pairs of different genes
     a, b = rng.choice(annotated, (2, 2 * n_pairs))
     different = gene[a] != gene[b]
-    return float(jaccard(go, gene[a[different][:n_pairs]], gene[b[different][:n_pairs]]).mean())
+    return float(simgic(weighted, total, gene[a[different][:n_pairs]], gene[b[different][:n_pairs]]).mean())
 
 
-def go_lift(labels, gene, go, null):
-    """GO coherence of the partition divided by the null coherence of random feature pairs.
+def go_lift(labels, gene, go, null, n_draws=1_000_000):
+    """GO lift: the mean simGIC of a feature to its cluster-mates, over the features in scored clusters,
+    divided by the null similarity of random feature pairs (feature weighting; seed 42).
+
+    A cluster is scored if its annotated members have at least two different genes; a feature's valid
+    cluster-mates are its annotated members with a different gene. Estimated from n_draws features drawn
+    uniformly from the scored clusters, each with one valid cluster-mate drawn uniformly.
 
     Args:
         labels: Cluster label per feature.
-        gene: Gene index per feature.
-        go: genes × GO terms boolean sparse matrix.
-        null: Null coherence of the dataset (see go_null).
+        gene: Gene index per feature (rows of go).
+        go: genes × GO terms boolean sparse matrix (propagated).
+        null: Null similarity of the dataset (see go_null).
+        n_draws: Number of sampled (feature, cluster-mate) pairs.
 
     Returns:
-        Lift (1 = random; NaN when no cluster has two different annotated genes or the
-        null is not positive), and the GO feature coverage of the partition.
+        Lift (1 = random; NaN when no cluster is scored or the null is not positive), and the GO coverage:
+        the share of annotated features that lie in scored clusters.
     """
-    coherence, coverage = go_coherence(labels, gene, go)
-    return (coherence / null if null > 0 else np.nan), coverage
+    rng = np.random.default_rng(SEED)
+    weighted, total = simgic_weights(go)
+    annotated = np.flatnonzero(total[gene] > 0)
+    # Annotated features grouped by cluster
+    _, cluster_of = np.unique(labels[annotated], return_inverse=True)
+    order = np.argsort(cluster_of, kind="stable")
+    members, cluster_of = annotated[order], cluster_of[order]
+    starts = np.flatnonzero(np.r_[True, np.diff(cluster_of) > 0])
+    sizes = np.diff(np.r_[starts, len(members)])
+    scored = np.repeat(~single_valued(gene[members], starts), sizes)
+    coverage = scored.mean() if len(scored) else 0.
+    if not scored.any() or not null > 0:
+        return np.nan, coverage
+    # Features drawn uniformly from the scored clusters; cluster-mates by rejection of the same gene
+    positions = rng.choice(np.flatnonzero(scored), n_draws)
+    first, cluster = members[positions], cluster_of[positions]
+    partner = np.empty(n_draws, dtype=np.int64)
+    pending = np.arange(n_draws)
+    for _ in range(50):
+        candidate = members[starts[cluster[pending]] + rng.integers(0, sizes[cluster[pending]])]
+        valid = gene[candidate] != gene[first[pending]]
+        partner[pending[valid]] = candidate[valid]
+        pending = pending[~valid]
+        if not len(pending):
+            break
+    for draw in pending:  # rare: the feature's gene fills almost all of its cluster
+        block = members[starts[cluster[draw]]:starts[cluster[draw]] + sizes[cluster[draw]]]
+        partner[draw] = rng.choice(block[gene[block] != gene[first[draw]]])
+    similarity = simgic(weighted, total, gene[first], gene[partner])
+    return float(similarity.mean() / null), float(coverage)

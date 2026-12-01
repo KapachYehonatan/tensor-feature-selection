@@ -5,12 +5,12 @@ import numpy as np
 from scipy import sparse, stats
 from scipy.cluster.hierarchy import linkage
 
-from evaluation.clustering import (fidelity, genus_purity, go_coherence, go_lift, go_null, inflation,
-                                   redundancy_reduction)
+from evaluation.clustering import (fidelity, genus_purity, go_lift, go_null, inflation, information_content,
+                                   redundancy_reduction, simgic, simgic_weights)
 from methods.clustering import (AxisCollapse, BacteriumJoin, BernoulliJoin, BlockCoClustering, FeatureContext,
                                 Identity, LatentComponentJoin, RandomControl, SquaredWard, represent)
-from methods.clustering.agglomerative import (latent_component_merges, nearest_neighbours, rank1_merged,
-                                              ward_levels, ward_linkage)
+from methods.clustering.agglomerative import (RULES, latent_component_merges, nearest_neighbours, rank1_merged,
+                                              rule_levels, shuffle_maxima, ward_levels, ward_linkage)
 from methods.clustering.aggregation import detected_fraction, mean, medoid, standardized_ranks
 from methods.clustering.bernoulli_join.leiden import fallback_thresholds, leiden_labels
 from methods.clustering.bernoulli_join.phi_graph import EPSILON, phi_edges
@@ -192,17 +192,44 @@ class ClusteringMetricTests(unittest.TestCase):
         genus = np.array([-1, -1, 7, 7, -1, -1, 8])
         self.assertAlmostEqual(genus_purity(labels, bacterium, genus), 4 / 6)
 
-        # GO: genes 0 and 1 share one of two terms (Jaccard 0.5); gene 2 is not annotated
-        go = sparse.csr_matrix(np.array([[1, 1], [0, 1], [0, 0]], dtype=bool))
-        coherence, coverage = go_coherence(np.array([0, 0, 0]), np.array([0, 1, 2]), go)
-        self.assertAlmostEqual(coherence, .5)
+        # GO: gene 0 {t0, t1}, gene 1 {t1}, gene 2 none, gene 3 {t0, t1, t2}. t1 is on every annotated gene
+        # (IC 0), so gene 1 counts as unannotated; IC(t0) = ln 1.5, IC(t2) = ln 3
+        go = sparse.csr_matrix(np.array([[1, 1, 0], [0, 1, 0], [0, 0, 0], [1, 1, 1]], dtype=bool))
+        np.testing.assert_allclose(information_content(go), [np.log(1.5), 0, np.log(3)])
+        weighted, total = simgic_weights(go)
+        expected = np.log(1.5) / (np.log(1.5) + np.log(3))
+        self.assertAlmostEqual(simgic(weighted, total, np.array([0]), np.array([3]))[0], expected)
+        # One cluster of genes 0, 1, 2, 3: only genes 0 and 3 are scored, each with the other as mate
+        lift, coverage = go_lift(np.zeros(4, int), np.arange(4), go, expected, n_draws=100)
+        self.assertAlmostEqual(lift, 1)
         self.assertEqual(coverage, 1)
-        # The only random pair of different annotated genes is (0, 1), so the null is 0.5 and the lift 1
-        null = go_null(np.array([0, 1, 2]), go, n_pairs=100)
-        self.assertAlmostEqual(null, .5)
-        self.assertAlmostEqual(go_lift(np.array([0, 0, 0]), np.array([0, 1, 2]), go, null)[0], 1)
-        # Too few annotated genes: no null
+        self.assertAlmostEqual(go_null(np.arange(4), go, n_pairs=100), expected)
+        # Too few annotated genes: no null; no scored cluster: no lift
         self.assertTrue(np.isnan(go_null(np.array([0, 0, 2]), go, n_pairs=100)))
+        self.assertTrue(np.isnan(go_lift(np.arange(4), np.arange(4), go, expected)[0]))
+
+    def test_go_lift_matches_brute_force(self):
+        rng = np.random.default_rng(6)
+        go = sparse.csr_matrix(rng.random((12, 8)) < .35)
+        gene = rng.integers(0, 12, 60)  # repeated genes, as across bacteria
+        labels = rng.integers(0, 9, 60)
+        weighted, total = simgic_weights(go)
+        terms = [set(np.flatnonzero(row)) for row in go.toarray()]
+        ic = information_content(go)
+        similarity = np.array([[sum(ic[list(terms[g] & terms[h])]) / sum(ic[list(terms[g] | terms[h])])
+                                if total[g] > 0 and total[h] > 0 else np.nan for h in range(12)] for g in range(12)])
+        np.testing.assert_allclose(simgic(weighted, total, *np.nonzero(total[:, None] * total[None, :] > 0)),
+                                   similarity[np.nonzero(total[:, None] * total[None, :] > 0)])
+        # Exact feature-weighted coherence: each feature's mean similarity to its valid mates, averaged
+        annotated = np.flatnonzero(total[gene] > 0)
+        means = [np.mean([similarity[gene[j], gene[l]] for l in annotated
+                          if labels[l] == labels[j] and gene[l] != gene[j]] or [np.nan]) for j in annotated]
+        scored = ~np.isnan(means)
+        null = np.mean([similarity[gene[a], gene[b]] for a in annotated for b in annotated if gene[a] != gene[b]])
+        self.assertAlmostEqual(go_null(gene, go, n_pairs=400_000), null, delta=.01 * null)
+        lift, coverage = go_lift(labels, gene, go, null, n_draws=400_000)
+        self.assertAlmostEqual(lift, np.nanmean(means) / null, delta=.01 * lift)
+        self.assertAlmostEqual(coverage, scored.mean())
 
 
 class SimpleClusteringTests(unittest.TestCase):
@@ -325,19 +352,44 @@ class AgglomerativeClusteringTests(unittest.TestCase):
             self.assertTrue(same_partition(exact[tau], scaled[:, level]), tau)
         self.assertEqual(len(np.unique(scaled[:, 0])), 4)  # the coarsest level recovers the four blocks
 
-    def test_fits_stay_within_bacteria_with_nested_levels(self):
+    def test_fits_stay_within_bacteria_with_one_column_per_rule(self):
         X = correlated_detections(80, 12, np.random.default_rng(14))
         context = toy_context(X.shape[1])
         for procedure in (SquaredWard(workers=1), LatentComponentJoin(workers=1)):
             labels, info = procedure.fit(X, context)
-            self.assertEqual(labels.shape, (X.shape[1], 3))
+            self.assertEqual(labels.shape, (X.shape[1], len(RULES)))
             self.assertEqual([level["n_clusters"] for level in info["levels"]],
                              [len(np.unique(column)) for column in labels.T])
-            for level in range(3):
-                per_cluster = np.unique(np.column_stack((labels[:, level], context.axes[:, 0])), axis=0)
-                self.assertEqual(len(per_cluster), len(np.unique(labels[:, level])))
-            for level in range(1, 3):
-                self.assertTrue(is_nested(labels[:, level - 1], labels[:, level]), type(procedure).__name__)
+            for column in labels.T:
+                per_cluster = np.unique(np.column_stack((column, context.axes[:, 0])), axis=0)
+                self.assertEqual(len(per_cluster), len(np.unique(column)))
+
+    def test_shuffle_maxima_match_brute_force(self):
+        U = block_vectors(np.random.default_rng(16))
+        maxima = shuffle_maxima(U, np.random.default_rng(1), 3, block=7)  # small blocks exercise the blocking
+        rng = np.random.default_rng(1)
+        for s in range(3):
+            V = np.column_stack([rng.permutation(column) for column in U.T])
+            rho = np.abs(np.corrcoef(V, rowvar=False))
+            np.fill_diagonal(rho, 0)
+            np.testing.assert_allclose(maxima[s], rho.max(axis=1))
+
+    def test_rule_levels_and_their_cuts(self):
+        X = correlated_detections(80, 12, np.random.default_rng(17))
+        context = toy_context(X.shape[1])
+        levels, info = rule_levels(X, context.axes[:, 0], .5, .05, 42)
+        for fixed, fitted, adaptive, floor in levels:
+            self.assertEqual((fixed, fitted), (.5, info["fitted_level"]))
+            self.assertEqual(floor, max(adaptive, fitted))
+        # Ward and PC1 use the same levels; the fixed column is the plain Ward cut at 0.5
+        ward, ward_info = SquaredWard(workers=1).fit(X, context)
+        pc1_info = LatentComponentJoin(workers=1).fit(X, context)[1]
+        self.assertEqual(ward_info["adaptive_levels"], pc1_info["adaptive_levels"])
+        self.assertEqual(ward_info["fitted_level"], pc1_info["fitted_level"])
+        U = standardized_ranks(X[:, context.axes[:, 0] == 0].toarray()) / np.sqrt(X.shape[0])
+        expected = ward_levels(U[:, U.any(axis=0)], (.5,))[:, 0]
+        members = np.flatnonzero(context.axes[:, 0] == 0)[U.any(axis=0)]
+        self.assertTrue(same_partition(ward[members, 0], expected))
 
     def test_constant_features_stay_singletons(self):
         X = correlated_detections(80, 4, np.random.default_rng(15)).toarray()

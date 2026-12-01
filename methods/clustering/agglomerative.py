@@ -1,7 +1,8 @@
 """Stage 1 agglomerative clustering of the features of each bacterium, on Spearman correlations.
 
-Both procedures ignore the sign of correlations and return nested levels, calibrated so that
-two single features merge iff |rho| >= r:
+Both procedures ignore the sign of correlations. Each returns one partition per rule for the merge
+level r (RULES: fixed, or chosen per cohort or per bacterium from shuffles, see rule_levels),
+calibrated so that two single features merge iff |rho| >= r:
     SquaredWard: Ward's method on the maps u u', where the distance is sqrt(2 (1 - rho^2)).
     LatentComponentJoin: greedy merging by the loss of first-component homogeneity (a scalable
         ClustOfVar); candidates are nearest neighbours, clusters are summarized by their PC1.
@@ -20,75 +21,146 @@ from scipy.cluster.hierarchy import fcluster
 from methods.clustering.aggregation import cluster_members, standardized_ranks
 
 
+RULES = ("fixed 0.5", "fitted-fixed", "adaptive", "adaptive-floor")  # label columns of both procedures
+
+
 @dataclass(frozen=True)
 class SquaredWard:
-    """Ward's method on squared Spearman correlations, within each bacterium."""
-    correlations: tuple = (.5, .7, .9)  # |rho| at which two single features merge, coarse to fine
+    """Ward's method on squared Spearman correlations within each bacterium, cut at the level of each rule."""
+    fixed: float = .5  # level r of the fixed rule
+    alpha: float = .05  # share of features allowed a chance partner above a shuffle level
+    seed: int = 42  # seed of the shuffles
     workers: int = 4  # required by the runner; threads come from the environment
 
     def fit(self, X, context):
-        """Cluster the features of every bacterium.
+        """Cluster the features of every bacterium, once per rule.
 
         Args:
             X: Samples × features matrix (fitting samples only).
             context: FeatureContext with the feature axes.
 
         Returns:
-            labels (features × levels, coarse to fine), info per level.
+            labels (features × rules, in RULES order), info (per-rule sizes and the shuffle levels).
         """
-        labels = per_bacterium(X, context.axes[:, 0], lambda U: ward_levels(U, self.correlations),
-                               len(self.correlations))
-        return labels, dict(levels=level_info(labels))
+        levels, info = rule_levels(X, context.axes[:, 0], self.fixed, self.alpha, self.seed)
+        labels = per_bacterium(X, context.axes[:, 0], ward_levels, levels)
+        return labels, dict(info, levels=level_info(labels))
 
 
 @dataclass(frozen=True)
 class LatentComponentJoin:
-    """Greedy merging by first-component homogeneity loss (scalable ClustOfVar), within each bacterium."""
-    correlations: tuple = (.5, .7, .9)  # |rho| at which two single features merge, coarse to fine
+    """Greedy merging by first-component homogeneity loss (scalable ClustOfVar) within each bacterium,
+    stopped at the level of each rule."""
+    fixed: float = .5  # level r of the fixed rule
+    alpha: float = .05  # share of features allowed a chance partner above a shuffle level
+    seed: int = 42  # seed of the shuffles
     n_neighbours: int = 50
     workers: int = 4  # required by the runner; threads come from the environment
 
     def fit(self, X, context):
-        """Cluster the features of every bacterium.
+        """Cluster the features of every bacterium, once per rule.
 
         Args:
             X: Samples × features matrix (fitting samples only).
             context: FeatureContext with the feature axes.
 
         Returns:
-            labels (features × levels, coarse to fine), info per level.
+            labels (features × rules, in RULES order), info (per-rule sizes and the shuffle levels).
         """
-        taus = [1 - r for r in self.correlations]
-        labels = per_bacterium(X, context.axes[:, 0],
-                               lambda U: latent_component_merges(U, nearest_neighbours(U, self.n_neighbours), taus),
-                               len(self.correlations))
-        return labels, dict(levels=level_info(labels))
+        levels, info = rule_levels(X, context.axes[:, 0], self.fixed, self.alpha, self.seed)
+        labels = per_bacterium(X, context.axes[:, 0], lambda U, rs: latent_component_merges(
+            U, nearest_neighbours(U, self.n_neighbours), [1 - r for r in rs]), levels)
+        return labels, dict(info, levels=level_info(labels))
 
 
-def per_bacterium(X, bacterium, cluster, n_levels):
+def rule_levels(X, bacterium, fixed, alpha, seed):
+    """Merge level r of every rule for every bacterium, from independent shuffles of each feature's samples.
+
+    M_j is the largest |rho| of feature j with a partner of its bacterium after shuffling. The adaptive
+    level r_b is the 1 - alpha quantile of M_j within bacterium b; the fitted-fixed level r_D is the
+    1 - alpha quantile over all features (first shuffle); adaptive-floor is max(r_b, r_D).
+
+    Args:
+        X: Samples × features matrix (fitting samples only).
+        bacterium: Bacterium index per feature.
+        fixed: Level of the fixed rule.
+        alpha: Quantile level 1 - alpha.
+        seed: Seed of the shuffles.
+
+    Returns:
+        levels (list, one tuple of the RULES levels per bacterium in cluster_members order; None for
+        bacteria with fewer than two varying features), info (r_D and the r_b of every bacterium).
+    """
+    X = sparse.csc_matrix(X)
+    rng = np.random.default_rng(seed)
+    adaptive, first = [], []
+    for members in cluster_members(bacterium)[1]:
+        U = standardized_ranks(X[:, members].toarray()) / np.sqrt(X.shape[0])
+        U = U[:, U.any(axis=0)]
+        if U.shape[1] < 2:
+            adaptive.append(None)
+            continue
+        # Small bacteria pool several shuffles, so their quantile rests on at least 1,000 maxima
+        maxima = shuffle_maxima(U, rng, min(50, -(-1000 // U.shape[1])))
+        adaptive.append(float(np.quantile(maxima, 1 - alpha)))
+        first.append(maxima[0])
+    fitted = float(np.quantile(np.concatenate(first), 1 - alpha)) if first else fixed
+    levels = [None if r_b is None else (fixed, fitted, r_b, max(r_b, fitted)) for r_b in adaptive]
+    ids = cluster_members(bacterium)[0]
+    info = dict(fitted_level=fitted,
+                adaptive_levels=[[int(b), r_b] for b, r_b in zip(ids, adaptive) if r_b is not None])
+    return levels, info
+
+
+def shuffle_maxima(U, rng, n_shuffles, block=2000):
+    """Largest |rho| of each feature with any partner, after shuffling every feature's samples independently.
+
+    Args:
+        U: Samples × features unit rank vectors of one bacterium.
+        rng: Random generator.
+        n_shuffles: Number of independent shuffles.
+        block: Features whose correlations are computed at once.
+
+    Returns:
+        Array n_shuffles × features of maxima.
+    """
+    d = U.shape[1]
+    maxima = np.empty((n_shuffles, d))
+    for s in range(n_shuffles):
+        V = np.column_stack([rng.permutation(column) for column in U.T])
+        for start in range(0, d, block):
+            rho = np.abs(V[:, start:start + block].T @ V)
+            rho[np.arange(rho.shape[0]), np.arange(start, start + rho.shape[0])] = 0  # not its own partner
+            maxima[s, start:start + block] = rho.max(axis=1)
+    return maxima
+
+
+def per_bacterium(X, bacterium, cluster, levels):
     """Cluster the features of each bacterium separately; features of different bacteria never share a cluster.
 
     Args:
         X: Samples × features matrix (fitting samples only).
         bacterium: Bacterium index per feature.
-        cluster: Function U -> labels (features × n_levels), where U is samples × the varying
-            features of one bacterium, with unit columns (Spearman = U'U).
-        n_levels: Number of levels.
+        cluster: Function (U, levels of the bacterium) -> labels (features × n_levels), where U is
+            samples × the varying features of one bacterium, with unit columns (Spearman = U'U).
+        levels: One tuple of levels per bacterium, in cluster_members order (None: fewer than two
+            varying features).
 
     Returns:
         labels (features × n_levels), consecutive integers per level.
     """
     X = sparse.csc_matrix(X)
     n = X.shape[0]
+    n_levels = len(next(level for level in levels if level is not None))
     labels = np.empty((X.shape[1], n_levels), dtype=np.int64)
     offsets = np.zeros(n_levels, dtype=np.int64)
-    for members in cluster_members(bacterium)[1]:
+    for members, bacterium_levels in zip(cluster_members(bacterium)[1], levels):
         U = standardized_ranks(X[:, members].toarray()) / np.sqrt(n)
         varies = U.any(axis=0)
         # Constant features stay singletons (negative labels never collide with cluster labels)
         local = np.empty((len(members), n_levels), dtype=np.int64)
         local[~varies] = -1 - np.arange(np.sum(~varies))[:, None]
-        local[varies] = cluster(U[:, varies]) if varies.sum() > 1 else 0
+        local[varies] = cluster(U[:, varies], bacterium_levels) if varies.sum() > 1 else 0
         for level in range(n_levels):
             ids, inverse = np.unique(local[:, level], return_inverse=True)
             labels[members, level] = inverse.ravel() + offsets[level]

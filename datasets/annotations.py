@@ -17,6 +17,8 @@ from datasets.loading import INPUTS
 METAPHLAN = Path("/shared/databases/metaphlan_db/mpa_vJun23_CHOCOPhlAnSGB_202307.pkl")
 HUMANN_MAPPING = Path("/shared/databases/humann_db/utility_mapping")
 CACHE = Path(__file__).resolve().parents[1] / "cache" / "annotations"
+GO_ONTOLOGY = CACHE / "go-basic.obo"  # GO release 2026-07-26, from https://current.geneontology.org/ontology/
+FUNCTION_BRANCHES = ("biological_process", "molecular_function")  # GO lift pools both; cellular component is left out
 RANKS = ("species", "genus", "family", "order", "class", "phylum")
 RANK_PREFIXES = ("s__", "g__", "f__", "o__", "c__", "p__")
 
@@ -26,7 +28,7 @@ class Annotations:
     """Annotation of the two tensor axes of one cohort.
 
     taxonomy: bacteria × 6 integer taxon codes for RANKS (species ... phylum); -1 if unknown.
-    go: genes × GO terms boolean sparse matrix (row g = GO terms of gene g).
+    go: genes × function GO terms (BP and MF) boolean sparse matrix (row g = propagated terms of gene g).
     """
     taxonomy: np.ndarray
     go: sparse.csr_matrix
@@ -111,30 +113,113 @@ def metaphlan_lineages():
     return lineage_of
 
 
-def go_matrix(genes):
-    """GO terms of each UniRef90 gene, from the direct UniRef90 -> GO map only.
+def go_matrix(genes, ontology=None):
+    """Function GO terms (biological process and molecular function, pooled) of each UniRef90 gene: the direct
+    UniRef90 -> GO terms, propagated to all their ancestors (is_a, part_of), as standard GO analyses do.
 
     Genes without a direct annotation stay unannotated: inheriting the terms of a UniRef50
-    parent assumes shared function and adds generic terms (E5 GO check, 2026-11-25).
+    parent assumes shared function and adds generic terms (E5 GO check, 2026-11-25). Direct terms
+    that are obsolete or cellular components (a location, not a function) are dropped; alternative ids are
+    mapped to their term.
 
     Args:
         genes: UniRef90 identifiers in index order.
+        ontology: (parents, alias) of the function terms (default: read_ontology()).
 
     Returns:
-        genes × GO terms boolean sparse matrix.
+        genes × function terms boolean sparse matrix (propagated, the two roots included).
     """
+    parents, alias = ontology or read_ontology()
+    terms = sorted(parents)
+    term_index = {term: index for index, term in enumerate(terms)}
     gene_index = {gene: index for index, gene in enumerate(genes)}
-    term_index = {}
     rows, columns = [], []
     for term, members in read_mapping("map_go_uniref90.txt.gz", gene_index):
-        column = term_index.setdefault(term, len(term_index))
+        term = alias.get(term, term)
+        if term not in term_index:
+            continue  # obsolete, or a cellular component
         rows += [gene_index[member] for member in members]
-        columns += [column] * len(members)
+        columns += [term_index[term]] * len(members)
+    direct = sparse.csr_matrix((np.ones(len(rows)), (rows, columns)), shape=(len(genes), len(terms)))
+    return propagate(direct, terms, parents)
 
-    values = np.ones(len(rows), dtype=bool)
-    matrix = sparse.csr_matrix((values, (rows, columns)), shape=(len(genes), len(term_index)), dtype=bool)
-    matrix.sum_duplicates()
-    return matrix
+
+def propagate(direct, terms, parents):
+    """Add every ancestor of a gene's terms to the gene.
+
+    Args:
+        direct: genes × terms sparse matrix of direct annotations (columns in the order of terms).
+        terms: Term ids.
+        parents: dict term -> parent terms (all in terms).
+
+    Returns:
+        genes × terms boolean sparse matrix.
+    """
+    term_index = {term: index for index, term in enumerate(terms)}
+    memo = {}
+    # Term -> ancestor matrix (each term is its own ancestor): direct @ ancestry > 0 propagates
+    pairs = [(term_index[term], term_index[ancestor]) for term in terms for ancestor in ancestors(term, parents, memo)]
+    ancestry = sparse.csr_matrix((np.ones(len(pairs)), tuple(zip(*pairs))), shape=(len(terms), len(terms)))
+    return sparse.csr_matrix(direct @ ancestry > 0)
+
+
+def read_ontology(path=GO_ONTOLOGY):
+    """Function terms (biological process, molecular function) of the GO ontology (go-basic.obo): their parents
+    and alternative ids.
+
+    Args:
+        path: The go-basic.obo file.
+
+    Returns:
+        parents: dict term -> list of parent terms (is_a and part_of, function terms only);
+        alias: dict alternative id -> term.
+    """
+    if not Path(path).exists():
+        raise FileNotFoundError(f"{path} is missing; download it with: curl -L -o {path} "
+                                "https://current.geneontology.org/ontology/go-basic.obo")
+    parents, alias, stanzas, stanza = {}, {}, [], None
+    with open(path) as handle:
+        lines = [line.strip() for line in handle]
+    for line in lines:
+        if line.startswith("["):
+            stanza = {"parents": [], "alt_ids": []} if line == "[Term]" else None
+            stanzas.append(stanza)
+        elif stanza is not None and ": " in line:
+            key, value = line.split(": ", 1)
+            if key in ("id", "namespace", "is_obsolete"):
+                stanza[key] = value
+            elif key == "alt_id":
+                stanza["alt_ids"].append(value)
+            elif key == "is_a":  # "GO:0048308 ! organelle inheritance"
+                stanza["parents"].append(value.split()[0])
+            elif key == "relationship" and value.startswith("part_of "):  # "part_of GO:0007005 ! ..."
+                stanza["parents"].append(value.split()[1])
+    for stanza in stanzas:
+        if stanza and stanza.get("namespace") in FUNCTION_BRANCHES and stanza.get("is_obsolete") != "true":
+            parents[stanza["id"]] = stanza["parents"]
+            alias.update({alt: stanza["id"] for alt in stanza["alt_ids"]})
+    # Keep only parents that are function terms themselves
+    parents = {term: [p for p in ps if p in parents] for term, ps in parents.items()}
+    return parents, alias
+
+
+def ancestors(term, parents, memo):
+    """The term and all its ancestors.
+
+    Args:
+        term: GO term id.
+        parents: dict term -> parent terms.
+        memo: dict filled with finished results (shared across calls).
+
+    Returns:
+        Set of term ids.
+    """
+    if term not in memo:
+        result = {term}
+        for parent in parents[term]:
+            result |= ancestors(parent, parents, memo)
+        memo[term] = result
+    return memo[term]
 
 
 def read_mapping(filename, keep):

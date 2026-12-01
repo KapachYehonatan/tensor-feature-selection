@@ -18,7 +18,9 @@ Methods should generalize beyond these datasets.
 Stage 1 clusterings return nested partitions (features × levels, coarse to fine) and may
 use a `FeatureContext`: the (bacterium, gene) axes, the taxonomy and a cached φ graph.
 Annotations come from `datasets/annotations.py`: the taxonomy from the MetaPhlAn database
-and GO terms from the direct HUMAnN UniRef90 map. All stage 1
+and GO terms from the direct HUMAnN UniRef90 map, propagated to their ancestors with the GO ontology
+(`cache/annotations/go-basic.obo`, release 2026-07-26; download it with
+`curl -L -o cache/annotations/go-basic.obo https://current.geneontology.org/ontology/go-basic.obo`). All stage 1
 fitting is label-free. `experiments/clustering_exploration.py` scores every procedure
 and aggregation (E5); methods and metrics are defined in `docs/stages/1_clustering.md`.
 
@@ -46,7 +48,7 @@ Data passed between stages:
 
 | Stage | Module | Metrics |
 |---|---|---|
-| 1. Clustering | `clustering.py` | compression; redundancy reduction (share of the raw features' excess λ − 1 removed, where λ = mean (n − 1)ρ² over pairs, 1 = chance); fidelity (mean ρ² of every feature with its cluster feature, singletons included); genus purity; GO lift (against random feature pairs) |
+| 1. Clustering | `clustering.py` | compression; redundancy reduction (share of the raw features' excess λ − 1 removed, where λ = mean (n − 1)ρ² over pairs, 1 = chance); fidelity (mean ρ² of every feature with its cluster feature, singletons included); genus purity; GO lift (mean simGIC of a feature to its cluster-mates over propagated BP + MF terms, against random feature pairs) with its GO coverage |
 | 2. Selection | `selection.py` | CV Top-K AUROC (fold mean, SD, pooled OOF); redundancy of the Top-K |
 | 3. Test | (to be defined) | |
 | 4. MMC | `correction.py` | discoveries; their redundancy; shuffle p-value; global-null rate of ≥ 1 discovery |
@@ -79,6 +81,17 @@ nohup .venv/bin/python -m experiments.run_limited experiments.main_comparison > 
 `run_limited` runs the experiment in a systemd scope with `MemoryMax=200G` and no swap,
 and logs to `outputs/<experiment>/logs/`. Every step uses `Experiment.workers` threads
 (default 24, or `--workers N`); datasets run one after the other.
+
+**Parallel runs.** With `--processes N` (main_comparison style experiments, and
+`experiments.pipeline_comparison`, E9), `experiments/parallel.py` runs the same work as independent
+tasks in fresh processes: stage 1 fits per (dataset, scope, clustering), shuffle counts per
+(dataset, method group), then evaluation per (dataset, scope). A task starts only while the
+reserved peak memory fits in 180 GB, and the tables equal the serial run's. Always launch it
+through `run_limited`: the 200 GB scope is the hard limit if an estimate is too low.
+
+```bash
+nohup .venv/bin/python -m experiments.run_limited experiments.pipeline_comparison --processes 24 > /dev/null 2>&1 &
+```
 An experiment writes all its tables after each dataset:
 `clustering.csv`, `predictions.csv.gz`, `prediction_summary.csv`, `topk_redundancy.csv` and
 `discoveries.csv`.
@@ -98,7 +111,7 @@ delete the matching folder after changing a method's code. The pre-refactor stag
 - **Prevalence.** Keep features detected in at least `max(5, ceil(.05 n))` training samples.
 - **Clustering means.** Cluster membership and means come from the training rows; columns
   constant in training are dropped after aggregation.
-- **Prediction (CV).** Seed-42 stratified 5-fold CV; K = 1–10 and {10, 20, 50, 75}. The
+- **Prediction (CV).** Seed-42 stratified 5-fold CV; K = 1–10 and {10, 20, 50, 75} (E9: K = 1–10 and 20, 30, …, 100). The
   Top-K of the training ranking has no significance cutoff. Scaled, class-balanced L2
   logistic regression (C = 1), fitted on training rows only.
 - **Discoveries (full data).** Fitted on all samples and never used in CV prediction.
