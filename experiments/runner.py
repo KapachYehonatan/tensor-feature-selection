@@ -18,12 +18,12 @@ from sklearn.model_selection import StratifiedKFold
 
 from datasets.annotations import load_annotations
 from datasets.loading import load
-from evaluation.clustering import (cluster_summary, fidelity, genus_purity, go_lift, go_null, inflation,
+from evaluation.clustering import (cluster_summary, feature_fidelity, genus_purity, go_lift, go_null, inflation,
                                   redundancy_reduction)
 from evaluation.correction import discovery_statistics, label_permutations
-from evaluation.selection import mean_absolute_correlation, predict_top_k, summarize_predictions
+from evaluation.selection import predict_top_k, set_redundancy, summarize_predictions
 from experiments import cache
-from methods.clustering import AxisCollapse, FeatureContext, Identity, RandomControl, represent
+from methods.clustering import AxisCollapse, ClusterMerge, FeatureContext, Identity, RandomControl, represent
 from methods.clustering.aggregation import mean, standardized_ranks
 from methods.clustering.bernoulli_join.phi_graph import phi_edges
 from methods.method import family_size, select_features
@@ -219,7 +219,11 @@ def fit_clusters(data, scope, train, kept, clustering, context, experiment):
         return saved
     print(f"{data.name}/{scope}: fitting {type(clustering).__name__}", flush=True)
     start = time.time()
-    labels, info = clustering.fit(data.X[train][:, kept], context)
+    if isinstance(clustering, ClusterMerge):  # a second pass over the cached base partition
+        base_labels, base_info = fit_clusters(data, scope, train, kept, clustering.base, context, experiment)
+        labels, info = clustering.merge(data.X[train][:, kept], context, base_labels, base_info)
+    else:
+        labels, info = clustering.fit(data.X[train][:, kept], context)
     info["seconds"] = time.time() - start
     cache.save_labels(directory, kept, labels, info)
     return labels, info
@@ -266,7 +270,7 @@ def prediction_tables(data, fitted, train, valid, fold, experiment):
 
 
 def topk_redundancy_rows(data, fitted, experiment):
-    """Redundancy (mean pairwise |r|) of the Top-K ranked clusters on the full data.
+    """Nearest-neighbour redundancy (NNR) of the Top-K ranked clusters on the full data, and its chance level.
 
     Args:
         data: The Dataset.
@@ -277,8 +281,22 @@ def topk_redundancy_rows(data, fitted, experiment):
         List of row dicts.
     """
     return [dict(dataset=data.name, method=method.name, requested_k=k, effective_k=len(result["ranking"][:k]),
-                 redundancy=mean_absolute_correlation(result["Z"], result["ranking"][:k]))
+                 **redundancy_columns(result["Z"], result["ranking"][:k]))
             for method, result in fitted.items() for k in experiment.coarse_k]
+
+
+def redundancy_columns(Z, columns):
+    """NNR of a feature set and its chance level, as table columns.
+
+    Args:
+        Z: Samples × clusters matrix.
+        columns: Columns of the set.
+
+    Returns:
+        Dict with redundancy and redundancy_chance.
+    """
+    redundancy, chance = set_redundancy(Z, columns)
+    return dict(redundancy=redundancy, redundancy_chance=chance)
 
 
 def discovery_rows(data, fitted, experiment):
@@ -303,7 +321,7 @@ def discovery_rows(data, fitted, experiment):
         for method in methods:
             discoveries = fitted[method]["discoveries"]
             rows.append(dict(dataset=data.name, method=method.name, tested_features=fitted[method]["n_hypotheses"],
-                             real_discoveries=len(discoveries), redundancy=mean_absolute_correlation(Z, discoveries),
+                             real_discoveries=len(discoveries), **redundancy_columns(Z, discoveries),
                              **discovery_statistics(counts[method], len(discoveries))))
     return rows
 
@@ -515,9 +533,10 @@ def level_rows(dataset, procedure, level, labels, X, context, shared, aggregatio
         varies = ranks.any(axis=0)
         ranks, ids = ranks[:, varies], ids[varies]
         cluster_lambda = inflation(ranks)
+        per_feature = feature_fidelity(shared["ranks"], labels, ranks, ids)
         rows.append(dict(partition, aggregation=name, redundancy_lambda=cluster_lambda,
                          redundancy_reduction=redundancy_reduction(cluster_lambda, shared["raw_lambda"]),
-                         fidelity=fidelity(shared["ranks"], labels, ranks, ids)))
+                         fidelity=per_feature.mean(), fidelity_q10=np.quantile(per_feature, .1)))
     return rows
 
 

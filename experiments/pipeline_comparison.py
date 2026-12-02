@@ -39,16 +39,20 @@ METHODS = tuple([Method(name, clustering, mann_whitney, BY_10, aggregation=medoi
 E3_METHOD = Method("Bernoulli-join, mean (E3)", BernoulliJoin(), mann_whitney, BY_10)  # pilot: reproduces E3
 EXPERIMENT = Experiment("pipeline_comparison", REAL_DATASETS, METHODS, coarse_k=tuple(range(20, 101, 10)))
 E6_TABLES = OUTPUTS / "clustering_comparison" / "tables"  # stage 1 metrics of the other procedures
+# Stage 1 partitions whose metrics this experiment computes: (clustering, {label column: method name})
+PARTITIONS = [(clustering, {column: f"{name}, {rule}" for column, rule in enumerate(RULES)})
+              for name, clustering in RULE_PROCEDURES.items()]
 
 
-def stage1_metrics(experiment, processes, cores=90):
-    """E6 stage 1 metrics (medoid) of every rule's full-data partition, one parallel task per cohort and procedure.
+def stage1_metrics(experiment, processes, partitions, cores=90):
+    """E6 stage 1 metrics (medoid) of full-data partitions, one parallel task per cohort and clustering.
 
     Writes tables/clustering_metrics_<dataset>.csv.
 
     Args:
         experiment: The Experiment.
         processes: Largest number of tasks running at once.
+        partitions: List of (clustering, {label column: method name}).
         cores: Threads shared by the processes.
     """
     threads = max(1, cores // processes)
@@ -57,7 +61,7 @@ def stage1_metrics(experiment, processes, cores=90):
     for dataset in experiment.datasets:
         data, _, _, _, kept = scope_data(dataset, -1, experiment)
         tasks += [Task(1.5 * evaluation_gb(len(data.y), len(kept)), (dataset, "stage 1 metrics"), metrics_task,
-                       (dataset, name, clustering, worker)) for name, clustering in RULE_PROCEDURES.items()]
+                       (dataset, clustering, names, worker)) for clustering, names in partitions]
     print(f"stage 1 metrics: {len(tasks)} tasks", flush=True)
     rows = defaultdict(list)
     for task, task_rows in zip(tasks, run_tasks(tasks, processes, 180, threads)):
@@ -67,13 +71,13 @@ def stage1_metrics(experiment, processes, cores=90):
         pd.DataFrame(dataset_rows).to_csv(experiment.tables / f"clustering_metrics_{dataset}.csv", index=False)
 
 
-def metrics_task(dataset, name, clustering, experiment):
-    """Stage 1 metrics of one procedure's rule partitions on one cohort's full data (labels from the cache).
+def metrics_task(dataset, clustering, names, experiment):
+    """Stage 1 metrics of one clustering's partitions on one cohort's full data (labels from the cache).
 
     Args:
         dataset: Dataset name.
-        name: Procedure name.
         clustering: The clustering.
+        names: Label column -> method name.
         experiment: The Experiment (worker threads).
 
     Returns:
@@ -89,19 +93,19 @@ def metrics_task(dataset, name, clustering, experiment):
     ranks = standardized_ranks(X.toarray())
     shared = dict(ranks=ranks, raw_lambda=inflation(ranks), go=annotations.go,
                   go_null=go_null(axes[:, 1], annotations.go))
-    rows = [row for column, rule in enumerate(RULES)
-            for row in level_rows(dataset, f"{name}, {rule}", column, labels[:, column], X, context, shared,
-                                  {"medoid": medoid})]
-    return rows, report(f"{dataset} stage 1 metrics {name}", start)
+    rows = [row for column, name in names.items()
+            for row in level_rows(dataset, name, column, labels[:, column], X, context, shared, {"medoid": medoid})]
+    return rows, report(f"{dataset} stage 1 metrics {type(clustering).__name__}", start)
 
 
-def plot_stage1(experiment):
-    """Draw the E6 stage 1 figures for the E9 procedures: the rule partitions and the other procedures' E6 rows.
+def plot_stage1(experiment, folders=(E6_TABLES,)):
+    """Draw the E6 stage 1 figures for the experiment's procedures, from its own and earlier stage 1 tables.
 
     Args:
-        experiment: The Experiment (its tables hold the rule partitions' metrics).
+        experiment: The Experiment (its tables hold the metrics of the partitions it computed).
+        folders: Earlier stage 1 table folders with the other procedures' rows.
     """
-    tables = [pd.read_csv(path) for folder in (E6_TABLES, experiment.tables)
+    tables = [pd.read_csv(path) for folder in (*folders, experiment.tables)
               for path in sorted(folder.glob("clustering_metrics_*.csv"))]
     metrics = pd.concat(tables)
     metrics = metrics[metrics.procedure.isin([method.name for method in experiment.methods])
@@ -124,9 +128,9 @@ def main():
         experiment = replace(experiment, name="scratch/pipeline_comparison_pilot", methods=METHODS + (E3_METHOD,))
     if not args.plot_only:
         run_parallel(experiment, args.processes)
-        stage1_metrics(experiment, args.processes)
+        stage1_metrics(experiment, args.processes, PARTITIONS)
     plot_comparison(experiment)
-    plot_pipeline_summary(experiment, E6_TABLES)
+    plot_pipeline_summary(experiment, (E6_TABLES,))
     plot_stage1(experiment)
 
 

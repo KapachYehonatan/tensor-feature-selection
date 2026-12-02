@@ -88,3 +88,17 @@ gene clusters are, to replace the hand-made GO lift of stage 1.
 - **Gene set coherence from pairwise similarity, against random sets.** Several papers score a gene set by
   the GO similarity of its gene pairs and compare it with random sets (e.g. PMC2680416, PMC2588600); the
   search found no single agreed benchmark that fixes the aggregation and the random baseline.
+
+## Redundancy of a selected feature set
+Search on 2026-12-01 (web): an established metric for how redundant a chosen feature set is, per feature (how
+far each chosen feature is from a copy of another), for the Top-K and the discoveries.
+
+- **Zhao, Wang & Li (2010).** Efficient spectral feature selection with minimum redundancy. *AAAI 2010*.
+  The redundancy rate RED: the mean correlation over the pairs of the selected set (later papers mostly use
+  the absolute correlation; e.g. Yamada et al., arXiv:1202.0515). The standard set-redundancy metric, but a
+  mean over all pairs: a few near-duplicates are diluted by the many unrelated pairs. Not adopted.
+- **Peng, Long & Ding (2005).** mRMR. *IEEE TPAMI* 27(8), 1226–1238. Redundancy as the mean mutual
+  information over pairs: the same pairwise mean, as a selection criterion rather than an evaluation metric.
+- **Maximum and mean absolute correlation side by side** (e.g. arXiv:2310.20524) are reported as separate
+  indices of a selected set. The search found no established name for the per-feature maximum averaged over
+  the set, which we use as the nearest-neighbour redundancy (NNR; defined here).

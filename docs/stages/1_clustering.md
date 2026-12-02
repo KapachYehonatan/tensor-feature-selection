@@ -96,6 +96,30 @@ $$
     $\mu_A v_A v_A^\top + \mu_B v_B v_B^\top$. This estimate is never above the exact value,
     so the method never merges more than exact ClustOfVar would.
 
+**Size consistency (derived here, 2026-12-01).** Both costs grow with cluster size, while $r$ is
+calibrated on two single features. Ward's $\Delta$ carries the factor $|A||B| / (|A| + |B|)$, and
+$L$ sums over the members. So two large clusters stay apart even when their cluster features are
+nearly collinear: on QinJ_2012, every same-bacterium pair of Ward or PC1 discoveries with $\rho^2 > 0.5$
+lies above the cut (research log, 2026-12-01). E11 tests four size-consistent variants at the
+fitted-fixed level $r_D$, all calibrated so that two single features still merge iff $|\rho| \ge r$:
+- **Average ρ² - bacteria** (average linkage, UPGMA, on $1 - \rho^2$): $A$ and $B$ merge iff the mean
+  $\rho^2$ between their members is at least $r^2$. Average linkage is reducible, so the in-place
+  nearest-neighbour chain gives the exact tree, at Ward's time and memory.
+
+$$
+\frac{1}{|A| |B|} \sum_{j \in A} \sum_{l \in B} \rho_{jl}^2 \ge r^2
+$$
+
+- **PC1-corr ρ² - bacteria:** PC1 with the cost $1 - |v_A^\top v_B|$, i.e. the clusters merge iff
+  their PC1 scores correlate at $|\rho| \ge r$. Candidates and summaries are as above. This cost can
+  drop after a merge, so the method is run at one level. Dropped from E11 (2026-12-02): started from
+  single features, it chains whole bacteria into one cluster (99% of JoS_2022's largest bacterium at
+  $r = 0.464$), because a large cluster's PC1 tracks the bacterium's abundance, which correlates above
+  $r$ with most of its genes.
+- **Ward ρ² + merge - bacteria** and **PC1 ρ² + merge - bacteria:** a second pass over the cached
+  fitted-fixed clusters of Ward or PC1. Each cluster starts from its exact top eigenvalue and PC1
+  direction, and the PC1-corr merging runs on the clusters, with 50 nearest clusters as candidates.
+
 **Random control.** The Bernoulli-join labels, shuffled across features with one seeded
 permutation (seed 42). It keeps the Bernoulli-join cluster sizes but gives random members, so
 it shows what the metrics give for a partition of the same shape with no structure.

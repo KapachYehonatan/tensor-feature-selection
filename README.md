@@ -49,9 +49,9 @@ Data passed between stages:
 | Stage | Module | Metrics |
 |---|---|---|
 | 1. Clustering | `clustering.py` | compression; redundancy reduction (share of the raw features' excess λ − 1 removed, where λ = mean (n − 1)ρ² over pairs, 1 = chance); fidelity (mean ρ² of every feature with its cluster feature, singletons included); genus purity; GO lift (mean simGIC of a feature to its cluster-mates over propagated BP + MF terms, against random feature pairs) with its GO coverage |
-| 2. Selection | `selection.py` | CV Top-K AUROC (fold mean, SD, pooled OOF); redundancy of the Top-K |
+| 2. Selection | `selection.py` | CV Top-K AUROC (fold mean ± SD; pooled out-of-fold AUROC, precision, recall and F1 stay in the tables but are not reported); nearest-neighbour redundancy (NNR) of the Top-K: the mean over the chosen features of the largest Spearman ρ² with another chosen feature (0 = none related, 1 = every one has a duplicate), with its chance level (the same statistic after shuffling each column's samples independently) |
 | 3. Test | (to be defined) | |
-| 4. MMC | `correction.py` | discoveries; their redundancy; shuffle p-value; global-null rate of ≥ 1 discovery |
+| 4. MMC | `correction.py` | discoveries; their NNR and its chance level (above 10,000 discoveries, the mean over 10,000 random ones, each against all); shuffle p-value; global-null rate of ≥ 1 discovery |
 
 No metric yet measures FDR or power: that needs data with a known truth (see `docs/research_log.md`).
 
@@ -75,7 +75,7 @@ cache/         inputs/ (exported cohorts), clustering/, graphs/ and shuffles/ (g
 ```bash
 .venv/bin/python -m experiments.main_comparison --plot-only      # redraw figures from tables
 OPENBLAS_NUM_THREADS=1 .venv/bin/python -m unittest discover tests
-nohup .venv/bin/python -m experiments.run_limited experiments.main_comparison > /dev/null 2>&1 &
+setsid nohup .venv/bin/python -m experiments.run_limited experiments.main_comparison > /dev/null 2>&1 < /dev/null &
 ```
 
 `run_limited` runs the experiment in a systemd scope with `MemoryMax=200G` and no swap,
@@ -90,7 +90,17 @@ reserved peak memory fits in 180 GB, and the tables equal the serial run's. Alwa
 through `run_limited`: the 200 GB scope is the hard limit if an estimate is too low.
 
 ```bash
-nohup .venv/bin/python -m experiments.run_limited experiments.pipeline_comparison --processes 24 > /dev/null 2>&1 &
+setsid nohup .venv/bin/python -m experiments.run_limited experiments.pipeline_comparison --processes 24 > /dev/null 2>&1 < /dev/null &
+```
+`experiments.merge_criterion` (E11) runs only its four size-consistent variants the same way, then copies
+the E9 rows of the methods it compares against into its tables and writes `decision.csv`:
+```bash
+setsid nohup .venv/bin/python -m experiments.run_limited experiments.merge_criterion --processes 24 > /dev/null 2>&1 < /dev/null &
+```
+`experiments.average_linkage` (E11b) runs average linkage at r = 0.7 the same way, copies the E9 baselines, and
+adds `decision.csv` and the full-data trade-off curves (`tradeoff_curves.csv`):
+```bash
+setsid nohup .venv/bin/python -m experiments.run_limited experiments.average_linkage --processes 24 > /dev/null 2>&1 < /dev/null &
 ```
 An experiment writes all its tables after each dataset:
 `clustering.csv`, `predictions.csv.gz`, `prediction_summary.csv`, `topk_redundancy.csv` and

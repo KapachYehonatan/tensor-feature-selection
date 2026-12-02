@@ -5,12 +5,14 @@ import numpy as np
 from scipy import sparse, stats
 from scipy.cluster.hierarchy import linkage
 
-from evaluation.clustering import (fidelity, genus_purity, go_lift, go_null, inflation, information_content,
+from evaluation.clustering import (feature_fidelity, fidelity, genus_purity, go_lift, go_null, inflation, information_content,
                                    redundancy_reduction, simgic, simgic_weights)
-from methods.clustering import (AxisCollapse, BacteriumJoin, BernoulliJoin, BlockCoClustering, FeatureContext,
-                                Identity, LatentComponentJoin, RandomControl, SquaredWard, represent)
-from methods.clustering.agglomerative import (RULES, latent_component_merges, nearest_neighbours, rank1_merged,
-                                              rule_levels, shuffle_maxima, ward_levels, ward_linkage)
+from methods.clustering import (AverageLinkage, AxisCollapse, BacteriumJoin, BernoulliJoin, BlockCoClustering,
+                                ClusterMerge, CorrelationJoin, FeatureContext, Identity, LatentComponentJoin,
+                                RandomControl, SquaredWard, represent)
+from methods.clustering.agglomerative import (RULES, average_levels, latent_component_merges, nearest_neighbours,
+                                              rank1_direction, rank1_merged, rule_levels, shuffle_maxima,
+                                              summary_merges, ward_levels, ward_linkage)
 from methods.clustering.aggregation import detected_fraction, mean, medoid, standardized_ranks
 from methods.clustering.bernoulli_join.leiden import fallback_thresholds, leiden_labels
 from methods.clustering.bernoulli_join.phi_graph import EPSILON, phi_edges
@@ -179,6 +181,7 @@ class ClusteringMetricTests(unittest.TestCase):
         ranks, cluster_ranks = standardized_ranks(X.toarray()), standardized_ranks(Z.toarray())
         self.assertAlmostEqual(expected[0], 1)
         self.assertAlmostEqual(fidelity(ranks, labels, cluster_ranks, ids), np.mean(expected), places=10)
+        np.testing.assert_allclose(feature_fidelity(ranks, labels, cluster_ranks, ids), expected, atol=1e-10)
         # A dropped cluster feature represents nothing: its members count as 0
         kept = ids != labels[1]
         dropped = np.mean(np.where(labels == labels[1], 0, expected))
@@ -399,6 +402,104 @@ class AgglomerativeClusteringTests(unittest.TestCase):
             labels, _ = procedure.fit(X, toy_context(X.shape[1]))
             for column in labels.T:
                 self.assertEqual(np.sum(column == column[0]), 1)
+
+
+def correlated_blocks(rng, n=200, size=20, rho=.9, noise=.5):
+    """Two large blocks of unit vectors whose latents correlate at rho: one cluster at the single-feature level."""
+    first = rng.standard_normal(n)
+    second = rho * first + np.sqrt(1 - rho ** 2) * rng.standard_normal(n)
+    U = np.repeat(np.column_stack((first, second)), size, axis=1) + noise * rng.standard_normal((n, 2 * size))
+    U -= U.mean(axis=0)
+    return U / np.linalg.norm(U, axis=0)
+
+
+def brute_force_correlation_merges(U, tau):
+    """Greedy correlation-criterion merging over all pairs, without a heap (same rank-1 summaries)."""
+    clusters = {j: ([j], 1., U[:, j]) for j in range(U.shape[1])}
+    while len(clusters) > 1:
+        cost, a, b = min((1 - abs(clusters[a][2] @ clusters[b][2]), a, b) for a in clusters for b in clusters if a < b)
+        if cost > tau:
+            break
+        (members_a, mu_a, v_a), (members_b, mu_b, v_b) = clusters.pop(a), clusters.pop(b)
+        clusters[max(clusters, default=0) + U.shape[1] + 1] = (members_a + members_b, rank1_merged(mu_a, v_a, mu_b, v_b),
+                                                               rank1_direction(mu_a, v_a, mu_b, v_b))
+    labels = np.empty(U.shape[1], int)
+    for key, (members, _, _) in clusters.items():
+        labels[members] = key
+    return labels
+
+
+class SizeConsistentMergeTests(unittest.TestCase):
+    def test_in_place_average_linkage_equals_scipy(self):
+        rng = np.random.default_rng(21)
+        for d in (2, 3, 20, 300):
+            U = block_vectors(rng, noise=1.)[:, :d] if d <= 20 else rng.normal(size=(30, d))
+            U[:, d // 2] = U[:, 0]  # an exact duplicate: a zero distance and ties
+            U = standardized_ranks(U) / np.sqrt(U.shape[0])
+            rho = np.clip(U.T @ U, -1, 1)[np.triu_indices(d, 1)]
+            condensed = np.clip(1 - rho ** 2, 0, None)
+            expected = linkage(condensed.copy(), "average")
+            np.testing.assert_array_equal(ward_linkage(condensed, d, average=True), expected)
+
+    def test_average_cut_leaves_no_pair_of_clusters_above_the_level(self):
+        U = block_vectors(np.random.default_rng(22), noise=1.)
+        rho2 = (U.T @ U) ** 2
+        for r in (.3, .5, .7):
+            labels = average_levels(U, (r,))[:, 0]
+            clusters = [np.flatnonzero(labels == label) for label in np.unique(labels)]
+            for i, first in enumerate(clusters):
+                for second in clusters[i + 1:]:
+                    self.assertLess(rho2[np.ix_(first, second)].mean(), r ** 2)
+
+    def test_both_criteria_are_calibrated_on_pairs_of_features(self):
+        rng = np.random.default_rng(23)
+        for rho, together in ((.71, True), (-.71, True), (.69, False)):
+            U = unit_pair(rho, rng)
+            for labels in (average_levels(U, (.7,))[:, 0],
+                           latent_component_merges(U, nearest_neighbours(U, 50), [.3], criterion="correlation")[:, 0]):
+                self.assertEqual(labels[0] == labels[1], together, rho)
+
+    def test_correlation_criterion_matches_brute_force(self):
+        rng = np.random.default_rng(24)
+        for noise in (.3, 1.):
+            U = block_vectors(rng, noise=noise)
+            for tau in (.2, .5, .8):
+                heap = latent_component_merges(U, nearest_neighbours(U, U.shape[1]), [tau], criterion="correlation")
+                self.assertTrue(same_partition(heap[:, 0], brute_force_correlation_merges(U, tau)), (noise, tau))
+
+    def test_size_consistent_criteria_merge_large_correlated_blocks(self):
+        U = correlated_blocks(np.random.default_rng(20))
+        size_dependent = (ward_levels(U, (.5,))[:, 0], latent_component_merges(U, nearest_neighbours(U, 50), [.5])[:, 0])
+        size_consistent = (average_levels(U, (.5,))[:, 0],
+                           latent_component_merges(U, nearest_neighbours(U, 50), [.5], criterion="correlation")[:, 0])
+        for labels in size_dependent:
+            self.assertEqual(len(np.unique(labels)), 2)  # Ward and the PC1 loss keep the two blocks apart
+        for labels in size_consistent:
+            self.assertEqual(len(np.unique(labels)), 1)
+
+    def test_merge_pass_joins_split_blocks(self):
+        U = block_vectors(np.random.default_rng(25), n_blocks=2, size=10)
+        base = np.repeat(np.arange(4), 5)  # each block split in two halves
+        merged = summary_merges(U, base, .5, 50)[:, 0]
+        self.assertTrue(same_partition(merged, np.repeat(np.arange(2), 10)))
+
+    def test_new_fits_stay_within_bacteria_and_refine_nothing_away(self):
+        X = correlated_detections(80, 12, np.random.default_rng(26)).toarray()
+        X[:, 0] = 2.  # constant abundance: stays a singleton
+        X = sparse.csr_matrix(X)
+        context = toy_context(X.shape[1])
+        ward, ward_info = SquaredWard(workers=1).fit(X, context)
+        for procedure in (AverageLinkage(workers=1), CorrelationJoin(workers=1), ClusterMerge(SquaredWard(workers=1))):
+            labels, info = procedure.fit(X, context)
+            self.assertEqual(labels.shape, (X.shape[1], 1))
+            self.assertEqual(info["fitted_level"], ward_info["fitted_level"])
+            per_cluster = np.unique(np.column_stack((labels[:, 0], context.axes[:, 0])), axis=0)
+            self.assertEqual(len(per_cluster), len(np.unique(labels[:, 0])))
+            self.assertEqual(np.sum(labels[:, 0] == labels[0, 0]), 1)
+        # The merge pass only joins whole base clusters
+        merged, _ = ClusterMerge(SquaredWard(workers=1)).fit(X, context)
+        self.assertTrue(is_nested(merged[:, 0], ward[:, RULES.index("fitted-fixed")]))
+
 
 if __name__ == "__main__":
     unittest.main()

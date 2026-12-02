@@ -6,6 +6,11 @@ calibrated so that two single features merge iff |rho| >= r:
     SquaredWard: Ward's method on the maps u u', where the distance is sqrt(2 (1 - rho^2)).
     LatentComponentJoin: greedy merging by the loss of first-component homogeneity (a scalable
         ClustOfVar); candidates are nearest neighbours, clusters are summarized by their PC1.
+Both merge costs grow with cluster size, so large clusters rarely merge at the single-feature level r.
+E11 tests size-consistent variants, at the fitted-fixed level only:
+    AverageLinkage: average linkage on 1 - rho^2 (mean rho^2 between the two clusters >= r^2).
+    CorrelationJoin: LatentComponentJoin with the criterion |rho(PC1 scores)| >= r.
+    ClusterMerge: CorrelationJoin's criterion as a second pass over a base partition's clusters.
 Here u is a feature's standardized ranks over the fitting samples divided by sqrt(n), so the
 Spearman correlation of two features is u_j' u_l. Definitions: docs/stages/1_clustering.md;
 validated against exact ClustOfVar in E7 and E7b (docs/research_log.md).
@@ -22,6 +27,7 @@ from methods.clustering.aggregation import cluster_members, standardized_ranks
 
 
 RULES = ("fixed 0.5", "fitted-fixed", "adaptive", "adaptive-floor")  # label columns of both procedures
+FITTED = RULES.index("fitted-fixed")
 
 
 @dataclass(frozen=True)
@@ -71,6 +77,128 @@ class LatentComponentJoin:
         labels = per_bacterium(X, context.axes[:, 0], lambda U, rs: latent_component_merges(
             U, nearest_neighbours(U, self.n_neighbours), [1 - r for r in rs]), levels)
         return labels, dict(info, levels=level_info(labels))
+
+
+@dataclass(frozen=True)
+class AverageLinkage(SquaredWard):
+    """Average linkage on 1 - rho^2 within each bacterium: two clusters merge iff the mean rho^2 between their members
+    is at least r^2, whatever their sizes. r is a fixed level (E11b), or the fitted-fixed level r_D if None (E11)."""
+    level: float = None
+
+    def fit(self, X, context):
+        """Cluster the features of every bacterium at the level.
+
+        Args:
+            X: Samples × features matrix (fitting samples only).
+            context: FeatureContext with the feature axes.
+
+        Returns:
+            labels (features × 1), info (sizes, and the shuffle levels if the level is fitted).
+        """
+        n_bacteria = len(cluster_members(context.axes[:, 0])[0])
+        if self.level is not None:
+            labels = per_bacterium(X, context.axes[:, 0], average_levels, [(self.level,)] * n_bacteria)
+            return labels, dict(level=self.level, levels=level_info(labels))
+        levels, info = rule_levels(X, context.axes[:, 0], self.fixed, self.alpha, self.seed)
+        fitted = [None if level is None else (level[FITTED],) for level in levels]
+        labels = per_bacterium(X, context.axes[:, 0], average_levels, fitted)
+        return labels, dict(info, levels=level_info(labels))
+
+
+@dataclass(frozen=True)
+class CorrelationJoin(LatentComponentJoin):
+    """LatentComponentJoin with a size-consistent criterion, at the fitted-fixed level: two clusters merge iff
+    their PC1 scores correlate at |rho| >= r."""
+
+    def fit(self, X, context):
+        """Cluster the features of every bacterium at the fitted-fixed level.
+
+        Args:
+            X: Samples × features matrix (fitting samples only).
+            context: FeatureContext with the feature axes.
+
+        Returns:
+            labels (features × 1), info (sizes and the shuffle levels).
+        """
+        levels, info = rule_levels(X, context.axes[:, 0], self.fixed, self.alpha, self.seed)
+        fitted = [None if level is None else (level[FITTED],) for level in levels]
+        labels = per_bacterium(X, context.axes[:, 0], lambda U, rs: latent_component_merges(
+            U, nearest_neighbours(U, self.n_neighbours), [1 - rs[0]], criterion="correlation"), fitted)
+        return labels, dict(info, levels=level_info(labels))
+
+
+@dataclass(frozen=True)
+class ClusterMerge:
+    """Second pass over the fitted-fixed partition of a base procedure: clusters of one bacterium merge while
+    their PC1 scores correlate at |rho| >= r (the base's fitted-fixed level), as in CorrelationJoin."""
+    base: object = SquaredWard()
+    n_neighbours: int = 50
+    workers: int = 4  # required by the runner; threads come from the environment
+
+    def fit(self, X, context):
+        """Fit the base procedure, then merge its fitted-fixed clusters.
+
+        Args:
+            X: Samples × features matrix (fitting samples only).
+            context: FeatureContext with the feature axes.
+
+        Returns:
+            labels (features × 1), info.
+        """
+        return self.merge(X, context, *self.base.fit(X, context))
+
+    def merge(self, X, context, labels, info):
+        """Merge the base's fitted-fixed clusters (the runner passes cached base labels here).
+
+        Args:
+            X: Samples × features matrix (fitting samples only).
+            context: FeatureContext with the feature axes.
+            labels, info: Base labels (features × rules) and diagnostics.
+
+        Returns:
+            labels (features × 1), info (the level and the sizes before and after).
+        """
+        r = info["fitted_level"]
+        n_bacteria = len(cluster_members(context.axes[:, 0])[0])
+        merged = per_bacterium(X, context.axes[:, 0], lambda U, levels, base: summary_merges(
+            U, base, levels[0], self.n_neighbours), [(r,)] * n_bacteria, labels[:, FITTED])
+        return merged, dict(fitted_level=r, base=info["levels"][FITTED], levels=level_info(merged))
+
+
+def summary_merges(U, base, r, n_neighbours):
+    """Merge the clusters of one bacterium while their PC1 scores correlate at |rho| >= r (correlation criterion).
+
+    Each base cluster starts from its exact top singular pair (eigenvalue mu, unit PC1 direction v).
+
+    Args:
+        U: Samples × features unit rank vectors of one bacterium (no constant columns).
+        base: Base cluster label per feature.
+        r: Merge level.
+        n_neighbours: Candidate partners per cluster.
+
+    Returns:
+        labels (features × 1).
+    """
+    _, members = cluster_members(base)
+    column = np.unique(base, return_inverse=True)[1].ravel()
+    if len(members) < 2:
+        return np.zeros((U.shape[1], 1), dtype=np.int64)
+    V, mu = np.empty((U.shape[0], len(members))), np.ones(len(members))
+    for k, features in enumerate(members):
+        if len(features) == 1:
+            V[:, k] = U[:, features[0]]
+            continue
+        # Exact top eigenpair from the smaller Gram matrix (eigh always converges, unlike LAPACK's SVD)
+        block = U[:, features]
+        if block.shape[1] <= block.shape[0]:
+            values, vectors = np.linalg.eigh(block.T @ block)
+            V[:, k] = block @ vectors[:, -1] / np.sqrt(values[-1])
+        else:
+            values, vectors = np.linalg.eigh(block @ block.T)
+            V[:, k] = vectors[:, -1]
+        mu[k] = values[-1]
+    merged = latent_component_merges(V, nearest_neighbours(V, n_neighbours), [1 - r], criterion="correlation", mu=mu)
+    return merged[column]
 
 
 def rule_levels(X, bacterium, fixed, alpha, seed):
@@ -135,7 +263,7 @@ def shuffle_maxima(U, rng, n_shuffles, block=2000):
     return maxima
 
 
-def per_bacterium(X, bacterium, cluster, levels):
+def per_bacterium(X, bacterium, cluster, levels, base=None):
     """Cluster the features of each bacterium separately; features of different bacteria never share a cluster.
 
     Args:
@@ -143,8 +271,10 @@ def per_bacterium(X, bacterium, cluster, levels):
         bacterium: Bacterium index per feature.
         cluster: Function (U, levels of the bacterium) -> labels (features × n_levels), where U is
             samples × the varying features of one bacterium, with unit columns (Spearman = U'U).
+            With base, it also gets the base labels of those features.
         levels: One tuple of levels per bacterium, in cluster_members order (None: fewer than two
             varying features).
+        base: Optional base cluster label per feature (a partition to refine).
 
     Returns:
         labels (features × n_levels), consecutive integers per level.
@@ -160,7 +290,8 @@ def per_bacterium(X, bacterium, cluster, levels):
         # Constant features stay singletons (negative labels never collide with cluster labels)
         local = np.empty((len(members), n_levels), dtype=np.int64)
         local[~varies] = -1 - np.arange(np.sum(~varies))[:, None]
-        local[varies] = cluster(U[:, varies], bacterium_levels) if varies.sum() > 1 else 0
+        arguments = (U[:, varies], bacterium_levels) + (() if base is None else (base[members][varies],))
+        local[varies] = cluster(*arguments) if varies.sum() > 1 else 0
         for level in range(n_levels):
             ids, inverse = np.unique(local[:, level], return_inverse=True)
             labels[members, level] = inverse.ravel() + offsets[level]
@@ -185,13 +316,15 @@ def level_info(labels):
     return info
 
 
-# ---------- Squared-correlation Ward ----------
+# ---------- Squared-correlation Ward and average linkage ----------
 
-def squared_ward_tree(U, block=2000):
-    """Ward tree on distances sqrt(2 (1 - rho^2)), the Euclidean distances between the maps u u'.
+def squared_ward_tree(U, average=False, block=2000):
+    """Ward tree on distances sqrt(2 (1 - rho^2)), the Euclidean distances between the maps u u';
+    or the average-linkage tree on 1 - rho^2.
 
     Args:
         U: Samples × features unit rank vectors.
+        average: Average linkage on 1 - rho^2 instead of Ward.
         block: Features whose correlations are computed at once.
 
     Returns:
@@ -204,26 +337,27 @@ def squared_ward_tree(U, block=2000):
     for start in range(0, d, block):
         rho = U[:, start:start + block].T @ U[:, start:]
         for i in range(rho.shape[0]):
-            row = rho[i, i + 1:]
-            condensed[position:position + len(row)] = np.sqrt(np.clip(2 * (1 - row ** 2), 0, None))
+            row = np.clip(1 - rho[i, i + 1:] ** 2, 0, None)
+            condensed[position:position + len(row)] = row if average else np.sqrt(2 * row)
             position += len(row)
-    return ward_linkage(condensed, d)
+    return ward_linkage(condensed, d, average)
 
 
-def ward_linkage(condensed, n):
-    """scipy's linkage(condensed, "ward"), computed in place: the same tree with half the memory.
+def ward_linkage(condensed, n, average=False):
+    """scipy's linkage(condensed, "ward") (or "average"), computed in place: the same tree with half the memory.
 
     scipy's nearest-neighbour chain copies the distances; this one overwrites them, so the
     input is destroyed. Each step repeats scipy's arithmetic, so the trees are identical.
 
     Args:
-        condensed: Condensed Euclidean distances (float64), overwritten.
+        condensed: Condensed distances (float64), overwritten.
         n: Number of observations.
+        average: Average linkage instead of Ward.
 
     Returns:
         scipy linkage matrix.
     """
-    tree = nn_chain_ward(condensed, n)
+    tree = nn_chain_ward(condensed, n, average)
     tree = tree[np.argsort(tree[:, 2], kind="mergesort")]
     relabel(tree, n)
     return tree
@@ -238,12 +372,14 @@ def condensed_index(n, i, j):
 
 
 @njit(cache=True)
-def nn_chain_ward(D, n):
-    """Nearest-neighbour chain Ward agglomeration on condensed distances D (modified in place), as scipy's nn_chain.
+def nn_chain_ward(D, n, average):
+    """Nearest-neighbour chain Ward (or average) agglomeration on condensed distances D (modified in place), as
+    scipy's nn_chain. Both linkages are reducible, so the chain gives the exact tree.
 
     Args:
         D: Condensed distances.
         n: Number of observations.
+        average: Average linkage instead of Ward.
 
     Returns:
         Unsorted merges (n - 1) × 4: the two clusters by representative, distance, size.
@@ -287,13 +423,16 @@ def nn_chain_ward(D, n):
         tree[k, 0], tree[k, 1], tree[k, 2], tree[k, 3] = x, y, current_min, nx + ny
         size[x] = 0
         size[y] = nx + ny
-        # Lance-Williams update of the Ward distances to the merged cluster
+        # Lance-Williams update of the distances to the merged cluster
         for i in range(n):
             ni = size[i]
             if ni == 0 or i == y:
                 continue
             d_xi = D[condensed_index(n, i, x)]
             d_yi = D[condensed_index(n, i, y)]
+            if average:
+                D[condensed_index(n, i, y)] = (nx * d_xi + ny * d_yi) / (nx + ny)
+                continue
             t = 1.0 / (nx + ny + ni)
             D[condensed_index(n, i, y)] = np.sqrt((ni + nx) * t * d_xi * d_xi + (ni + ny) * t * d_yi * d_yi
                                                   - ni * t * current_min * current_min)
@@ -337,6 +476,20 @@ def ward_levels(U, correlations):
     tree = squared_ward_tree(U)
     return np.column_stack([fcluster(tree, t=np.sqrt(2 * (1 - r ** 2)), criterion="distance")
                             for r in correlations])
+
+
+def average_levels(U, correlations):
+    """Cuts of the average-linkage tree on 1 - rho^2 where two clusters merge iff their mean rho^2 >= r^2.
+
+    Args:
+        U: Samples × features unit rank vectors.
+        correlations: Levels r.
+
+    Returns:
+        labels (features × levels).
+    """
+    tree = squared_ward_tree(U, average=True)
+    return np.column_stack([fcluster(tree, t=1 - r ** 2, criterion="distance") for r in correlations])
 
 
 # ---------- Latent-component agglomeration ----------
@@ -395,28 +548,40 @@ def rank1_direction(mu_a, v_a, mu_b, v_b):
     return v / np.linalg.norm(v)
 
 
-def latent_component_merges(U, neighbours, taus):
-    """Greedy merging of the candidate pair that loses the least first-component homogeneity.
+def latent_component_merges(U, neighbours, taus, criterion="loss", mu=None):
+    """Greedy merging of the candidate pair with the lowest merge cost.
 
-    Each cluster is summarized by its top eigenvalue mu and PC1 direction v; the loss of a merge is
-    mu_a + mu_b - rank1_merged (an upper bound on the exact loss). The partition of threshold tau is
-    the state at the first time the cheapest candidate loses more than tau.
+    Each cluster is summarized by its top eigenvalue mu and PC1 direction v. The cost of a merge is
+    the loss of first-component homogeneity, mu_a + mu_b - rank1_merged (an upper bound on the exact
+    loss), or with criterion="correlation" the size-consistent 1 - |v_a' v_b|. For two single
+    features both equal 1 - |rho|. The partition of threshold tau is the state at the first time the
+    cheapest candidate costs more than tau. The correlation cost can drop after a merge, so use one tau
+    with it.
 
     Args:
-        U: Samples × features unit rank vectors (no constant columns).
-        neighbours: Candidate partner set per feature.
-        taus: Loss thresholds, one per level.
+        U: Samples × features unit vectors (no constant columns): rank vectors, or cluster PC1 directions.
+        neighbours: Candidate partner set per column.
+        taus: Cost thresholds, one per level.
+        criterion: "loss" or "correlation".
+        mu: Top eigenvalue per column (default 1: single features).
 
     Returns:
-        labels (features × len(taus)), columns in the order of taus.
+        labels (columns × len(taus)), columns in the order of taus.
     """
     d = U.shape[1]
     members = [np.array([j]) for j in range(d)]
-    mu = [1.] * d
+    mu = [1.] * d if mu is None else [float(value) for value in mu]
     v = [U[:, j] for j in range(d)]
     adjacency = [set(s) for s in neighbours]
     alive = [True] * d
-    heap = [(2 - rank1_merged(1., v[a], 1., v[b]), a, b) for a in range(d) for b in adjacency[a] if a < b]
+
+    def cost(a, b):
+        """Merge cost of clusters a and b."""
+        if criterion == "correlation":
+            return 1 - abs(v[a] @ v[b])
+        return mu[a] + mu[b] - rank1_merged(mu[a], v[a], mu[b], v[b])
+
+    heap = [(cost(a, b), a, b) for a in range(d) for b in adjacency[a] if a < b]
     heapq.heapify(heap)
     labels = np.arange(d)
     pending = sorted(range(len(taus)), key=lambda level: taus[level])
@@ -432,7 +597,7 @@ def latent_component_merges(U, neighbours, taus):
         # The merged cluster k replaces a and b
         k = len(members)
         members.append(np.concatenate([members[a], members[b]]))
-        mu.append(mu[a] + mu[b] - loss)
+        mu.append(mu[a] + mu[b] - loss if criterion == "loss" else rank1_merged(mu[a], v[a], mu[b], v[b]))
         v.append(rank1_direction(mu[a], v[a], mu[b], v[b]))
         alive[a] = alive[b] = False
         alive.append(True)
@@ -443,7 +608,7 @@ def latent_component_merges(U, neighbours, taus):
         for c in partners:
             adjacency[c] -= {a, b}
             adjacency[c].add(k)
-            heapq.heappush(heap, (mu[k] + mu[c] - rank1_merged(mu[k], v[k], mu[c], v[c]), k, c))
+            heapq.heappush(heap, (cost(k, c), k, c))
     for level in pending:
         states[level] = labels.copy()
     return np.column_stack(states)

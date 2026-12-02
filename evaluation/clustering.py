@@ -68,10 +68,10 @@ def redundancy_reduction(cluster_lambda, raw_lambda):
     return 1 - (cluster_lambda - 1) / (raw_lambda - 1)
 
 
-def fidelity(member_ranks, labels, ranks, ids):
-    """Mean rho^2 of every feature with its own cluster feature, singletons included.
+def feature_fidelity(member_ranks, labels, ranks, ids):
+    """rho^2 of every feature with its own cluster feature, singletons included.
 
-    A feature whose cluster feature was dropped (constant) counts as 0: nothing represents it.
+    A feature whose cluster feature was dropped (constant) gets 0: nothing represents it.
 
     Args:
         member_ranks: Samples × features standardized ranks of the raw features.
@@ -80,20 +80,32 @@ def fidelity(member_ranks, labels, ranks, ids):
         ids: Cluster label of each column of ranks.
 
     Returns:
-        Mean over all features.
+        Array with one value per feature.
     """
     n = member_ranks.shape[0]
     cluster_ids, column = np.unique(labels, return_inverse=True)
     position = np.full(len(cluster_ids), -1)
     position[np.searchsorted(cluster_ids, ids)] = np.arange(len(ids))
     represented = np.flatnonzero(position[column] >= 0)
+    values = np.zeros(len(labels))
     # Correlation of each feature with its cluster feature, a block of features at a time
-    total, step = 0., 100_000
+    step = 100_000
     for start in range(0, len(represented), step):
         block = represented[start:start + step]
-        rho = np.einsum("ij,ij->j", member_ranks[:, block], ranks[:, position[column[block]]]) / n
-        total += np.sum(rho ** 2)
-    return total / len(labels)
+        values[block] = (np.einsum("ij,ij->j", member_ranks[:, block], ranks[:, position[column[block]]]) / n) ** 2
+    return values
+
+
+def fidelity(member_ranks, labels, ranks, ids):
+    """Mean rho^2 of every feature with its own cluster feature (feature_fidelity averaged over all features).
+
+    Args:
+        member_ranks, labels, ranks, ids: As in feature_fidelity.
+
+    Returns:
+        Mean over all features.
+    """
+    return float(np.mean(feature_fidelity(member_ranks, labels, ranks, ids)))
 
 
 def genus_purity(labels, bacterium, genus):

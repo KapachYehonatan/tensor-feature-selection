@@ -8,7 +8,7 @@ Entries E1–E4 were reconstructed on 2026-11-23 from git history and the saved 
 `outputs/archive/pre_refactor_2026-11/*/tables/`. Their numbers were recomputed from those tables; their questions and
 decisions are inferred and should be corrected where wrong.
 
-## Current state (2026-12-01)
+## Current state (2026-12-02)
 - **Pipeline:** four stages, clustering → selection → test → correction (refactor of
   2026-11-23). Stage 1 (clustering) is the current focus; stages 2–4 have no stage doc yet.
 - **Stage 1 procedures** (E5 decision, E7b, E9; see `docs/stages/1_clustering.md`): Identity,
@@ -20,7 +20,11 @@ decisions are inferred and should be corrected where wrong.
   purity, GO lift with its GO coverage (revised 2026-12-01: simGIC on propagated BP + MF terms,
   feature weighting). RR and fidelity are threshold-free and compare across cohorts.
 - **Stage 1 status:** E6 (stage 1 only) and E9 (stages 2–4 with fixed choices) ran on 16 cohorts;
-  prediction does not separate the procedures (E9).
+  prediction does not separate the procedures (E9). Selected features stay redundant within a bacterium
+  (Top-K and discovery NNR); Ward and PC1 merge costs grow with cluster size (2026-12-01). E11 (size-consistent
+  merging) was stopped: at the fitted-fixed level a size-consistent criterion collapses most of a large bacterium.
+  E11b: average linkage at the fixed level r = 0.7 beats Ward and PC1 fitted-fixed on Top-50 NNR (median −0.20,
+  14/14 cohorts) with fidelity and AUROC kept. Adoption is pending.
 
 The rest of this section describes the pre-refactor comparison (E1–E4):
 - **Data:** 16 cMD/ASAP cohorts, binary disease-vs-control. Features are (bacterium, gene)
@@ -103,6 +107,10 @@ The rest of this section describes the pre-refactor comparison (E1–E4):
   | Bins e-value | 697.5 | 4 | 12/16 | 0.305 |
 
   No method finds anything on KarlssonFH_2013 or YeZ_2018.
+
+  Correction (2026-12-01): the redundancy of a discovery set with more than 10,000 discoveries was left
+  undefined (NaN) in 14 of the 64 rows (Gene-collapsed 6, Bins e-value 5, Bernoulli-join 3). The medians
+  above leave out exactly the largest sets, so they understate the redundancy of those methods' discoveries.
 
   On HMP and LiJ, Gene-collapsed has a mean shuffled discovery count larger than the real
   count:
@@ -695,6 +703,245 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   coherent clusters.
 - GO lift values in earlier entries (E5, E6, "Choosing the merge level r", the audit above) use the old
   definition.
+
+## 2026-12-01 Review of all metrics; set redundancy as nearest-neighbour ρ²  [decision]
+- Review (evaluation-design checklist) of the 13 metrics of stages 1, 2 and 4. Kept unchanged: compression,
+  RR, fidelity, genus purity (1 for within-bacterium clusters, as expected), GO lift with its coverage, the
+  fold-mean Top-K AUROC (read as a check that a method does not hurt prediction), discoveries, the shuffle
+  p-value and the global-null rate of ≥ 1 discovery. Not adopted: a stage 3 null-calibration metric, and RR split
+  into within- and between-bacterium pairs (clusters that mix bacteria make the split arbitrary; RR already
+  measures the dependence of the whole tested family).
+- Decision (user, 2026-12-01):
+  - Top-K and discovery redundancy are now the nearest-neighbour redundancy (NNR, defined here), with a chance
+    level (`evaluation/selection.py: set_redundancy`). Before, they were the mean |Pearson r| over pairs on raw
+    values, and undefined above 10,000 discoveries.
+  - Reports use the fold-mean AUROC only; pooled out-of-fold AUROC, precision, recall and F1 stay in the
+    tables. No code change was needed: the figures already used the fold mean.
+- NNR of a chosen set $S$ of $K$ features is $\frac{1}{K} \sum_{k \in S} \max_{l \in S, l \neq k} \rho_{kl}^2$
+  (Spearman): the share of a chosen feature's rank variance shared with its closest other chosen feature, 0 to 1,
+  lower is better, no Identity reference.
+  - Why not a mean over pairs (λ, or the redundancy rate of Zhao et al. 2010; `docs/references.md`): it dilutes
+    near-duplicates. Ten duplicate pairs among 100 features are 10 of 4,950 pairs; λ of B2 below moves from
+    0.99 to 1.18, NNR from 0.08 to 0.26. A λ version was implemented first the same day and replaced before
+    adoption, because the question is how distinct each chosen feature is, not the dependence per pair.
+  - Why not $R^2$ on all other chosen features (VIF): it is 1 once $K \ge n$, which discovery sets exceed.
+  - Why $\rho^2$, not $\lvert \rho \rvert$: the scale of fidelity, λ and RR, read as shared rank variance.
+  - Chance level: the same statistic after shuffling each chosen column's samples independently (same $K$, $n$
+    and marginals, no dependence). It grows with $K$ (about $2 \ln K / n$), so it is reported per set.
+  - Above 10,000 features: the mean over 10,000 random features (seed 42), each against the whole set, which
+    keeps it unbiased.
+- Mistake found: discovery redundancy was NaN for every set above 10,000 discoveries, in 30 of the 208 E9 rows
+  (Identity 6, Gene collapse 6, Ward fixed 0.5 4, Bernoulli-joins 3 each, other Ward / PC1 rules 1 each) and 14 of
+  the 64 E3 rows (correction under E3). Method comparisons of discovery redundancy therefore used different
+  cohorts.
+- Behaviour tests (`nnr_behaviour.py`, scratchpad), expected / observed:
+  - B1 independent sparse columns (90% zeros, n = 100, K = 50): NNR / chance 1 ± 0.1 / 0.938 over 20
+    replicates; over 200, the ratio of means is 1.007 and the difference 0.0005 ± 0.0008. Pass.
+  - B2 10 exact duplicate pairs in 100 independent columns: 0.2 + 0.8 × 0.076 = 0.261 ± 0.02 / 0.261. Pass.
+  - B3 Identity's 18,774 discoveries on QinJ_2012: sampled (10,000) within 2% of the exact 0.844 / at most 0.2%
+    over 5 seeds. Pass.
+- Recompute (`scripts/rescore_redundancy.py`): stages 1–4 refitted on the full data from the cache for E9
+  (16 cohorts) and main_comparison (6 cohorts); every discovery count equals the saved one. Undefined discovery
+  redundancy in E9: 67 → 37 rows (the 37 have fewer than 2 discoveries). Old tables:
+  `outputs/scratch/redundancy_rescore/` (|r|) and its `lambda/` folder. Figures `redundancy_nnr_*.png`.
+- E9 reading [empirical], discovery NNR, median over the cohorts where it is defined (11–14), and the median
+  per-cohort difference to Identity: Identity 0.83; Gene collapse 0.80 (−0.03); Ward rules 0.66–0.67
+  (−0.17 to −0.18); PC1 rules 0.64–0.65 (−0.18 to −0.19); Bernoulli-joins 0.39–0.42 (−0.39 to −0.41); Bacteria
+  collapse 0.35 (−0.48). Chance 0.02–0.09. Top-K NNR at K = 50 and 100 has the same order. Every method's
+  chosen features still have a close neighbour among themselves (all far above chance); the
+  within-bacterium Ward / PC1 clusters remove about a fifth of Identity's, the joins across bacteria about half.
+- Top-K and discovery |r| values quoted in earlier entries (E3, E4, E9) use the old definition.
+
+## 2026-12-01 Why do discoveries stay redundant after clustering?  [exploratory]
+- Question: the E9 discovery NNR of Ward / PC1 is 0.64–0.67, so a typical discovery has a partner with
+  |ρ| ≈ 0.8. Is that set size, selection, or something the clustering leaves behind?
+- Decomposition (QinJ_2012 and NielsenHB_2014, full data; `nnr_decompose.py`, scratchpad):
+  - Not set size alone. A random set of tested features of the same size has NNR 0.29 / 0.47 (Ward fitted-fixed;
+    Identity 0.69 / 0.76, Bernoulli-join 0.21 / 0.22), against 0.69 / 0.67 for the discoveries. Clustering lowers
+    the dependence of the tested family, and selection then concentrates on correlated features. Discovery NNR
+    still grows with set size, so methods are compared on Top-K NNR at fixed K, not on discovery NNR.
+  - Selection concentrates: the 582 QinJ Ward discoveries come from 32 bacteria, 47% from 3. A discovery's ρ² with
+    its own bacterium's total abundance has median 0.46 (`nnr_factor.py`).
+  - The leftover redundancy is mostly within a bacterium: 70–80% of nearest neighbours share the bacterium; the
+    mean largest ρ² is 0.61–0.67 with a same-bacterium discovery against 0.39–0.49 with another bacterium.
+- Why the clustering did not merge them (QinJ, fitted-fixed r = 0.271; `merge_cost.py`): all same-bacterium
+  pairs of discoveries with medoid ρ² > 0.5 (Ward 6,451, PC1 1,934) are pairs of non-singleton clusters (median
+  sizes 17 and 22). Every one lies above the cut (median Ward height 1.52× the cut, PC1 loss 2.49× τ), and every
+  one would merge at the cost scale of two single features. Derived here: Ward's height and PC1's loss grow
+  with cluster size while r is calibrated on single features (stage doc, "Size consistency").
+- Why Bacteria collapse does not win (E9 medians): fidelity 0.52 (a bacterium's feature explains about half of
+  each gene's rank variance), RR 0.03 (bacteria co-vary in the community about as much as genes do), AUROC at
+  K = 10 0.677 against 0.756 for Identity, 5.5 discoveries.
+- Next: E11 tests size-consistent merge criteria.
+
+## 2026-12-01 E11: size-consistent merging for Ward ρ² and PC1 ρ²  [experiment]
+- Question: does a size-consistent merge criterion remove the leftover within-bacterium redundancy of the
+  selected features without losing fidelity or prediction?
+- Spec (`experiments/merge_criterion.py`; definitions in `docs/stages/1_clustering.md`, "Size consistency"):
+  - Changed: the merge criterion within each bacterium, at the fitted-fixed level $r_D$ of each scope. Four
+    variants: Average ρ² - bacteria (average linkage on 1 − ρ²), PC1-corr ρ² - bacteria (cost 1 − |ρ(PC1 scores)|),
+    and that cost as a merge pass over the cached Ward and PC1 fitted-fixed clusters (Ward / PC1 ρ² + merge).
+  - Fixed: E9 (medoid → flat → Mann-Whitney → BY 0.10; seed-42 5-fold CV, K = 1–10 and 20–100; full data, 999
+    shuffles; 16 cohorts).
+  - Baselines: Ward ρ² and PC1 ρ² - bacteria, fitted-fixed (the procedures modified), plus Identity, the two
+    collapses and the two Bernoulli-joins for context; their rows are copied from the E9 tables, not rerun.
+  - Primary metric: NNR of the full-data Top-50. Secondary: fidelity (medoid), mean fold AUROC at K = 10, RR.
+  - Decision rule, per variant against its current procedure, on per-cohort differences: fixes the issue if
+    the two-sided Wilcoxon signed-rank p on the Top-50 NNR difference, Holm-adjusted over the 4 variants, is
+    < 0.05 and the median difference ≤ −0.05, and the guards hold (median fidelity difference ≥ −0.05, median AUROC
+    difference ≥ −0.01); fixes at a cost if only the guards fail; otherwise does not fix. If any variant fixes
+    the issue, the one with the largest median NNR reduction is recommended to replace its procedure.
+  - Assumptions: $r_D$ (0.18–0.67) was calibrated on single-feature shuffle maxima and may over-merge with a
+    size-consistent criterion in large cohorts (the fidelity guard); the variants control PC1 summaries or mean
+    ρ², not the medoids that are tested; candidate pairs only (50 nearest); redundancy across bacteria untouched;
+    the cohorts were explored before.
+- Pre-checks: 46 unit tests pass (new: average linkage equals scipy, no pair of final average clusters above
+  r², the correlation criterion equals a brute-force greedy, two large correlated blocks stay apart under Ward
+  and the PC1 loss but merge under both new criteria, the merge pass rejoins split blocks). The edited Ward and
+  PC1 code reproduces the cached E9 partitions on 8 JoS bacteria (999–13,133 features). All 192 base caches
+  exist. Merge pass on JoS full: about 2 min each.
+- Deviation (2026-12-02, user decision): PC1-corr ρ² - bacteria is dropped; Holm is over the 3 remaining
+  variants. Both launches (2026-12-01 20:52 and 2026-12-02 08:35) were stopped by the 200 GB scope
+  (`systemctl --user show`: Result=oom-kill, OOMPolicy=stop), each time with 18–20 PC1-corr fits running on
+  5–7 GB reservations (the PC1 memory model). Check on JoS_2022's largest bacterium (53,109 features, r = 0.464):
+  the loss criterion gives 6,199 clusters (largest 65, 6.5 M heap pushes, 71 s), the correlation criterion 153
+  clusters (largest 52,623, i.e. 99%; 32.5 M pushes, 291 s). Started from single features it chains each bacterium
+  into one cluster: a large cluster's PC1 tracks the bacterium's abundance, which correlates above r with most of
+  its genes. This was seen before any decision metric. The first stop was at first wrongly blamed on the Claude
+  session ending; launches now use `setsid nohup` in any case.
+- Third launch (2026-12-02 09:27) crashed after 22 of 158 stage 1 tasks: `np.linalg.svd` did not converge in
+  the merge pass. Fixed (exact top eigenpair from `eigh` of the smaller Gram matrix; equal to the SVD on test
+  matrices; tests pass); the cached merge results compute the same quantity and stay valid.
+- Result: stopped before any decision metric (user decision, 2026-12-02). No variant was evaluated.
+- Why (design flaw found while running; partition sizes on the full data, from the cache):
+
+  | Partition | JoS_2022 clusters (r = 0.464) | Biggest cluster's share of the largest bacterium | QinJ_2012 clusters (r = 0.271) | Share |
+  |---|---|---|---|---|
+  | Ward / PC1, fitted-fixed (current) | 108,173 / 97,915 | < 1% | 73,147 / 55,042 | ≤ 1% |
+  | Average ρ² | 42,071 | 68% | 7,191 | 81% |
+  | Ward / PC1 + merge | 24,081 / 23,974 | 99% | 3,140 / 3,131 | 91% |
+
+  - Criteria on PC1 summaries are not size-consistent (derived here, under a one-factor model per bacterium,
+    $u_j = \lambda_j f + \sqrt{1 - \lambda_j^2} e_j$): two single features correlate at $\lambda_j \lambda_l$,
+    but a large cluster's PC1 approaches $f$ and correlates with feature $j$ at about $\lambda_j$. A feature joins
+    such a cluster iff $\lvert \lambda_j \rvert \ge r$, while two single features need $\lvert \lambda_j \lambda_l
+    \rvert \ge r$. The criterion becomes more lenient as clusters grow, the opposite bias to Ward, so PC1-corr and
+    both merge passes chain each bacterium along its abundance factor. The plan called them size-consistent;
+    that was wrong for these three. Only average linkage is size-consistent (a mean over member pairs).
+  - Average linkage applies its rule as intended, but at the fitted-fixed level ($r_D^2$ = 0.07 on QinJ) the mean
+    ρ² between member pairs of most of a large bacterium exceeds $r^2$: under the factor model it is about
+    $\overline{\lambda^2}^2$, and the median ρ² of a discovery with its bacterium's total was 0.46.
+- Conclusion: the size dependence of Ward and PC1 is real, but at the fitted-fixed level a size-consistent
+  criterion collapses most of a large bacterium, close to Bacteria collapse (fidelity 0.52 in E9). $r_D$ is
+  calibrated on chance correlations between single features and says nothing about when merging along the
+  shared abundance factor stops being useful. The merge level is the open question, not the linkage alone.
+- Code kept for the record: `AverageLinkage`, `CorrelationJoin`, `ClusterMerge` in
+  `methods/clustering/agglomerative.py`, with unit tests; `experiments/merge_criterion.py`. Cached partitions:
+  `cache/clustering/<dataset>/<scope>/{AverageLinkage,ClusterMerge,CorrelationJoin}-*`.
+- Decision: E11 stopped; next step to be chosen.
+
+## 2026-12-02 Merge criterion and merge level: Ward vs average linkage across r  [exploratory]
+- Why (brainstorm, derived here and checked on simulated data, n = 20,000): along one shared factor, Ward and the
+  PC1 loss behave like the single-feature rule (merge iff ρ ≥ r) at any cluster size; between two internally
+  tight modules of harmonic size h, Ward merges only if c² ≥ 1 − (1 − r²)/h, so no level r ∈ [0, 1] merges them
+  unless c² ≥ 1 − 1/h (simulated: c = 0.96 not merged at r = 0, c = 0.985 merged). The level alone cannot remove
+  the size penalty; average linkage (a mean over member pairs) is consistent in both structures; $r_D$ is a chance
+  level, not a redundancy level.
+- Look (`merge_level_look.py`, `merge_level_plot.py`, scratchpad): JoS_2022 and QinJ_2012, full data, Ward and
+  average linkage cut at r = 0.3–0.9 and r_D, with Identity, Bacteria collapse, Bernoulli-join and PC1
+  fitted-fixed as references; medoid; Top-50 NNR, fidelity, RR, compression, BY discoveries, AUROC at K = 10
+  (shortcut: partitions and medoids from all samples, label-free; ranking and model per fold). Ward at r_D
+  reproduces the cached E9 partition on both cohorts. Table and figure: `outputs/scratch/merge_level_look/`.
+- Reading at matched fidelity ≈ 0.80:
+
+  | Partition | Fidelity | Clusters / features | Largest cluster | Top-50 NNR | RR | Discoveries | AUROC K = 10 |
+  |---|---|---|---|---|---|---|---|
+  | JoS, Ward r = r_D = 0.464 (current) | 0.803 | 0.192 | 854 | 0.789 | 0.486 | 104 | 0.734 |
+  | JoS, average r = 0.7 | 0.801 | 0.250 | 10,561 | 0.482 | 0.634 | 47 | 0.740 |
+  | QinJ, Ward r = 0.5 (r_D = 0.271: fidelity 0.774, NNR 0.765) | 0.807 | 0.142 | 1,507 | 0.706 | 0.368 | 748 | 0.627 |
+  | QinJ, average r = 0.7 | 0.804 | 0.177 | 19,595 | 0.384 | 0.349 | 200 | 0.640 |
+
+  - Level alone (Ward across r): Top-50 NNR stays at 0.74–0.79 (JoS) and 0.65–0.77 (QinJ) at every level. Drop as
+    a fix for redundancy.
+  - Criterion and level (average linkage across r): at equal fidelity its Top-50 NNR is about 0.3 lower, with as
+    many or slightly more clusters (the compression-fidelity curves nearly coincide). It concentrates
+    the correlated features into a few large clusters (10–20k features at r = 0.7) and keeps the rest finer.
+    Keep: needs an experiment.
+  - Matched fidelity as the comparison (#5): informative, and at matched fidelity the two criteria also have
+    nearly matched compression. Keep for the experiment design.
+  - Average linkage at r = 0.7 (ρ² ≈ 0.5, a redundancy level fixed by meaning) gives fidelity 0.80 in both
+    cohorts, the current Ward level. Discoveries fall at matched fidelity (fewer, less redundant clusters);
+    AUROC shows no clear pattern (noisy, shortcut).
+  - Biggest caveat: fidelity is a mean; members of the 10–20k-feature clusters may be poorly represented
+    individually.
+- Follow-up, per-feature fidelity (`fidelity_distribution.py`, scratchpad; `fidelity_<dataset>.csv`): the caveat does
+  not hold. Average r = 0.7 puts 40% (JoS) and 53% (QinJ) of the features in clusters above 1,000, whose members
+  have fidelity mean 0.77–0.79, 10th percentile 0.60–0.61, 1–2% below 0.5 (the largest clusters: mean 0.66–0.72,
+  10th percentile 0.55–0.58). Over all features, average linkage has the better worst case: 10th percentile 0.58
+  against 0.50–0.55 for Ward, and 1.4–1.8% of the features below 0.5 against 7–10% (Ward's weak members are in clusters
+  of 2–20; its large clusters are near-duplicate blocks, fidelity about 1). No feature is below 0.25 in either.
+- Next: E11b, average linkage at r = 0.7 (fixed by meaning) against Ward fitted-fixed on 16 cohorts, compared at
+  matched fidelity, with the trade-off curves as a secondary output.
+
+## 2026-12-02 E11b: average linkage at a redundancy level against the current Ward and PC1  [experiment]
+- Question: does average linkage on 1 − ρ² at r = 0.7 give less redundant selected features than the current Ward
+  and PC1 fitted-fixed procedures, without losing fidelity (mean or worst case) or prediction?
+- Spec (`experiments/average_linkage.py`):
+  - Changed: the stage 1 procedure, one new method "Average ρ² - bacteria, r = 0.7": two clusters of one
+    bacterium merge iff the mean ρ² between their members is at least 0.49. The level is fixed by meaning (members
+    share about half their rank variance), not by chance shuffles.
+  - Fixed: E9 (medoid → flat → Mann-Whitney → BY 0.10; seed-42 5-fold CV, K = 1–10 and 20–100; full data, 999
+    shuffles; within bacteria).
+  - Baselines: Ward ρ² and PC1 ρ² - bacteria, fitted-fixed (the comparisons); Identity, the two collapses and the two
+    Bernoulli-joins for context. Their rows are copied from the E9 tables; the stage 1 metrics of the two
+    comparisons are recomputed from the cache for the new fidelity 10th percentile.
+  - Data: 16 cohorts. JoS_2022 and QinJ_2012 chose r = 0.7 (exploratory look above), so they are reported but the
+    decision uses the other 14.
+  - Primary: full-data Top-50 NNR. Secondary: mean fidelity, fidelity 10th percentile (new: per-feature ρ² with its
+    own cluster feature, `evaluation/clustering.py: feature_fidelity`), mean fold AUROC at K = 10.
+  - Decision rule, per reference (Ward, PC1 fitted-fixed), per-cohort differences over the 14 decision cohorts:
+    better if the two-sided Wilcoxon signed-rank p on the Top-50 NNR difference, Holm-adjusted over the 2
+    references, is < 0.05 and the median difference ≤ −0.05, and the median differences of mean fidelity and of
+    its 10th percentile are ≥ −0.05 and of AUROC ≥ −0.01; better on redundancy at a cost if only a guard fails;
+    otherwise not better.
+  - Secondary output (descriptive): full-data trade-off curves per cohort, Ward and average linkage cut at
+    r = 0.3–0.9 (Ward also at r_D), with fidelity (mean, 10th percentile), Top-50 NNR, RR, compression and
+    discoveries; no AUROC (it would need fold refits per level).
+  - Assumptions: a fixed level means the same in every cohort (the upward bias of sample ρ², about 1/(n − 1), is
+    small here); medoids are tested; redundancy between bacteria is not addressed; the 14 cohorts were explored in
+    E9, but the level was not tuned on them.
+- Pre-checks: 46 tests pass (new: per-feature fidelity against a feature loop). Curve task on YeZ_2018: 7.1 min,
+  one ringed point per criterion. No pilot (user decision).
+- Ran: 2026-12-02, 1 h 30 min (`--processes 24`, log `outputs/average_linkage/logs/2026-12-02_113607.log`), no
+  oom-kill, largest task peak 31 GB, no task above its memory reservation. Checks: the copied baseline rows equal
+  the E9 tables; the recomputed Ward / PC1 stage 1 metrics equal E9; the ringed curve points equal the stage 1 tables.
+- Result (`outputs/average_linkage/tables/decision.csv`, medians of per-cohort differences, average minus reference,
+  14 decision cohorts):
+
+  | Reference | Top-50 NNR | Wilcoxon p (Holm) | Fidelity | Fidelity q10 | AUROC K = 10 | Verdict |
+  |---|---|---|---|---|---|---|
+  | Ward ρ² fitted-fixed | −0.201 | 0.0002 | +0.003 | +0.066 | −0.004 | better |
+  | PC1 ρ² fitted-fixed | −0.211 | 0.0002 | +0.011 | +0.075 | +0.002 | better |
+
+  - Top-50 NNR is lower than both references in all 14 cohorts (against Ward −0.41 to −0.02; medians over 16
+    cohorts 0.43 against 0.65 and 0.64; chance 0.01–0.09). The two development cohorts agree (JoS 0.48 against
+    0.79, QinJ 0.38 against 0.77).
+  - Matched fidelity (trade-off curves, descriptive): at the average-linkage fidelity, Ward's Top-50 NNR is higher by a
+    median of 0.24; no Ward level from 0.3 to 0.9 brings the median NNR below 0.64. The gain is the criterion, not
+    the level.
+  - Secondary, descriptive: compression 0.17 against 0.135 (Ward) and 0.12 (PC1), so more clusters are tested;
+    RR 0.43 against 0.38 and 0.42; the largest cluster is large (median 11,000 features at r = 0.7) yet the
+    fidelity 10th percentile is the best (0.59 against 0.51 and 0.50). Discoveries fall in 10 cohorts and rise in
+    4 (MetaCardis 37,138 against 8,635 under Ward; JieZ, NielsenHB, WirbelJ). Discovery NNR is lower in every
+    cohort with ≥ 2 discoveries. AUROC: three cohorts lose ≥ 0.05 against Ward (HMP −0.065, LiJ −0.054,
+    NielsenHB −0.050), the median is unchanged. Null rate ≤ 0.074, shuffle p ≤ 0.05 in 13 of 16 cohorts
+    (Ward: 14).
+- Answer: yes. By the pre-set rule average linkage at r = 0.7 is better than both current procedures: the
+  selected features are clearly less redundant, and mean and worst-case fidelity and median AUROC are kept.
+- Not shown: whether the less redundant discoveries are more often true (no ground truth); redundancy between
+  bacteria; whether r = 0.7 is the best level (the curves show a monotone trade-off, not an optimum); the cohorts
+  were seen in E9.
+- Decision: (pending, user)
 
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.

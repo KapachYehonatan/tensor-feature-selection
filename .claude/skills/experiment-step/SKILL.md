@@ -71,8 +71,8 @@ Looking at the outcome comparison itself is not.
      otherwise.
   3. Check that the numbers are plausible.
   4. Report the pilot in 3–5 lines and STOP.
-  5. Run the full job with `nohup .venv/bin/python -m experiments.run_limited experiments.<name>`
-     and report the PID.
+  5. Run the full job with `setsid nohup .venv/bin/python -m experiments.run_limited experiments.<name>
+     > /dev/null 2>&1 < /dev/null &` and report the PID (`setsid`: the run survives the session closing).
 - Reuse caches. Never refit expensive stages just to get around a cache mismatch.
 - If something forces a deviation (a bug, a resource limit, missing data), stop and report
   it. Do not silently swap in another test, metric or subset. New ideas that come up while

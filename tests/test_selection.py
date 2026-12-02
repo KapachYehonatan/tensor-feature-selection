@@ -1,10 +1,11 @@
-"""Stage 2: ranking, flat selection and the greedy correlation filter with masked-p BY."""
+"""Stage 2: ranking, flat selection, the greedy correlation filter with masked-p BY, and set redundancy."""
 from functools import partial
 import unittest
 
 import numpy as np
-from scipy import sparse
+from scipy import sparse, stats
 
+from evaluation.selection import set_redundancy
 from methods.correction import by
 from methods.selection import correlation_filter, flat, greedy_correlation_filter, rank_features
 
@@ -30,6 +31,31 @@ class SelectionTests(unittest.TestCase):
         np.testing.assert_array_equal(ranking, [0, 2, 3, 4])
         np.testing.assert_array_equal(discoveries, [0])
         self.assertEqual(len(greedy_correlation_filter(self.Z, [], .8)), 0)
+
+
+
+class RedundancyTests(unittest.TestCase):
+    def test_set_redundancy_matches_brute_force(self):
+        rng = np.random.default_rng(3)
+        values = rng.exponential(size=(40, 30)) * (rng.random((40, 30)) < .5)
+        values[:, 1] = values[:, 0]  # a duplicate pair
+        values[:, 2] = 0  # constant: left out
+        Z = sparse.csr_matrix(values)
+        columns = np.arange(30)
+        varying = np.delete(columns, 2)
+        rho2 = stats.spearmanr(values[:, varying]).statistic ** 2
+        np.fill_diagonal(rho2, 0)
+        nearest = rho2.max(axis=1)
+        redundancy, chance = set_redundancy(Z, columns)
+        self.assertAlmostEqual(redundancy, nearest.mean())
+        self.assertAlmostEqual(nearest[0], 1)  # the duplicate pair
+        # Above max_queries: the seeded random features, each against the whole set
+        rng = np.random.default_rng(42)
+        queries = np.sort(rng.choice(len(varying), 10, replace=False))
+        self.assertAlmostEqual(set_redundancy(Z, columns, max_queries=10)[0], nearest[queries].mean())
+        # Chance level: the same statistic on independently shuffled columns, below the real value here
+        self.assertLess(chance, redundancy)
+        self.assertTrue(np.isnan(set_redundancy(Z, [0])[0]))
 
 
 if __name__ == "__main__":

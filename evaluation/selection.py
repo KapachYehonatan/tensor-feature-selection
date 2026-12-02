@@ -6,6 +6,8 @@ from sklearn.metrics import f1_score, precision_score, recall_score, roc_auc_sco
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from methods.clustering.aggregation import standardized_ranks
+
 MODEL_SEED = 42
 MAX_REDUNDANCY_FEATURES = 10_000
 
@@ -73,18 +75,50 @@ def summarize_predictions(predictions):
     return pd.DataFrame(rows)
 
 
-def mean_absolute_correlation(Z, columns):
-    """Redundancy of a feature set: average |Pearson r| over all pairs of its columns.
+def nearest_rho2(ranks, queries):
+    """Largest Spearman rho^2 of each query column with any other column.
+
+    Args:
+        ranks: Samples × columns standardized ranks.
+        queries: Query column indices.
+
+    Returns:
+        Max rho^2 per query.
+    """
+    n, m = ranks.shape
+    step = max(1, 50_000_000 // m)  # keeps each block × m matrix near 400 MB
+    best = np.empty(len(queries))
+    for start in range(0, len(queries), step):
+        block = queries[start:start + step]
+        rho2 = (ranks[:, block].T @ ranks / n) ** 2
+        rho2[np.arange(len(block)), block] = -1  # exclude the column itself
+        best[start:start + len(block)] = rho2.max(axis=1)
+    return best
+
+
+def set_redundancy(Z, columns, max_queries=MAX_REDUNDANCY_FEATURES):
+    """Nearest-neighbour redundancy (NNR) of a feature set: the mean over its features of the largest
+    Spearman rho^2 with another feature of the set; and its chance level.
+
+    The chance level is the same statistic after shuffling each column's samples independently: same set
+    size, sample size and marginals, no dependence. Above max_queries features, the mean is taken over a
+    random max_queries of them (seed 42), each still against the whole set, which keeps it unbiased.
 
     Args:
         Z: Samples × clusters matrix.
         columns: Columns of the set.
+        max_queries: Largest number of features whose nearest neighbour is computed.
 
     Returns:
-        Mean absolute correlation; NaN for fewer than 2 or more than 10,000 columns.
+        NNR, chance NNR; NaN for fewer than 2 columns that vary.
     """
-    k = len(columns)
-    if k < 2 or k > MAX_REDUNDANCY_FEATURES:
-        return np.nan
-    correlation = np.abs(np.corrcoef(Z[:, list(columns)].toarray(), rowvar=False))
-    return float((correlation.sum() - np.trace(correlation)) / (k * (k - 1)))
+    columns = np.asarray(columns)
+    ranks = standardized_ranks(Z[:, columns].toarray()) if len(columns) else np.empty((Z.shape[0], 0))
+    ranks = ranks[:, ranks.any(axis=0)]  # constant columns have no correlation
+    m = ranks.shape[1]
+    if m < 2:
+        return np.nan, np.nan
+    rng = np.random.default_rng(MODEL_SEED)
+    queries = np.sort(rng.choice(m, max_queries, replace=False)) if m > max_queries else np.arange(m)
+    shuffled = rng.permuted(ranks, axis=0)
+    return nearest_rho2(ranks, queries).mean(), nearest_rho2(shuffled, queries).mean()

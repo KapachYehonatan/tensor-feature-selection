@@ -23,6 +23,8 @@
 - $\phi(u, v)$: phi coefficient, the Pearson correlation of two binary vectors. On 0/1
   vectors it equals Spearman.
 - $\rho_{kl} = \rho(z_k, z_l)$: the correlation between two cluster features.
+- $\mathrm{NNR}(S)$: nearest-neighbour redundancy of a chosen set $S$ of $K$ cluster features,
+  $\frac{1}{K} \sum_{k \in S} \max_{l \in S, l \neq k} \rho_{kl}^2$ (Top-K and discoveries).
 
 ## Merge levels (within-bacterium agglomeration)
 - $r$: merge level; two single features merge iff $\left| \rho \right| \ge r$.

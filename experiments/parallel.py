@@ -24,7 +24,8 @@ from datasets.loading import load
 from experiments import cache
 from experiments.runner import (CHEAP_CLUSTERINGS, fit_clusters, scope_rows, scopes, shuffle_folder, shuffled_counts,
                                 write_tables)
-from methods.clustering import BacteriumJoin, FeatureContext, LatentComponentJoin, RandomControl, SquaredWard, represent
+from methods.clustering import (BacteriumJoin, ClusterMerge, FeatureContext, LatentComponentJoin, RandomControl,
+                                SquaredWard, represent)
 from methods.preprocessing import prevalence_filter
 
 # Peak memory model (GB), measured on JoS_2022 and QinJ_2012 (research log, 2026-11-30)
@@ -137,7 +138,7 @@ def stage1_gb(clustering, data_gb, d_max, edges):
     """
     if isinstance(clustering, SquaredWard):
         extra = 4e-9 * d_max ** 2  # condensed distances of the largest bacterium (merged in place)
-    elif isinstance(clustering, LatentComponentJoin):
+    elif isinstance(clustering, (LatentComponentJoin, ClusterMerge)):
         extra = 7e-5 * d_max  # neighbour sets and the merge heap
     elif isinstance(clustering, BacteriumJoin) and edges is not None:
         extra = 6e-8 * edges  # edge arrays and the Leiden graph of the largest component

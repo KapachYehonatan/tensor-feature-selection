@@ -5,7 +5,7 @@ taking the shared server down. Native math libraries use the experiment's number
 threads: EXPERIMENT.workers of the module, or --workers N if given.
 
 Usage (long jobs):
-    nohup .venv/bin/python -m experiments.run_limited experiments.main_comparison > /dev/null 2>&1 &
+    setsid nohup .venv/bin/python -m experiments.run_limited experiments.main_comparison > /dev/null 2>&1 < /dev/null &
 The log is outputs/<experiment>/logs/<start time>.log.
 """
 from datetime import datetime

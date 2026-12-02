@@ -99,7 +99,7 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(list(metrics.columns), ["dataset", "procedure", "level", "n_features", "n_clusters",
                                                          "compression", "genus_purity", "go_lift", "go_coverage",
                                                          "aggregation", "redundancy_lambda", "redundancy_reduction",
-                                                         "fidelity"])
+                                                         "fidelity", "fidelity_q10"])
                 identity = metrics[metrics.procedure.eq("Identity")]
                 self.assertEqual(list(identity.aggregation), ["mean"])
                 self.assertAlmostEqual(identity.fidelity.iloc[0], 1)

@@ -17,7 +17,9 @@ permanent choices.
   selection on training folds only.
 - Supplied values are raw relative abundances. Changing them is a scientific decision.
 - Python is `.venv/bin/python`. Long jobs run through `python -m experiments.run_limited
-  experiments.<name>` with `nohup`; report the PID.
+  experiments.<name>` with `setsid nohup ... < /dev/null &` (its own session, independent of the Claude session);
+  report the PID. If a run stops without an error, check `systemctl --user show <run-…scope> -p Result`: E11's
+  launches ended with `oom-kill` (the 200 GB cap), which stops the whole scope cleanly.
 
 ## How to work: professor stance
 Act as an experienced mathematics professor who researches data science and advises this
