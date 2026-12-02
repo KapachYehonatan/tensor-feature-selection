@@ -167,8 +167,7 @@ def main():
         tradeoff_curves(EXPERIMENT, args.processes)
     print(decision_table(EXPERIMENT).to_string(index=False), flush=True)
     plot_comparison(EXPERIMENT)
-    plot_pipeline_summary(EXPERIMENT, STAGE1_TABLES, [(AVERAGE, reference) for reference in REFERENCES],
-                          "Average linkage minus current procedure")
+    plot_pipeline_summary(EXPERIMENT, STAGE1_TABLES)
     plot_stage1(EXPERIMENT, STAGE1_TABLES)
     colors = method_colors(EXPERIMENT)
     plot_tradeoff_curves(EXPERIMENT, pd.read_csv(EXPERIMENT.tables / "tradeoff_curves.csv"),

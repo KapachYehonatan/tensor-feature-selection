@@ -119,7 +119,7 @@ def main():
         stage1_metrics(EXPERIMENT, args.processes, PARTITIONS)
     print(decision_table(EXPERIMENT).to_string(index=False), flush=True)
     plot_comparison(EXPERIMENT)
-    plot_pipeline_summary(EXPERIMENT, STAGE1_TABLES, PAIRS, "Variant minus current procedure (same family)")
+    plot_pipeline_summary(EXPERIMENT, STAGE1_TABLES)
     plot_stage1(EXPERIMENT, STAGE1_TABLES)
 
 

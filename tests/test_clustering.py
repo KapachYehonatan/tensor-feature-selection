@@ -5,7 +5,7 @@ import numpy as np
 from scipy import sparse, stats
 from scipy.cluster.hierarchy import linkage
 
-from evaluation.clustering import (feature_fidelity, fidelity, genus_purity, go_lift, go_null, inflation, information_content,
+from evaluation.clustering import (feature_fidelity, fidelity, go_lift, go_null, inflation, information_content,
                                    redundancy_reduction, simgic, simgic_weights)
 from methods.clustering import (AverageLinkage, AxisCollapse, BacteriumJoin, BernoulliJoin, BlockCoClustering,
                                 ClusterMerge, CorrelationJoin, FeatureContext, Identity, LatentComponentJoin,
@@ -187,14 +187,7 @@ class ClusteringMetricTests(unittest.TestCase):
         dropped = np.mean(np.where(labels == labels[1], 0, expected))
         self.assertAlmostEqual(fidelity(ranks, labels, cluster_ranks[:, kept], ids[kept]), dropped, places=10)
 
-    def test_genus_purity_and_go_lift_on_hand_made_cases(self):
-        # Clusters: {0, 1} one bacterium of unknown genus (pure), {2, 3} one genus (pure),
-        # {4, 5} two bacteria of unknown genus (impure), {6} a singleton (ignored)
-        labels = np.array([0, 0, 1, 1, 2, 2, 3])
-        bacterium = np.array([0, 0, 1, 2, 3, 4, 5])
-        genus = np.array([-1, -1, 7, 7, -1, -1, 8])
-        self.assertAlmostEqual(genus_purity(labels, bacterium, genus), 4 / 6)
-
+    def test_go_lift_on_hand_made_cases(self):
         # GO: gene 0 {t0, t1}, gene 1 {t1}, gene 2 none, gene 3 {t0, t1, t2}. t1 is on every annotated gene
         # (IC 0), so gene 1 counts as unannotated; IC(t0) = ln 1.5, IC(t2) = ln 3
         go = sparse.csr_matrix(np.array([[1, 1, 0], [0, 1, 0], [0, 0, 0], [1, 1, 1]], dtype=bool))

@@ -97,7 +97,7 @@ class PipelineTests(unittest.TestCase):
                 metrics = pd.read_csv(experiment.tables / "clustering_metrics_toy.csv")
                 self.assertEqual(set(metrics.procedure), set(PROCEDURES))
                 self.assertEqual(list(metrics.columns), ["dataset", "procedure", "level", "n_features", "n_clusters",
-                                                         "compression", "genus_purity", "go_lift", "go_coverage",
+                                                         "compression", "go_lift", "go_coverage",
                                                          "aggregation", "redundancy_lambda", "redundancy_reduction",
                                                          "fidelity", "fidelity_q10"])
                 identity = metrics[metrics.procedure.eq("Identity")]
@@ -109,7 +109,7 @@ class PipelineTests(unittest.TestCase):
                 joins = metrics[metrics.procedure.isin(["Bernoulli-join", "Random control"])]
                 self.assertEqual(joins.n_clusters.nunique(), 1)
                 plot_clustering(experiment)
-                self.assertEqual(len(list(experiment.figures.glob("clustering_*.png"))), 4)
+                self.assertEqual(len(list(experiment.figures.glob("clustering_*.png"))), 3)
 
 
 if __name__ == "__main__":

@@ -943,6 +943,51 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   were seen in E9.
 - Decision: (pending, user)
 
+## 2026-12-02 E12: shortlist of methods, best AUROC over K, one NNR figure  [engineering]
+- Decisions (user, 2026-12-02):
+  - Comparisons now show six methods: Identity, Bacteria collapse, Gene collapse, Bernoulli-join - bacteria, Ward
+    ρ² fitted-fixed and Average ρ² r = 0.7. Bernoulli-join and PC1 ρ² are left out for now, because they behave like
+    Bernoulli-join - bacteria and Ward ρ². Their code stays.
+  - Genus purity is removed: it is 1 for every within-bacterium partition, so it does not separate them. Earlier
+    tables keep the column.
+  - Figures: the per-cohort AUROC difference figure at K = 10 is removed, because a fixed K is arbitrary. The
+    discovery NNR figure and the per-cohort NNR grid are removed. One NNR figure remains: Top-K NNR against K, with the
+    median over cohorts, the quartiles and the chance level.
+- New prediction summary: CV AUROC with K chosen on held-out folds (`evaluation/selection.py: held_out_k_auroc`).
+  - **Definition:** for each fold, K is the candidate with the highest mean AUROC over the other 4 folds (ties go to
+    the smaller K). That K's AUROC on the fold is kept, and the result is the mean over the 5 folds.
+  - **Use:** drawn per method across cohorts, with the paired difference to Identity (`AUC_selected_k.png`), and
+    used as the AUROC panel of `pipeline_summary.png`. The E11b decision still uses K = 10.
+  - **History:** the maximum over K was implemented first the same day and replaced before adoption (user decision),
+    because it is optimistic.
+  - **Candidates K ∈ {2, 5, 10, 20, 50, 100}** (E11b tables, 6 methods × 16 cohorts). Over all 19 K values the best
+    K spreads from 2 to 100: small cohorts peak at K = 2–6 and large ones at 40–100. The grid is about log-spaced over
+    that range, and its maximum is on average 0.007 below the maximum over all 19 K values ({5, 10, 20, 50}: 0.016).
+  - **Optimism removed:** the maximum over the grid is on average 0.025 above the held-out choice (all 19 K values:
+    0.031), the same size as the differences between methods. With the maximum, the median difference of Average ρ²
+    to Identity also depended on the grid: −0.019 with {5, 10, 20, 50}, −0.001 once K = 100 is included.
+  - **Not fully nested:** a fold's own AUROC never chooses its K, but the other folds' models were trained on rows
+    that include that fold. True nested CV would need refits inside every training set.
+  - **Unit test:** a brute-force fold loop on a tiny table.
+- Reading (`outputs/method_shortlist/`, descriptive):
+  - Median AUROC with the held-out K: Average 0.786, Ward 0.763, Identity 0.759, Gene collapse 0.759,
+    Bernoulli-join - bacteria 0.755, Bacteria collapse 0.718. The chosen K spreads over the whole grid (median per
+    cohort and method: 2 in 13 cases, 100 in 22).
+  - Median difference to Identity, with the number of cohorts above Identity:
+
+    | Method | Median difference to Identity | Cohorts above Identity (of 16) |
+    |---|---|---|
+    | Average ρ² r = 0.7 | −0.006 | 6 |
+    | Gene collapse | −0.007 | 5 |
+    | Ward ρ² fitted-fixed | −0.017 | 6 |
+    | Bernoulli-join - bacteria | −0.032 | 6 |
+    | Bacteria collapse | −0.046 | 3 |
+
+  - No method predicts better than Identity. Bacteria collapse is clearly worse.
+  - GO lift (medoid, mean over cohorts): 1.51 for Average against 1.77 for Ward.
+- Code: `experiments/method_shortlist.py` copies the six methods' rows of the E11b tables and draws the figures, with
+  no fitting (30 s). 47 tests pass.
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real

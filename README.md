@@ -48,8 +48,8 @@ Data passed between stages:
 
 | Stage | Module | Metrics |
 |---|---|---|
-| 1. Clustering | `clustering.py` | compression; redundancy reduction (share of the raw features' excess λ − 1 removed, where λ = mean (n − 1)ρ² over pairs, 1 = chance); fidelity (mean ρ² of every feature with its cluster feature, singletons included); genus purity; GO lift (mean simGIC of a feature to its cluster-mates over propagated BP + MF terms, against random feature pairs) with its GO coverage |
-| 2. Selection | `selection.py` | CV Top-K AUROC (fold mean ± SD; pooled out-of-fold AUROC, precision, recall and F1 stay in the tables but are not reported); nearest-neighbour redundancy (NNR) of the Top-K: the mean over the chosen features of the largest Spearman ρ² with another chosen feature (0 = none related, 1 = every one has a duplicate), with its chance level (the same statistic after shuffling each column's samples independently) |
+| 1. Clustering | `clustering.py` | compression; redundancy reduction (share of the raw features' excess λ − 1 removed, where λ = mean (n − 1)ρ² over pairs, 1 = chance); fidelity (mean ρ² of every feature with its cluster feature, singletons included); GO lift (mean simGIC of a feature to its cluster-mates over propagated BP + MF terms, against random feature pairs) with its GO coverage |
+| 2. Selection | `selection.py` | CV Top-K AUROC (fold mean ± SD; pooled out-of-fold AUROC, precision, recall and F1 stay in the tables but are not reported); the same with K chosen for each fold on the other folds (one number per method and cohort); nearest-neighbour redundancy (NNR) of the Top-K: the mean over the chosen features of the largest Spearman ρ² with another chosen feature (0 = none related, 1 = every one has a duplicate), with its chance level (the same statistic after shuffling each column's samples independently) |
 | 3. Test | (to be defined) | |
 | 4. MMC | `correction.py` | discoveries; their NNR and its chance level (above 10,000 discoveries, the mean over 10,000 random ones, each against all); shuffle p-value; global-null rate of ≥ 1 discovery |
 
@@ -102,6 +102,11 @@ adds `decision.csv` and the full-data trade-off curves (`tradeoff_curves.csv`):
 ```bash
 setsid nohup .venv/bin/python -m experiments.run_limited experiments.average_linkage --processes 24 > /dev/null 2>&1 < /dev/null &
 ```
+`experiments.method_shortlist` (E12) copies the six shortlisted methods' rows of the E11b tables and redraws the
+figures, with no fitting (`.venv/bin/python -m experiments.method_shortlist`). Its prediction summary is the CV
+AUROC with K ∈ {2, 5, 10, 20, 50, 100} chosen for each fold on the other folds (`evaluation/selection.py:
+held_out_k_auroc`).
+
 An experiment writes all its tables after each dataset:
 `clustering.csv`, `predictions.csv.gz`, `prediction_summary.csv`, `topk_redundancy.csv` and
 `discoveries.csv`.

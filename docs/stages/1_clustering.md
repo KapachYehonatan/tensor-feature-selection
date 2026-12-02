@@ -193,15 +193,6 @@ $$
 Under mean and medoid, a singleton scores exactly 1. Under detected fraction it scores below 1.
 A feature whose cluster feature was dropped (constant) scores 0, because nothing represents it.
 
-**Genus purity** (partition): the share of features in non-singleton clusters whose cluster
-is taxonomically pure. Higher is better.
-- A cluster is **pure** if all its members come from one bacterium, or from bacteria of one
-  known genus (MetaPhlAn taxonomy).
-- An unknown genus never matches another bacterium.
-- **Singletons are excluded** because they involve no merge. Including them would add the
-  share of singleton features and reward leaving features unmerged. Fidelity includes
-  singletons on purpose, because it measures the representation of every feature.
-
 **GO lift** (partition, revised 2026-12-01): how much more similar in function a clustered feature is to its
 cluster-mates than to random features. 1 means random; higher is better.
 - **Annotation.** $\Gamma(g)$ is the set of GO terms of gene $g$: its direct UniRef90 → GO terms (HUMAnN map),
@@ -247,7 +238,6 @@ $$
 | Compression | Partition | (0, 1] | Lower (trade-off with fidelity) |
 | Redundancy reduction | Partition, aggregation | ≤ about 1 | 1 |
 | Fidelity | Partition, aggregation | [0, 1] | 1 |
-| Genus purity | Partition | [0, 1] | 1 |
 | GO lift | Partition | ≥ 0 (1 = random) | Higher, with its GO coverage |
 
 **Caveat on λ (2026-11-25).** On synthetic blocks λ and fidelity behave as expected, except under

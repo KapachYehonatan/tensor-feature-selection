@@ -1,8 +1,8 @@
 """Stage 1 evaluation: label-free metrics of a partition and of its aggregated features.
 
-Five metrics: compression, redundancy reduction (the share of the raw features' excess
-redundancy λ - 1 that clustering removes; λ is the mean (n - 1) rho^2 over pairs, 1 = chance), fidelity (mean rho^2 of every feature with its own cluster feature), genus
-purity and GO lift (mean simGIC of a feature to its cluster-mates against random feature pairs). Spearman correlations
+Four metrics: compression, redundancy reduction (the share of the raw features' excess
+redundancy λ - 1 that clustering removes; λ is the mean (n - 1) rho^2 over pairs, 1 = chance), fidelity (mean rho^2 of every
+feature with its own cluster feature) and GO lift (mean simGIC of a feature to its cluster-mates against random feature pairs). Spearman correlations
 rho are dot products of standardized ranks divided by the number of samples.
 Definitions: docs/stages/1_clustering.md.
 """
@@ -106,27 +106,6 @@ def fidelity(member_ranks, labels, ranks, ids):
         Mean over all features.
     """
     return float(np.mean(feature_fidelity(member_ranks, labels, ranks, ids)))
-
-
-def genus_purity(labels, bacterium, genus):
-    """Share of non-singleton-cluster members whose cluster is one bacterium or one known genus.
-
-    Args:
-        labels: Cluster label per feature.
-        bacterium: Bacterium index per feature.
-        genus: Genus code per feature, -1 if unknown (never matches another bacterium).
-
-    Returns:
-        Member-weighted share of pure clusters (NaN if there is no non-singleton cluster).
-    """
-    # Unknown genera get their own code per bacterium, so they only match the same bacterium
-    genus = np.where(genus >= 0, genus, -1 - bacterium)
-    order = np.argsort(labels, kind="stable")
-    starts = np.flatnonzero(np.r_[True, labels[order][1:] != labels[order][:-1]])
-    sizes = np.diff(np.r_[starts, len(labels)])
-    pure = single_valued(bacterium[order], starts) | single_valued(genus[order], starts)
-    multi = sizes > 1
-    return float(sizes[multi & pure].sum() / sizes[multi].sum()) if multi.any() else np.nan
 
 
 def single_valued(codes, starts):

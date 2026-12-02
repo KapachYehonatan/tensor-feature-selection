@@ -9,6 +9,8 @@ from matplotlib.patches import Ellipse
 import numpy as np
 import pandas as pd
 
+from evaluation.selection import held_out_k_auroc
+
 PALETTE = {"Bacteria-collapsed": "tab:orange", "Gene-collapsed": "tab:green", "Bernoulli-join": "tab:blue"}
 
 
@@ -141,13 +143,15 @@ def save(fig, experiment, colors, filename, title):
 
 
 def plot_comparison(experiment):
-    """Draw the comparison figures: AUROC, redundancy, discoveries and shuffle p-values.
+    """Draw the comparison figures: AUROC, AUROC with a held-out choice of K, Top-K redundancy, discoveries and
+    shuffle p-values.
 
     Args:
         experiment: The Experiment whose tables are read.
     """
     colors = method_colors(experiment)
     plot_auc(experiment, pd.read_csv(experiment.tables / "prediction_summary.csv"), colors)
+    plot_selected_k_auroc(experiment, pd.read_csv(experiment.tables / "predictions.csv.gz"), colors)
     plot_topk_redundancy(experiment, pd.read_csv(experiment.tables / "topk_redundancy.csv"), colors)
     plot_discoveries(experiment, pd.read_csv(experiment.tables / "discoveries.csv"), colors)
 
@@ -178,6 +182,48 @@ def plot_auc(experiment, summary, colors):
              f"CV AUROC, mean ± fold SD over {experiment.n_folds} folds (Top-K, no significance cutoff)")
 
 
+CANDIDATE_K = (2, 5, 10, 20, 50, 100)  # K grid of the held-out choice of K, about log-spaced (research log, E12)
+
+
+def plot_selected_k_auroc(experiment, predictions, colors, reference="Identity"):
+    """AUROC with K chosen on held-out folds, per dataset: its distribution per method, and its paired difference to
+    a reference.
+
+    Args:
+        experiment: The Experiment.
+        predictions: predictions table (out-of-fold probabilities).
+        colors: Method name -> color.
+        reference: Method subtracted in the right panel (left out if the experiment did not run it).
+    """
+    selected = held_out_k_auroc(predictions, CANDIDATE_K)
+    best = selected.pivot(index="dataset", columns="method", values="auroc_selected_k")
+    names = list(colors)
+    panels = [(best[names], names, "Mean fold AUROC, K chosen on the other folds", False)]
+    if reference in names:
+        others = [name for name in names if name != reference]
+        panels.append((best[others].sub(best[reference], axis=0), others, f"Difference to {reference}", True))
+    # One fixed offset per dataset, so the grey lines join the same dataset across methods
+    offsets = pd.Series(np.linspace(-.2, .2, len(best)), index=best.index)
+    fig, axes = plt.subplots(1, len(panels), figsize=(7 * len(panels), 7), squeeze=False)
+    for ax, (table, columns, label, zero_line) in zip(axes.flat, panels):
+        positions = np.arange(len(columns))
+        ax.boxplot([table[name].dropna() for name in columns], positions=positions, widths=.6, showfliers=False,
+                   medianprops=dict(color="black"))
+        for dataset, row in table.iterrows():
+            ax.plot(positions + offsets[dataset], row[columns], color="gray", linewidth=.6, alpha=.35, zorder=1)
+        for position, name in enumerate(columns):
+            ax.scatter(position + offsets, table[name], color=colors[name], s=18, zorder=3)
+        if zero_line:
+            ax.axhline(0, color="gray", linewidth=.8)
+        ax.set(title=label, ylabel=label, xticks=positions)
+        ax.set_xticklabels(columns, rotation=30, ha="right", fontsize=8)
+        ax.grid(axis="y", alpha=.2)
+    ks = sorted(set(CANDIDATE_K) & set(predictions.requested_k))
+    save(fig, experiment, colors, "AUC_selected_k.png",
+         f"CV AUROC, K ∈ {{{', '.join(map(str, ks))}}} chosen for each fold on the other folds "
+         f"(dots: {len(best)} datasets, grey lines join a dataset, box: quartiles)")
+
+
 REDUNDANCY_LABEL = "NNR (mean nearest-neighbour ρ²)"
 
 
@@ -199,22 +245,31 @@ def topk_redundancy_panel(ax, topk, dataset, colors, ks):
 
 
 def plot_topk_redundancy(experiment, topk, colors):
-    """Redundancy of the Top-K ranked features against K, per dataset.
+    """Top-K NNR against K in one panel: the median over datasets per method, its quartiles and the chance level.
 
     Args:
         experiment: The Experiment.
         topk: topk_redundancy table.
         colors: Method name -> color.
     """
-    fig, axes = dataset_panels(experiment)
-    for ax, dataset in zip(axes, experiment.datasets):
-        topk_redundancy_panel(ax, topk, dataset, colors, experiment.coarse_k)
-    save(fig, experiment, colors, f"redundancy_nnr_k_{k_tag(experiment.coarse_k)}.png",
-         "Nearest-neighbour redundancy of the Top-K ranked features (full data; dotted line: chance)")
+    fig, ax = plt.subplots(figsize=(10, 7.5))
+    quartiles = topk.groupby(["method", "requested_k"]).redundancy.quantile([.25, .5, .75]).unstack()
+    for name, color in colors.items():
+        curve = quartiles.loc[name]
+        ax.plot(curve.index, curve[.5], color=color, marker="o", linewidth=2)
+        ax.fill_between(curve.index, curve[.25], curve[.75], color=color, alpha=.12)
+    # Chance: mean over methods per dataset, then the median over datasets
+    chance = topk.groupby(["dataset", "requested_k"]).redundancy_chance.mean().groupby("requested_k").median()
+    ax.plot(chance.index, chance.values, color="gray", linestyle=":")
+    ax.set(xlabel="K (Top-K of the full-data ranking)", ylabel=REDUNDANCY_LABEL, ylim=(0, 1), xticks=list(chance.index))
+    ax.grid(alpha=.2)
+    save(fig, experiment, colors, "redundancy_nnr.png",
+         f"Top-K nearest-neighbour redundancy over {topk.dataset.nunique()} datasets "
+         "(line: median, band: quartiles, dotted: chance)")
 
 
 def plot_discoveries(experiment, discoveries, colors):
-    """Bar figures per dataset: redundancy of the discoveries, shuffle p-value and discovery fraction.
+    """Bar figures per dataset: shuffle p-value and discovery fraction.
 
     Args:
         experiment: The Experiment.
@@ -224,9 +279,6 @@ def plot_discoveries(experiment, discoveries, colors):
     discoveries = discoveries.assign(neg_log10_p=-np.log10(discoveries.shuffle_p_value),
                                      discovery_fraction=discoveries.real_discoveries / discoveries.tested_features)
     bar_figures = [
-        ("redundancy_nnr_overview.png", "redundancy", REDUNDANCY_LABEL,
-         "Nearest-neighbour redundancy of the discovered features (full data; sampled above 10,000; "
-         "black tick: chance)"),
         ("negative_log10_p_overview.png", "neg_log10_p", "-log10 shuffle p-value",
          f"Discovery enrichment over the global null ({experiment.n_shuffles} label shuffles); dotted line p = 0.05"),
         ("real_discoveries_overview.png", "discovery_fraction", "Discoveries / tested features (log scale)",
@@ -240,24 +292,7 @@ def plot_discoveries(experiment, discoveries, colors):
                 ax.axhline(-np.log10(.05), color="black", linestyle=":")
             if column == "discovery_fraction":
                 ax.set_yscale("log")
-            if column == "redundancy":
-                chance_ticks(ax, discoveries, dataset, colors)
         save(fig, experiment, colors, filename, title)
-
-
-def chance_ticks(ax, discoveries, dataset, colors):
-    """Mark each method's chance-level NNR as a black tick on its bar.
-
-    Args:
-        ax: Axes with the method bars.
-        discoveries: discoveries table.
-        dataset: Dataset drawn.
-        colors: Method name -> color (bar order).
-    """
-    part = discoveries[discoveries.dataset.eq(dataset)].set_index("method")
-    chance = [part.loc[name, "redundancy_chance"] if name in part.index else np.nan for name in colors]
-    ax.scatter(range(len(chance)), chance, marker="_", s=200, color="black", zorder=3)
-    ax.set_ylim(0, 1)
 
 
 def auc_limits(summary):
@@ -336,8 +371,6 @@ def plot_clustering(experiment, metrics=None, colors=None):
     partitions = metrics.drop_duplicates(["dataset", "partition"])
     levels = sorted(metrics.level.unique())
     plot_tradeoff(experiment, tradeoff, datasets, colors, levels)
-    plot_coherence(experiment, partitions, datasets, colors, "genus_purity",
-                   "Genus purity: share of members in one-genus clusters")
     plot_coherence(experiment, partitions, datasets, colors, "go_lift",
                    "GO lift: mean simGIC to cluster-mates / random feature pairs")
     plot_summary(experiment, tradeoff, partitions, colors, levels)
@@ -415,7 +448,7 @@ def covariance_ellipse(ax, x, y, color, coverage=.95):
 
 
 def plot_summary(experiment, tradeoff, partitions, colors, levels):
-    """Scores over all datasets: the trade-off per dataset, compression, genus purity and GO lift (mean ± SE).
+    """Scores over all datasets: the trade-off per dataset, compression and GO lift (mean ± SE).
 
     Args:
         experiment: The Experiment.
@@ -427,7 +460,7 @@ def plot_summary(experiment, tradeoff, partitions, colors, levels):
     n_datasets = partitions.dataset.nunique()
     procedure = partitions.drop_duplicates("partition").set_index("partition").procedure
     level = partitions.drop_duplicates("partition").set_index("partition").level
-    fig, axes = plt.subplots(1, 4, figsize=(30, 9), gridspec_kw=dict(width_ratios=(3, 1, 1, 1)))
+    fig, axes = plt.subplots(1, 3, figsize=(24, 9), gridspec_kw=dict(width_ratios=(3, 1, 1)))
 
     # Trade-off: every dataset as a small point with a 95% covariance ellipse, the mean ± SE on top
     rr, fid = mean_and_se(tradeoff, "redundancy_reduction"), mean_and_se(tradeoff, "fidelity")
@@ -448,8 +481,7 @@ def plot_summary(experiment, tradeoff, partitions, colors, levels):
     axes[0].grid(alpha=.2)
 
     # Partition-level metrics as horizontal bars, partitions in the same order in every panel
-    bars = [("compression", "Compression: clusters / features (log scale)", None),
-            ("genus_purity", "Genus purity", None), ("go_lift", "GO lift", 1)]
+    bars = [("compression", "Compression: clusters / features (log scale)", None), ("go_lift", "GO lift", 1)]
     positions = np.arange(len(procedure))
     for ax, (column, xlabel, reference) in zip(axes[1:], bars):
         summary = mean_and_se(partitions, column).reindex(procedure.index)
@@ -467,7 +499,7 @@ def plot_summary(experiment, tradeoff, partitions, colors, levels):
 
 
 def plot_coherence(experiment, partitions, datasets, colors, column, ylabel):
-    """One coherence metric (genus purity or GO lift) of every partition, one panel per dataset.
+    """One coherence metric (GO lift) of every partition, one panel per dataset.
 
     Args:
         experiment: The Experiment.
@@ -513,7 +545,7 @@ def save_clustering(fig, experiment, colors, extra_handles, filename, title):
     plt.close(fig)
 
 
-PIPELINE_PANELS = (("auroc_cv_mean", "Mean fold AUROC, Top-10"),
+PIPELINE_PANELS = (("auroc_selected_k", "Mean fold AUROC, K chosen on other folds"),
                    ("discovery_fraction", "Discoveries / tested clusters (BY 0.10)"),
                    ("null_any_discovery_rate", "Share of label shuffles with ≥ 1 discovery"),
                    ("redundancy_reduction", "Redundancy reduction (full data, medoid)"),
@@ -521,7 +553,8 @@ PIPELINE_PANELS = (("auroc_cv_mean", "Mean fold AUROC, Top-10"),
 
 
 def pipeline_table(experiment, stage1_tables):
-    """Per cohort and method: AUROC at K = 10, discoveries, shuffle statistics, and stage 1 RR and fidelity.
+    """Per cohort and method: AUROC at K = 10 and with K chosen on held-out folds, discoveries, shuffle statistics,
+    and stage 1 RR and fidelity.
 
     Args:
         experiment: The Experiment whose tables are read.
@@ -532,6 +565,8 @@ def pipeline_table(experiment, stage1_tables):
     """
     summary = pd.read_csv(experiment.tables / "prediction_summary.csv")
     auroc = summary.loc[summary.requested_k.eq(10), ["dataset", "method", "auroc_cv_mean"]]
+    predictions = pd.read_csv(experiment.tables / "predictions.csv.gz")
+    auroc = auroc.merge(held_out_k_auroc(predictions, CANDIDATE_K), on=["dataset", "method"])
     discoveries = pd.read_csv(experiment.tables / "discoveries.csv")
     discoveries["discovery_fraction"] = discoveries.real_discoveries / discoveries.tested_features
     discoveries = discoveries[["dataset", "method", "real_discoveries", "discovery_fraction",
@@ -545,14 +580,12 @@ def pipeline_table(experiment, stage1_tables):
     return auroc.merge(discoveries, on=["dataset", "method"]).merge(stage1, on=["dataset", "method"], how="left")
 
 
-def plot_pipeline_summary(experiment, stage1_tables, pairs=None, pairs_title="Rule minus fixed 0.5 (same procedure)"):
-    """E9 figures: per-method summaries over cohorts, and per-cohort AUROC differences; writes pipeline_summary.csv.
+def plot_pipeline_summary(experiment, stage1_tables):
+    """E9 figure: per-method summaries over cohorts; writes pipeline_summary.csv.
 
     Args:
         experiment: The Experiment whose tables are read.
         stage1_tables: Earlier folders of stage 1 metrics (E6: procedures without rules).
-        pairs: (method, reference) pairs of the left difference panel; default each rule against fixed 0.5.
-        pairs_title: Title of that panel.
     """
     colors = method_colors(experiment)
     table = pipeline_table(experiment, stage1_tables)
@@ -586,27 +619,6 @@ def plot_pipeline_summary(experiment, stage1_tables, pairs=None, pairs_title="Ru
     save(fig, experiment, colors, "pipeline_summary.png",
          f"Stages 2-4 over {table.dataset.nunique()} cohorts (bars: mean ± SE, dots: cohorts; "
          "dotted line 0.10, dashed 0.10 + 2 SE)")
-
-    # Per-cohort AUROC differences: each rule against fixed 0.5, each procedure against Identity
-    wide = table.pivot(index="dataset", columns="method", values="auroc_cv_mean")
-    rule_pairs = pairs or [(name, name.partition(", ")[0] + ", fixed 0.5") for name in names
-                           if ", " in name and family(name) in RULE_SHADES and not name.endswith("fixed 0.5")]
-    identity_pairs = [(name, "Identity") for name in names if name != "Identity"]
-    fig, axes = plt.subplots(1, 2, figsize=(16, 7), gridspec_kw=dict(width_ratios=(len(rule_pairs) + 1,
-                                                                                    len(identity_pairs) + 1)))
-    for ax, pairs, title in ((axes[0], rule_pairs, pairs_title), (axes[1], identity_pairs, "Method minus Identity")):
-        pairs = [(name, reference) for name, reference in pairs if name in wide and reference in wide]
-        for position, (name, reference) in enumerate(pairs):
-            difference = (wide[name] - wide[reference]).dropna()
-            ax.scatter(position + jitter.uniform(-.2, .2, len(difference)), difference, color=colors[name], s=15)
-            ax.hlines(difference.median(), position - .3, position + .3, color="black")
-        ax.axhline(0, color="gray", linewidth=.8)
-        ax.set(title=title, ylabel="Difference in mean fold AUROC at K = 10 (per cohort)",
-               xticks=range(len(pairs)))
-        ax.set_xticklabels([name for name, _ in pairs], rotation=90, fontsize=8)
-        ax.grid(axis="y", alpha=.2)
-    save(fig, experiment, colors, "pipeline_auroc_differences.png",
-         "Per-cohort AUROC differences at K = 10 (dots: cohorts, black line: median)")
 
 
 def plot_tradeoff_curves(experiment, curves, colors, marked):

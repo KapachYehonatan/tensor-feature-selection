@@ -75,6 +75,36 @@ def summarize_predictions(predictions):
     return pd.DataFrame(rows)
 
 
+def held_out_k_auroc(predictions, ks):
+    """CV AUROC with K chosen on held-out folds, per dataset and method.
+
+    For each fold, K is the candidate with the highest mean AUROC over the other folds (ties: the smallest K), and
+    that K's AUROC on the fold is kept; the result is the mean over folds. The fold's own AUROC never chooses its K.
+
+    Args:
+        predictions: One row per validation sample with dataset, method, fold, requested_k, y, probability.
+        ks: Candidate K values (values missing from the table are skipped).
+
+    Returns:
+        DataFrame with dataset, method, auroc_selected_k and selected_k (the median chosen K over folds).
+    """
+    part = predictions[predictions.requested_k.isin(ks)]
+    folds = pd.DataFrame([dict(dataset=dataset, method=method, requested_k=k, fold=fold,
+                               auroc=roc_auc_score(group.y, group.probability))
+                          for (dataset, method, k, fold), group
+                          in part.groupby(["dataset", "method", "requested_k", "fold"])])
+    rows = []
+    for (dataset, method), group in folds.groupby(["dataset", "method"]):
+        auroc = group.pivot(index="fold", columns="requested_k", values="auroc")  # folds × K
+        # Mean over the other folds: (sum over all folds - own fold) / (folds - 1)
+        others = (auroc.to_numpy().sum(axis=0) - auroc.to_numpy()) / (len(auroc) - 1)
+        chosen = others.argmax(axis=1)
+        rows.append(dict(dataset=dataset, method=method,
+                         auroc_selected_k=auroc.to_numpy()[np.arange(len(auroc)), chosen].mean(),
+                         selected_k=int(np.median(auroc.columns[chosen]))))
+    return pd.DataFrame(rows)
+
+
 def nearest_rho2(ranks, queries):
     """Largest Spearman rho^2 of each query column with any other column.
 
