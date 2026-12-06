@@ -31,6 +31,34 @@ from methods.preprocessing import prevalence_filter
 from methods.selection import flat
 
 OUTPUTS = Path(__file__).resolve().parents[1] / "outputs"
+# Output folder of each experiment: <stage>/<research-log step>_<name> (docs/research_log.md, "Output folders")
+FOLDERS = {
+    "main_comparison": "0_refactor_check/E03_main_comparison_rerun",
+    "clustering_exploration": "1_clustering/E05_clustering_exploration",
+    "clustering_comparison": "1_clustering/E06_clustering_comparison",
+    "ward_variants": "1_clustering/E07_ward_variants",
+    "pipeline_comparison": "1_clustering/E09_pipeline_comparison",
+    "pipeline_comparison_pilot": "1_clustering/E09_pipeline_comparison/pilot",
+    "aggregation_comparison": "1_clustering/E10_aggregation_comparison",
+    "merge_criterion": "1_clustering/E11_merge_criterion",
+    "average_linkage": "1_clustering/E11b_average_linkage",
+    "method_shortlist": "1_clustering/E12_method_shortlist",
+    "marginal_summaries": "2_selection/E13_marginal_summaries",
+    "representation_gain": "2_selection/E14_representation_gain",
+    "feature_target_measures": "2_selection/E15_feature_target_measures",
+}
+
+
+def output_folder(name):
+    """Output folder of an experiment name (its own name if it has no entry in FOLDERS).
+
+    Args:
+        name: Experiment name.
+
+    Returns:
+        Path under outputs/.
+    """
+    return OUTPUTS / FOLDERS.get(name, name)
 CHEAP_CLUSTERINGS = (Identity, AxisCollapse)  # fitted in seconds, never cached
 SHUFFLE_BATCH = 8
 GRAPH_THRESHOLD = .70  # of the cached phi graph
@@ -64,12 +92,17 @@ class Experiment:
     @property
     def tables(self):
         """Folder of the experiment's tables."""
-        return OUTPUTS / self.name / "tables"
+        return self.folder / "tables"
 
     @property
     def figures(self):
         """Folder of the experiment's figures."""
-        return OUTPUTS / self.name / "figures"
+        return self.folder / "figures"
+
+    @property
+    def folder(self):
+        """The experiment's output folder."""
+        return output_folder(self.name)
 
 
 def run(experiment):

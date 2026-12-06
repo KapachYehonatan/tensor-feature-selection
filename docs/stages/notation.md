@@ -42,6 +42,8 @@
 - $s_k$: a per-feature effect statistic of $z_k$ against $y$; $s_k^{(b)}$ is the same on the $b$-th label
   permutation, $b = 1, \dots, B$.
 - Feature set: the $m$ columns $z_1, \dots, z_m$ one clustering method produces in one cohort.
+- $R_i$: the rank of $y_i$, $\#\{ j : y_j \le y_i \}$ (FOCI). $N(i)$, $M(i)$: nearest neighbours of sample $i$
+  (stage 2 doc, FOCI).
 - $\Delta$, $C(q)$, $1 - \hat\pi_0$: signal density, concentration and non-null share of a feature set
   (`docs/stages/2_selection.md`).
 

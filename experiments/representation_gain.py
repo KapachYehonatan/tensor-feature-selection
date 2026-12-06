@@ -29,6 +29,7 @@ AGGREGATIONS = {"medoid": medoid, "mean": mean}
 SIZE_BINS = {"all": (2, np.inf), "2-20": (2, 21), "21-1000": (21, 1001), ">1000": (1001, np.inf)}
 DEVELOPMENT = ("JoS_2022", "QinJ_2012")  # motivated the question: reported, not used in the decision
 MIN_RELATIVE = .10  # smallest median relative gain that counts
+WEIGHTINGS = ("feature", "cluster")  # D (E14): each raw feature once; D'' (E14b): each cluster once
 
 
 def scored(X, labels, rows, aggregation, Y, workers):
@@ -91,10 +92,11 @@ def cohort_rows(dataset, experiment):
                     members = (size[valid] >= low) & (size[valid] < high)
                     if not members.any():
                         continue
-                    gains.append(dict(dataset=dataset, method=method.name, aggregation=name, statistic=statistic,
-                                      cluster_size=size_bin,
-                                      **representation_gain(own_effects, effects[statistic], column_of[valid],
-                                                            members)))
+                    for weighting in WEIGHTINGS:
+                        gains.append(dict(dataset=dataset, method=method.name, aggregation=name,
+                                          statistic=statistic, cluster_size=size_bin, weighting=weighting,
+                                          **representation_gain(own_effects, effects[statistic], column_of[valid],
+                                                                members, per_cluster=weighting == "cluster")))
                 summaries.append(dict(dataset=dataset, method=method.name, aggregation=name, statistic=statistic,
                                       n_columns=effects[statistic].shape[1],
                                       **set_summaries(effects[statistic][0], effects[statistic][1:], p[statistic])))
@@ -114,7 +116,7 @@ def relative(table):
     return (table.represented / table.own - 1).where(table.own > 2 * table.own_null_sd)
 
 
-def decision_table(gains):
+def decision_table(gains, weighting):
     """Apply the E14 rule per method on the decision cohorts (AUROC effect, all clusters of >= 2 members).
 
     Mean strengthens: Wilcoxon on D_mean, Holm over the methods, p < 0.05, median relative gain >= +10%.
@@ -123,11 +125,13 @@ def decision_table(gains):
 
     Args:
         gains: All gain rows.
+        weighting: "feature" (D, E14) or "cluster" (D'', E14b).
 
     Returns:
         The decision table.
     """
-    part = gains[gains.statistic.eq("auroc") & gains.cluster_size.eq("all") & ~gains.dataset.isin(DEVELOPMENT)]
+    part = gains[gains.statistic.eq("auroc") & gains.cluster_size.eq("all") & gains.weighting.eq(weighting)
+                 & ~gains.dataset.isin(DEVELOPMENT)]
     wide = part.pivot_table(index=["method", "dataset"], columns="aggregation",
                             values=["gain", "represented", "own", "own_null_sd"])
     rows = []
@@ -135,7 +139,7 @@ def decision_table(gains):
         gain_mean, gain_medoid = cohort["gain"]["mean"], cohort["gain"]["medoid"]
         own, noise = cohort["own"]["mean"], cohort["own_null_sd"]["mean"]
         signal = own > 2 * noise
-        rows.append(dict(method=method, n_cohorts=len(cohort), n_cohorts_with_signal=int(signal.sum()),
+        rows.append(dict(weighting=weighting, method=method, n_cohorts=len(cohort), n_cohorts_with_signal=int(signal.sum()),
                          strengthen_p=wilcoxon(gain_mean).pvalue,
                          strengthen_median_relative=(gain_mean / own)[signal].median(),
                          beats_medoid_p=wilcoxon(gain_mean - gain_medoid).pvalue,
@@ -171,11 +175,13 @@ def main():
     gains = pd.read_csv(tables / "representation_gain.csv")
     gains["relative_gain"] = relative(gains)
     if set(REAL_DATASETS) <= set(gains.dataset):
-        decision = decision_table(gains)
+        decision = pd.concat([decision_table(gains, weighting) for weighting in WEIGHTINGS])
         decision.to_csv(tables / "decision.csv", index=False)
         pd.set_option("display.width", 250)
         print(decision.round(4).to_string(index=False), flush=True)
-    plot_representation_gain(experiment, gains)
+    for weighting in WEIGHTINGS:
+        plot_representation_gain(experiment, gains[gains.weighting.eq(weighting)],
+                                 "" if weighting == "feature" else "_per_cluster")
 
 
 if __name__ == "__main__":

@@ -30,10 +30,11 @@ from datasets.loading import load
 from evaluation.clustering import fidelity, inflation, redundancy_reduction
 from experiments import cache
 from experiments.clustering_exploration import EXPERIMENT, PROCEDURES
+from experiments.runner import output_folder
 from methods.clustering.aggregation import mean, medoid, standardized_ranks
 from methods.preprocessing import prevalence_filter
 
-OUT = PROJECT / "outputs/ward_variants"
+OUT = output_folder("ward_variants")
 LEVELS = (.5, .7, .9)  # |rho| at which two single features merge
 SEEDS = range(42, 47)
 N_NEIGHBOURS = 10

@@ -101,5 +101,8 @@ stages: clustering → selection → test → multiple testing correction (see `
 - `evaluation/`: one module per evaluated stage.
 - `experiments/`: the runner, the cache, and one short definition file per experiment.
 - `datasets/`, `reporting/`, `tests/` (one test file per stage), `scripts/` (one-off tools).
-Tables go in `outputs/<exp>/tables/` and figures in `outputs/<exp>/figures/`. Results from
-before the refactor are in `outputs/archive/pre_refactor_2026-11/`.
+Outputs (git-ignored) follow the research steps: `outputs/<stage>/<step>/` with `tables/`, `figures/`, `logs/`
+(and `pilot/`), where `<stage>` is `0_refactor_check`, `1_clustering` or `2_selection` and `<step>` is the
+research-log number and name (e.g. `2_selection/E13_marginal_summaries`). A new experiment gets an entry in
+`FOLDERS` (`experiments/runner.py`). Exploratory looks write to `outputs/<stage>/looks/<date>_<topic>/`; their code
+stays in the scratchpad. Results from before the refactor are in `outputs/archive/pre_refactor_2026-11/`.

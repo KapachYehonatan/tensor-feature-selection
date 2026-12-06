@@ -102,3 +102,61 @@ far each chosen feature is from a copy of another), for the Top-K and the discov
 - **Maximum and mean absolute correlation side by side** (e.g. arXiv:2310.20524) are reported as separate
   indices of a selected set. The search found no established name for the per-feature maximum averaged over
   the set, which we use as the nearest-neighbour redundancy (NNR; defined here).
+
+## Reliability of averages (the E14 representation gain)
+- **Spearman (1910); Brown (1910).** *Br. J. Psychol.* 3, 271–295 and 296–322. The Spearman–Brown formula: the mean
+  of m items with inter-item correlation ρ has reliability mρ / (1 + (m − 1)ρ). Under a one-factor model the E14
+  relative gain of the mean equals this reliability divided by ρ, minus 1 (derived 2026-12-06).
+- **Binormal ROC model** (e.g. Hanley & McNeil 1982, *Radiology* 143, 29–36): for two normal classes with unit
+  variance and standardized shift d, AUROC = Φ(d / √2), so (AUROC − 1/2)² ≈ d² / (4π) for small d.
+
+## Feature–outcome dependence measures (literature search 2026-12-06, for E15)
+Collected from search abstracts; check details before citing.
+- **Bommert et al. (2020).** Benchmark for filter methods for feature selection in high-dimensional classification
+  data. *Comput. Stat. Data Anal.* 143, 106839. 22 filters on 16 data sets; the filters fall into three groups that
+  rank features alike; no group always wins. Precedent for checking which of our measures rank alike.
+- **Brown, Pocock, Zhao & Luján (2012).** Conditional likelihood maximisation: a unifying framework for information
+  theoretic feature selection. *JMLR* 13, 27–66. mRMR, JMI, CMIM and others are low-order approximations of the
+  conditional likelihood; JMI gives the best trade-off on small samples.
+- **Chatterjee (2021).** A new coefficient of correlation. *JASA* 116, 2009–2022. Rank-based ξ, 0 iff independent,
+  1 iff functional dependence; asymmetric; O(n log n).
+- **Azadkia & Chatterjee (2021).** A simple measure of conditional dependence. *Ann. Statist.* 49(6). Model-free
+  conditional dependence coefficient (a nonlinear partial R²) and FOCI, forward selection that stops by itself.
+- **Shah & Peters (2020).** The hardness of conditional independence testing and the generalised covariance measure.
+  *Ann. Statist.* 48(3), 1514–1538. No conditional independence test has power against all alternatives; GCM tests
+  the covariance of two regression residuals.
+- **Candès, Fan, Janson & Lv (2018).** Panning for gold: model-X knockoffs. *JRSS-B* 80, 551–577. Knockoffs and the
+  conditional randomization test (CRT); fast variants: distilled CRT (Liu et al.), holdout randomization test
+  (Tansey et al. 2022).
+- **Williamson, Gilbert, Simon & Carone (2023).** A general framework for inference on algorithm-agnostic variable
+  importance. *JASA* 118(543). Importance as a drop in oracle predictiveness (LOCO-type), with inference.
+- **Covert, Lundberg & Lee (2020).** SAGE: Shapley values of predictive power. *NeurIPS*. **Strobl et al. (2008)**,
+  **Debeer & Strobl (2020)**: conditional permutation importance for correlated predictors.
+- **Urbanowicz et al. (2018).** Relief-based feature selection: introduction and review. *J. Biomed. Inform.* 85,
+  189–203. Nearest-neighbour feature weights that detect interactions without testing pairs.
+- **Taylor & Pollard (2009)**, *Stat. Appl. Genet. Mol. Biol.* 8(1); **Lachenbruch (2001, 2002)**: two-part tests
+  for zero-inflated data (zero proportion and positive values).
+- **Smyth (2004).** limma moderated t: variances shrunk across features (empirical Bayes).
+- **Meinshausen & Bühlmann (2010).** Stability selection. *JRSS-B* 72, 417–473. Selection frequencies over subsamples.
+- **van de Geer, Bühlmann, Ritov & Dezeure (2014).** Desparsified lasso. *Ann. Statist.* 42(3), 1166–1202;
+  extended to logistic regression.
+- **Dependence coefficients compared:** distance correlation and HSIC are more powerful for monotone dependence,
+  MIC for some non-monotone forms (empirical study, arXiv 1505.02214); HSIC maximisation can miss features
+  (arXiv 2406.06903).
+- **Nearing et al. (2022).** *Nat. Commun.* 13, 342. 14 microbiome differential-abundance methods disagree strongly
+  on 38 data sets; ALDEx2 and ANCOM-II most consistent.
+
+## Distinct estimands for the E15 enrichment (literature search 2026-12-06)
+Collected from search abstracts; check details before citing.
+- **Williams & Beer (2010).** Partial information decomposition (I_min redundancy; synergy, unique, redundant atoms).
+  **Wollstadt, Schmitt & Wibral** (arXiv 2105.04187): PID-based definitions of relevance and redundancy in feature
+  selection. **Westphal, Hailes & Musolesi** (arXiv 2405.19212): feature-wise synergy and redundancy; interaction
+  information cannot separate the two. Our synergy metric uses I_min.
+- **Fisher, Rudin & Dominici (2019).** All models are wrong, but many are useful. *JMLR* 20(177). Model reliance and
+  model class reliance (permutation importance across well-performing models). Considered, not used.
+- **Zaneveld, McMinds & Vega Thurber (2017).** Stress and stability: the Anna Karenina principle. *Nat. Microbiol.* 2,
+  17121. Dysbiosis shows as dispersion rather than location effects; motivates the dispersion metric.
+- **Fan, Ke, Sun & Zhou (2019).** FarmTest: factor-adjusted robust multiple testing. *JASA* 114(528). Removing
+  common factors before testing; motivates the factor-adjusted association metric.
+- **Feature-selection evaluation beyond accuracy:** reviews of MI-based criteria (arXiv 1509.07577) and
+  complementarity / redundancy (arXiv 1502.00231); stability is the main non-accuracy criterion.

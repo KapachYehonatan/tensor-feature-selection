@@ -65,7 +65,7 @@ experiments/   runner.py, cache.py, run_limited.py and one short file per experi
 reporting/     plots.py: figures from saved tables only
 scripts/       one-off utilities (extract_old_partitions.py)
 tests/         one test file per stage, plus datasets and an end-to-end toy run
-outputs/       <experiment>/tables/*.csv and <experiment>/figures/*.png (git-ignored)
+outputs/       <stage>/<step>/{tables,figures,logs}, <stage>/looks/<date>_<topic> (git-ignored; FOLDERS in runner.py)
                archive/pre_refactor_2026-11/: results of E3 and E4 before the refactor
 cache/         inputs/ (exported cohorts), clustering/, graphs/ and shuffles/ (git-ignored)
 ```
@@ -79,7 +79,7 @@ setsid nohup .venv/bin/python -m experiments.run_limited experiments.main_compar
 ```
 
 `run_limited` runs the experiment in a systemd scope with `MemoryMax=200G` and no swap,
-and logs to `outputs/<experiment>/logs/`. Every step uses `Experiment.workers` threads
+and logs to `outputs/<stage>/<step>/logs/`. Every step uses `Experiment.workers` threads
 (default 24, or `--workers N`); datasets run one after the other.
 
 **Parallel runs.** With `--processes N` (main_comparison style experiments, and

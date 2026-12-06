@@ -21,7 +21,7 @@ Use it for anything whose result could become a claim or drive a final decision,
 all stages. Quick looks and brainstorming belong to the `explore` skill.
 
 ## Stage 0: context (always)
-Read `docs/research_log.md` and the relevant `outputs/<exp>/tables/` tables. In 2–4 lines,
+Read `docs/research_log.md` and the relevant `outputs/<stage>/<step>/tables/` tables. In 2–4 lines,
 say:
 - what is already known about this question;
 - which baseline numbers exist (with the entry number);
@@ -57,8 +57,8 @@ Reply with only this, then ask "Approve this spec, or what should change?":
 - **Runtime and scale:** an estimate, with what it is based on.
   - About a few minutes: run full-scale directly.
   - About 30 minutes or more: pilot first (which subset), then the full run.
-- **Outputs:** exact files. Figures go in `outputs/<exp>/figures/` and tables in
-  `outputs/<exp>/tables/`. Nothing else.
+- **Outputs:** exact files. Figures go in `outputs/<stage>/<step>/figures/` and tables in
+  `outputs/<stage>/<step>/tables/`. Nothing else.
 
 Quick checks needed to write the spec (counts, file shapes, runtime of one stage) are fine.
 Looking at the outcome comparison itself is not.
@@ -103,7 +103,7 @@ changed:
 ## <YYYY-MM-DD> E<n>: <title>  [experiment]
 - Question:
 - Spec: changed / fixed / baseline / data / metrics / decision rule (link experiments/<name>.py)
-- Result: primary metric + decision statistic, link outputs/<exp>/
+- Result: primary metric + decision statistic, link outputs/<stage>/<step>/
 - Conclusion: one sentence
 - Limitations:
 - Decision: what the user chose next (fill in when known)

@@ -44,6 +44,20 @@ The rest of this section describes the pre-refactor comparison (E1–E4):
   - Shuffled-FDP permutation p (a global-null enrichment test, *not* an FDR estimate).
 - **Missing:** no simulation with known truth, so FDR and power are not measured anywhere.
 
+## Output folders (rearranged 2026-12-06)
+Outputs follow the research steps, `outputs/<stage>/<step>/`; the paths in the entries below were rewritten to
+match. Old → new:
+- `main_comparison` (the post-refactor rerun of E3) → `0_refactor_check/E03_main_comparison_rerun`
+- `clustering_exploration` → `1_clustering/E05_clustering_exploration`; `clustering_comparison` →
+  `1_clustering/E06_clustering_comparison`; `ward_variants` → `1_clustering/E07_ward_variants`
+- `pipeline_comparison` → `1_clustering/E09_pipeline_comparison` (pilot in `pilot/`);
+  `aggregation_comparison` → `1_clustering/E10_aggregation_comparison` (pilot in `pilot/`); `merge_criterion` →
+  `1_clustering/E11_merge_criterion`; `average_linkage` → `1_clustering/E11b_average_linkage`; `method_shortlist` →
+  `1_clustering/E12_method_shortlist`
+- `marginal_summaries` → `2_selection/E13_marginal_summaries`; `representation_gain` →
+  `2_selection/E14_representation_gain` (E14 and E14b)
+- `scratch/<topic>` → `<stage>/looks/<date>_<topic>`; launch notes moved into each experiment's `logs/`.
+
 ## Entries
 
 ## 2026-09-01 → 2026-10-13 E1: Early design and tuning phase  [decision, reconstructed]
@@ -331,7 +345,7 @@ The rest of this section describes the pre-refactor comparison (E1–E4):
   - Decision rule: "agree" means ARI ≥ 0.9, |Δ fidelity| ≤ 0.01 (mean and medoid) and
     |Δ compression| ≤ 0.02, at every level.
   - Code: a prototype, `scripts/ward_variants.py` (copied from the scratchpad on
-    2026-11-29, unchanged). Outputs in `outputs/ward_variants/`.
+    2026-11-29, unchanged). Outputs in `outputs/1_clustering/E07_ward_variants/`.
 - Result:
   - **Checks:** all four correctness checks passed before the run (CB with exact eigenvalues
     reproduces C0; the upper bound holds; the cut calibration is right; every variant
@@ -376,7 +390,7 @@ The rest of this section describes the pre-refactor comparison (E1–E4):
   - Fixed: the data, levels and agreement rule of E7.
   - Decision rule, fixed before running: take the smallest set that agrees with C0 in all 21
     cells and needs ≤ 30 min and ≤ 100 GB when extrapolated from a 20k slice to 85k.
-  - Code: `scripts/ward_variants_cb.py` (copied from the scratchpad on 2026-11-29, unchanged). Tables: `outputs/ward_variants/tables/candidates*.csv`.
+  - Code: `scripts/ward_variants_cb.py` (copied from the scratchpad on 2026-11-29, unchanged). Tables: `outputs/1_clustering/E07_ward_variants/tables/candidates*.csv`.
 - Result:
   - **Agreement (cells out of 21):** k = 10: 18; k = 25: 20; k = 50: 21; k = 100: 21;
     |ρ| ≥ 0.4: 21; |ρ| ≥ 0.3: 21.
@@ -424,7 +438,7 @@ The rest of this section describes the pre-refactor comparison (E1–E4):
     which reproduces E7b's logged 18 / 20 / 21 counts) in all 14 new cells, and an extrapolated
     cost at 85k features within 30 min and 100 GB. Yes: add (0.3, 0.4) to both procedures. No:
     add them to Ward only.
-  - Code: `scripts/ward_variants_coarse.py`. Tables: `outputs/ward_variants/tables/coarse_levels*.csv`.
+  - Code: `scripts/ward_variants_coarse.py`. Tables: `outputs/1_clustering/E07_ward_variants/tables/coarse_levels*.csv`.
 - Result:
   - **Baseline reproduced:** the production code agrees with C0 in 21 of 21 cells at 0.5–0.9, and
     the 20k-slice cost with three levels (25.2 s, 1.41 GB) matches E7b (24 s, 1.4 GB).
@@ -450,7 +464,7 @@ The rest of this section describes the pre-refactor comparison (E1–E4):
 
 ## 2026-11-29 Choosing the merge level r per dataset  [exploratory]
 Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `outputs/scratch/`.
-- **Coarser levels on JoS_2022** (pilot of the E7c levels, `outputs/scratch/coarse_levels_pilot/`). The 0.5 / 0.7 / 0.9
+- **Coarser levels on JoS_2022** (pilot of the E7c levels, `outputs/1_clustering/looks/2026-11-29_coarse_levels_pilot/`). The 0.5 / 0.7 / 0.9
   rows match E6 exactly. At r = 0.4 and 0.3 both RR and fidelity fall (RR 0.495 → 0.463 → 0.413), so on JoS
   r = 0.5 is better than both coarser levels. In E6, the RR gain from 0.7 to 0.5 grows with n (−0.02 to 0.05 in the
   six smallest cohorts, 0.11–0.23 in the six largest). Verdict: no fixed r suits all cohorts.
@@ -459,7 +473,7 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   sparse co-detection: the 95% level is 0.405 instead of 0.323 (848-feature bacterium) and 0.529 instead of 0.394
   (53k features). Within a bacterium 98.8% of real pairs exceed the chance level. Verdict: use the shuffle, not the
   normal formula.
-- **Fixed 0.5 vs adaptive vs fitted-fixed** (`outputs/scratch/shuffle_levels_ward/`). Adaptive: each bacterium cut at
+- **Fixed 0.5 vs adaptive vs fitted-fixed** (`outputs/1_clustering/looks/2026-11-29_shuffle_levels_ward/`). Adaptive: each bacterium cut at
   the 95% quantile of its own M_j. Fitted-fixed: one r per dataset, the 95% quantile of M_j pooled over all features.
 
   | Cohort | Variant | r | Compression | RR | Fidelity | GO lift |
@@ -531,11 +545,11 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   - E8 (`ward_threshold_choice`) is superseded and removed.
 - Pre-checks: on JoS_2022 full, the fixed 0.5 columns of the new Ward and PC1 are identical to the E6 level
   0.5 partitions; r_D = 0.464 and the Ward adaptive partition (95,570 clusters) match the scratch comparison.
-- Pilot (JoS_2022, QinJ_2012; `outputs/scratch/pipeline_comparison_pilot/`): 50 min wall, no task above its
+- Pilot (JoS_2022, QinJ_2012; `outputs/1_clustering/E09_pipeline_comparison/pilot/`): 50 min wall, no task above its
   memory reservation. Reproductions exact: Ward fixed 0.5 RR 0.495 (E6); r_D 0.464 / 0.271 on the full data;
   the E3 method (Bernoulli-join, mean) gives E3's AUROC at K = 1, 10, 50, discoveries (418 / 395) and shuffle
   statistics. On the folds r_D is higher (0.51–0.52 JoS, 0.31 QinJ), as expected with 20% fewer samples.
-- Run (16 cohorts, `outputs/pipeline_comparison/`): 4 h 33 min wall (stage 1 3 h 18 min, shuffles 14 min,
+- Run (16 cohorts, `outputs/1_clustering/E09_pipeline_comparison/`): 4 h 33 min wall (stage 1 3 h 18 min, shuffles 14 min,
   evaluation 51 min, stage 1 metrics 5 min). 17 of 548 tasks peaked above their padded reservation, by at
   most 7% (largest: LiJ_2017 fold_3 Bernoulli-join - bacteria, 32.7 GB against 30.7); the 200 GB scope was
   never reached.
@@ -619,7 +633,7 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
     cohorts gives p < 0.05 after Holm over the 4 primary comparisons (mean and PC1 score, for Ward and PC1),
     and the median difference is ≥ +0.01. "PC1 score" against "Identity, PC1 score" separates averaging from
     the rank transform (reported). The other partitions are descriptive.
-- Pilot (JoS_2022, QinJ_2012; `outputs/scratch/aggregation_comparison_pilot/`, 18 min, stage 1 from the cache):
+- Pilot (JoS_2022, QinJ_2012; `outputs/1_clustering/E10_aggregation_comparison/pilot/`, 18 min, stage 1 from the cache):
   - The medoid rows reproduce E9 exactly (prediction and discovery tables, difference 0; JoS Ward
     fitted-fixed medoid RR 0.486, fidelity 0.803).
   - A bug in the first pilot run: PC1 scores with negative weights went below 0, while `mann_whitney`
@@ -649,7 +663,7 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
 
 ## 2026-12-01 Why GO lift is higher for the Bernoulli-joins  [exploratory]
 - Tried on FengQ_2015 and WirbelJ_2018 (drawn at random, seed 20261201, from the cohorts other than JoS and QinJ),
-  full data, cached labels; script `go_lift_audit.py` (scratchpad), tables `outputs/scratch/go_lift_audit/`. The
+  full data, cached labels; script `go_lift_audit.py` (scratchpad), tables `outputs/1_clustering/looks/2026-12-01_go_lift_audit/go_lift_audit/`. The
   audit reproduces the logged GO lift of every partition exactly.
 - Pair level, no clustering (all within-bacterium pairs, up to 1,000 annotated features per bacterium): GO
   Jaccard does not rise with |φ| or |ρ|. Most pairs are strongly correlated (about half have |ρ| ≥ 0.5 at
@@ -697,7 +711,7 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   - Sampling: Ward fitted-fixed on FengQ_2015 over 5 seeds, SD 0.003.
 - Re-score (`scripts/rescore_go_lift.py`): GO lift and GO coverage recomputed in every saved stage 1 table of
   E5, E6 and E9 from the cached partitions, and their figures redrawn. Old values:
-  `outputs/scratch/go_lift_rescore/go_lift_jaccard_before.csv`. Median over 16 cohorts, old → new (GO coverage):
+  `outputs/1_clustering/looks/2026-12-01_go_lift_audit/go_lift_rescore/go_lift_jaccard_before.csv`. Median over 16 cohorts, old → new (GO coverage):
   Ward ρ² 0.5 / 0.7 / 0.9 2.41 / 2.19 / 1.67 → 1.79 / 1.77 / 1.64 (0.94 / 0.86 / 0.54); PC1 ρ² 2.47 / 2.20 / 1.68
   → 1.75 / 1.76 / 1.63; Ward and PC1 rules (E9) 1.72–1.79; Block co-clustering 3.80 → 1.29; Bernoulli-join
   4.16 → 1.24; Bernoulli-join - bacteria 4.10 → 1.24; Bacteria collapse 1.10 → 1.08; Random control 1.01 →
@@ -745,7 +759,7 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
 - Recompute (`scripts/rescore_redundancy.py`): stages 1–4 refitted on the full data from the cache for E9
   (16 cohorts) and main_comparison (6 cohorts); every discovery count equals the saved one. Undefined discovery
   redundancy in E9: 67 → 37 rows (the 37 have fewer than 2 discoveries). Old tables:
-  `outputs/scratch/redundancy_rescore/` (|r|) and its `lambda/` folder. Figures `redundancy_nnr_*.png`.
+  `outputs/1_clustering/looks/2026-12-01_redundancy_rescore/` (|r|) and its `lambda/` folder. Figures `redundancy_nnr_*.png`.
 - E9 reading [empirical], discovery NNR, median over the cohorts where it is defined (11–14), and the median
   per-cohort difference to Identity: Identity 0.83; Gene collapse 0.80 (−0.03); Ward rules 0.66–0.67
   (−0.17 to −0.18); PC1 rules 0.64–0.65 (−0.18 to −0.19); Bernoulli-joins 0.39–0.42 (−0.39 to −0.41); Bacteria
@@ -853,7 +867,7 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   average linkage cut at r = 0.3–0.9 and r_D, with Identity, Bacteria collapse, Bernoulli-join and PC1
   fitted-fixed as references; medoid; Top-50 NNR, fidelity, RR, compression, BY discoveries, AUROC at K = 10
   (shortcut: partitions and medoids from all samples, label-free; ranking and model per fold). Ward at r_D
-  reproduces the cached E9 partition on both cohorts. Table and figure: `outputs/scratch/merge_level_look/`.
+  reproduces the cached E9 partition on both cohorts. Table and figure: `outputs/1_clustering/looks/2026-12-02_merge_level_look/`.
 - Reading at matched fidelity ≈ 0.80:
 
   | Partition | Fidelity | Clusters / features | Largest cluster | Top-50 NNR | RR | Discoveries | AUROC K = 10 |
@@ -914,10 +928,10 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
     E9, but the level was not tuned on them.
 - Pre-checks: 46 tests pass (new: per-feature fidelity against a feature loop). Curve task on YeZ_2018: 7.1 min,
   one ringed point per criterion. No pilot (user decision).
-- Ran: 2026-12-02, 1 h 30 min (`--processes 24`, log `outputs/average_linkage/logs/2026-12-02_113607.log`), no
+- Ran: 2026-12-02, 1 h 30 min (`--processes 24`, log `outputs/1_clustering/E11b_average_linkage/logs/2026-12-02_113607.log`), no
   oom-kill, largest task peak 31 GB, no task above its memory reservation. Checks: the copied baseline rows equal
   the E9 tables; the recomputed Ward / PC1 stage 1 metrics equal E9; the ringed curve points equal the stage 1 tables.
-- Result (`outputs/average_linkage/tables/decision.csv`, medians of per-cohort differences, average minus reference,
+- Result (`outputs/1_clustering/E11b_average_linkage/tables/decision.csv`, medians of per-cohort differences, average minus reference,
   14 decision cohorts):
 
   | Reference | Top-50 NNR | Wilcoxon p (Holm) | Fidelity | Fidelity q10 | AUROC K = 10 | Verdict |
@@ -972,7 +986,7 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   - **Not fully nested:** a fold's own AUROC never chooses its K, but the other folds' models were trained on rows
     that include that fold. True nested CV would need refits inside every training set.
   - **Unit test:** a brute-force fold loop on a tiny table.
-- Reading (`outputs/method_shortlist/`, descriptive):
+- Reading (`outputs/1_clustering/E12_method_shortlist/`, descriptive):
   - Median AUROC with the held-out K: Average 0.786, Ward 0.763, Identity 0.759, Gene collapse 0.759,
     Bernoulli-join - bacteria 0.755, Bacteria collapse 0.718. The chosen K spreads over the whole grid (median per
     cohort and method: 2 in 13 cases, 100 in 22).
@@ -995,7 +1009,7 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
 - Gap (E11b, medoid): average r = 0.7 has GO lift 1.37–1.66 against 1.58–1.99 for Ward fitted-fixed, lower in all 16
   cohorts, with lower GO coverage (0.71–0.95 against 0.90–0.98).
 - Looks on JoS_2022 and QinJ_2012, full data, cached partitions, go_lift sampling (`go_lift_gap.py`, scratchpad;
-  tables `outputs/scratch/go_lift_gap/`). The recomputed overall lifts equal the logged ones.
+  tables `outputs/1_clustering/looks/2026-12-02_go_lift_gap/`). The recomputed overall lifts equal the logged ones.
   - **Size dilution (look 1):** keep, it explains most of the gap. At equal cluster size, average linkage's clusters
     are as coherent as Ward's or more:
     - 6–20 members: 2.48 against 1.59 (JoS), 3.78 against 2.51 (QinJ);
@@ -1014,7 +1028,7 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
     only Ward scores (left unscored by average linkage at r = 0.7) have lift 2.9–3.1.
 - Biggest caveat: two cohorts, and only GO similarity as the measure of function.
 - **Where the selected features come from** (all 16 cohorts, full data, cached partitions; `selected_cluster_sizes.py`,
-  scratchpad; table `outputs/scratch/selected_cluster_sizes/`; the recomputed discovery counts equal E11b and E9).
+  scratchpad; table `outputs/1_clustering/looks/2026-12-02_selected_cluster_sizes/`; the recomputed discovery counts equal E11b and E9).
   Keep: the GO-lift gap barely reaches the pipeline output.
   - **Clusters above 1,000 features:** 75–208 per cohort, 0.1–0.2% of the tested columns. They give 0 of the Top-50 in
     11 of 16 cohorts, at most 8 of 50 (QinN_2014), and at most 2% of the discoveries.
@@ -1082,7 +1096,7 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   Not a bug (the formula matches scipy); the KS non-null share is uninformative, while its density and concentration
   are permutation-centred and unaffected. No change to the spec.
 - Full run: launched 2026-12-03 16:59 by the user's go-ahead, before the pilot report (log
-  `outputs/marginal_summaries/logs/2026-12-03_165905.log`), about 18 min.
+  `outputs/2_selection/E13_marginal_summaries/logs/2026-12-03_165905.log`), about 18 min.
 - Figure change (2026-12-04, user request, descriptive only): the per-cohort density figure was hard to read and is
   replaced by `effect_distributions.png`, the share of features with effect ≥ t per method, all cohorts weighted
   equally, real and permuted labels. It needed the per-feature distributions, so E13 was rerun with histograms of
@@ -1098,7 +1112,7 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   typical column, not whether clustering strengthens features. Known: a label-free transformation cannot add
   information about y to the feature set as a whole (data processing inequality); it can only concentrate it into
   fewer, stronger columns.
-- Look (`representation_gain.py`, scratchpad; `outputs/scratch/representation_gain/`): JoS_2022 and QinJ_2012, full
+- Look (`representation_gain.py`, scratchpad; `outputs/2_selection/looks/2026-12-06_representation_gain/`): JoS_2022 and QinJ_2012, full
   data, Average r = 0.7. For every raw feature in a cluster of ≥ 2, the excess effect (real minus one label
   permutation, each raw feature counted once) of the feature itself, of its cluster's medoid and of its cluster's
   mean:
@@ -1143,8 +1157,8 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
     2026-12-06 look, which used one permutation), then the full run.
 - Pre-checks: 54 tests pass (new: the gain against a feature loop; KS can be skipped without changing the others).
   JoS_2022 check (151 s): raw-feature counts per size bin equal the look; AUROC excess within one null SD of it.
-- Ran: 2026-12-06, 16 cohorts, 19 min (log `outputs/representation_gain/logs/2026-12-06_114041.log`), no deviation.
-- Result (`outputs/representation_gain/tables/decision.csv`; 14 decision cohorts, 12 with own excess above 2 null SD;
+- Ran: 2026-12-06, 16 cohorts, 19 min (log `outputs/2_selection/E14_representation_gain/logs/2026-12-06_114041.log`), no deviation.
+- Result (`outputs/2_selection/E14_representation_gain/tables/decision.csv`; 14 decision cohorts, 12 with own excess above 2 null SD;
   AUROC effect, raw features in clusters of ≥ 2):
 
   | Method | Median relative gain, mean | Wilcoxon p (Holm) | Medoid | Mean − medoid (Holm p) | Verdict |
@@ -1175,6 +1189,138 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
 - Decision (user, 2026-12-06): the mean is the default aggregation from now on. `Method` already defaults to
   `mean`; experiments up to E14 pin `medoid` explicitly and are left unchanged, so their logged tables stay
   reproducible.
+- Correction (2026-12-06): D favours large clusters in two ways. Each raw feature counts once, so a column with m
+  members counts m times; and a cluster's own gain grows with its size and looseness, because averaging more,
+  weakly correlated members removes more noise (a one-factor model gives the relative gain as a ratio of
+  Spearman–Brown reliabilities; checked on simulated clusters). Comparing methods by D is therefore not valid.
+  Mean against medoid within one method stays valid (same clusters).
+
+## 2026-12-06 E14b: representation gain with each cluster counted once  [experiment]
+- Question: with each cluster counted once (D''), does the mean still strengthen the features and beat the medoid?
+- Spec (user request after seeing E14; a new analysis, not a revision of E14): the same run and decision rule as E14,
+  with D'' in place of D:
+  D'' = (1/K) Σ_k [ s̃(z_k) − (1/m_k) Σ_{j ∈ C_k} s̃(x_j) ], K the clusters with ≥ 2 members, m_k the members of
+  cluster k, s̃ the effect minus its mean over the permutations. It removes the weighting by cluster size; the
+  growth of each cluster's own gain with size remains.
+- Code: `representation_gain(..., per_cluster=True)`; `experiments/representation_gain.py` now writes both weightings
+  (column `weighting`) and both decision tables. The rerun must reproduce the E14 rows exactly.
+- Ran: 2026-12-06, 16 cohorts, 20 min (log `outputs/2_selection/E14_representation_gain/logs/2026-12-06_124659.log`). The 1,200 E14
+  rows are reproduced (largest difference 3e-14). 55 tests pass (new: D'' against a per-cluster loop).
+- Result (`tables/decision.csv`, weighting = cluster; 14 decision cohorts; AUROC effect; median relative gain, Holm p):
+
+  | Method | Clusters (median) | Mean, D'' | Medoid, D'' | Mean − medoid | E14 mean, D |
+  |---|---|---|---|---|---|
+  | Bacteria collapse | 212 | +1.21 (0.0006) | +0.51 | +0.72 (0.0006) | +1.30 |
+  | Ward ρ² fitted-fixed | 79,509 | +0.53 (0.0006) | +0.08 | +0.48 (0.0006) | +0.41 |
+  | Average ρ² r = 0.7 | 38,860 | +0.47 (0.0006) | +0.04 | +0.42 (0.0006) | +0.67 |
+  | Bernoulli-join - bacteria | 9,816 | +0.46 (0.0006) | +0.05 | +0.41 (0.0006) | +0.98 |
+  | Gene collapse | 108,736 | +0.31 (0.0012) | +0.12 | +0.25 (0.0006) | +0.37 |
+
+  - By the same rule the mean strengthens and beats the medoid for every method; the gain is positive in 12–14 of 14
+    cohorts.
+  - Counting clusters once lowers the methods whose gain came from a few very large clusters (Bernoulli-join
+    +0.98 to +0.46, Average +0.67 to +0.47) and raises Ward (+0.41 to +0.53). Bacteria collapse stays first: all
+    of its clusters are whole bacteria.
+  - By size (mean, AUROC): no consistent size effect. Most methods gain more in clusters of 21–1,000 than of 2–20
+    (Average +0.44 to +1.03, Bernoulli-join +0.38 to +1.73), but less above 1,000 (Average +0.70), and Ward falls
+    with size (+0.55, +0.41, −0.02). Corrected 2026-12-06: an earlier version of this entry said the gain still rises
+    with size; the bins do not show that.
+  - Balanced information (cluster weighting, mean): +0.08 (Gene collapse) to +0.68 (Bacteria collapse).
+- Answer: the mean strengthens the features with either weighting. The ranking of methods by gain changes with the
+  weighting. With D'' it does not follow cluster size: Ward (smaller clusters) is above Average and
+  Bernoulli-join. Only Bacteria collapse stands out, and whether that comes from size or from how loosely a whole
+  bacterium's genes correlate is not separated.
+- Decision: (pending, user)
+
+## 2026-12-06 E15: eight feature–target metrics across the three groups  [experiment, descriptive]
+- Question: how do the six feature sets compare on eight feature–target metrics from different families, and which
+  metrics order the methods alike?
+- Design history (user, 2026-12-06): after a literature search (`docs/references.md`, "Feature–outcome dependence
+  measures") the metrics were chosen one per family; KS and presence (follow the AUROC effect, E13), the joint
+  information of a greedy set (expected to follow CV AUROC) and the drop-one contribution (overlaps interaction
+  information) were removed as redundant.
+- Spec (`experiments/feature_target_measures.py`; definitions in `docs/stages/2_selection.md`):
+  - Feature sets: the E12 shortlist with mean aggregation, partitions from the cache.
+  - Metrics (one number per cohort and method). All samples: (1) AUROC effect density, (2) balanced information
+    density, (3) concentration C(1%) of the AUROC effect, each centred on 20 permutations; (4) interaction
+    information among today's Top-10 (Mann-Whitney order), 20 permutations; (5) ReliefF density (k = 10, ranks),
+    5 permutations; (6) FOCI count from the top 200 columns, 10 permutations. Seed-42 5-fold CV: (7) CV AUROC of the
+    Top-K with K chosen on held-out folds from {2, 5, 10, 20, 50, 100}; (8) CV AUROC of the model on the whole set.
+  - Permutations: `rng(42)`, the first skipped, so they equal E13's.
+  - Summaries: median per method; median paired difference to Identity, cohorts above it, Wilcoxon p (descriptive).
+  - Agreement rule (fixed before running): in each cohort, Spearman between two metrics over the six methods,
+    median over cohorts; ≥ 0.8 means interchangeable; per group, recommend the simplest metric not interchangeable
+    with another group's.
+  - Figures: `metrics_boxplots.png` (one panel per metric, methods on x, cohorts as points), `metric_agreement.png`.
+  - Assumptions: ranks make ReliefF and FOCI insensitive to abundance scale; the bins are coarse but label-free;
+    FOCI depends on n, so its count compares methods within a cohort; 5–20 permutations suffice for set-level
+    means; cohorts were seen before.
+  - Runtime: about 1–1.5 h expected; pilot on JoS_2022 and QinJ_2012 first. Pilot checks: metrics 1–2 equal E14's
+    mean-set summaries; Identity's metric 7 equals E12.
+- Pre-checks: 59 tests pass (new: interaction information against counting, a duplicated column gives −I(z; y);
+  ReliefF against a neighbour loop; T_n against a loop; FOCI picks two signals and skips a duplicate). ReliefF
+  distances on ranks tie, so tie-breaking was made explicit (lower sample index first).
+- Pilot (2026-12-06, JoS_2022 and QinJ_2012, 2 processes; log `logs/2026-12-06_152743.log`): 6 and 22 min per cohort
+  (QinJ: Identity all-sample metrics 7 min, CV 8 min).
+  - Reproductions exact: metrics 1–2 equal E14's mean-set densities (10 rows, difference 0); Identity's metric 7
+    equals E12's held-out-K AUROC (0.786 JoS, 0.623 QinJ).
+  - Interaction information is negative for every method except Bacteria collapse (−0.04 to −0.01 against null SD
+    0.003–0.014): today's top columns repeat each other. ReliefF density is clearly above its null (0.0012–0.0040,
+    null SD ≤ 0.0007).
+  - Found: the FOCI count does not separate from its null. On permuted labels FOCI picks 2.9–6.5 columns on average
+    (null SD 2–5), as many as on the real labels (1–8). Screening the top 200 on the same labels gives FOCI spurious
+    candidates under the null, and with n = 156–363 the coefficient is noisy; on the real labels the top 200 repeat
+    each other, so FOCI stops early. The metric is not changed without the user's decision.
+- Deviation (user decision, 2026-12-06): the FOCI count is dropped; E15 runs the other seven metrics. Interaction
+  information already covers what the count measured here (redundancy among the top columns). `foci` and
+  `azadkia_chatterjee` stay in `methods/selection.py` with their tests. The agreement rule and everything else are
+  unchanged.
+- Ran: 2026-12-06, 16 cohorts, 53 min (log `logs/2026-12-06_160546.log`; longest cohorts JieZ 34 min, YachidaS and
+  MetaCardis 31 min). The centred metrics carry signal: AUROC density above 2 null SD in 89% of the cohort × method
+  rows, interaction information below −2 null SD in 86%.
+- Result (`tables/method_summary.csv`; median over 16 cohorts, then median paired difference to Identity and cohorts
+  above it):
+
+  | Metric | Identity | Bacteria collapse | Gene collapse | Bernoulli-join - bacteria | Ward fitted-fixed | Average r = 0.7 |
+  |---|---|---|---|---|---|---|
+  | AUROC effect density | 0.0013 | +0.0010 (15) | −0.0000 (7) | −0.0003 (1) | −0.0000 (4) | −0.0003 (0) |
+  | Interaction information | −0.090 | +0.050 (16) | +0.004 (10) | +0.040 (14) | +0.011 (12) | +0.023 (15) |
+  | CV AUROC, whole set | 0.736 | −0.027 (3) | −0.004 (5) | +0.021 (12) | +0.023 (15) | +0.026 (15) |
+  | CV AUROC, Top-K | 0.759 | −0.022 (2) | −0.010 (5) | −0.009 (5) | −0.007 (4) | −0.002 (8) |
+  | Concentration C(1%) | 0.114 | +0.006 (8) | +0.004 (10) | +0.007 (9) | −0.000 (7) | +0.015 (9) |
+
+  Information density and ReliefF density follow the AUROC density (same signs and cohort counts).
+- Agreement (`tables/agreement.csv`, median over cohorts of the Spearman over the six methods): AUROC density with
+  information density 0.94 and with ReliefF density 0.86; information with ReliefF 0.89; AUROC density with whole-set
+  AUROC −0.71; Top-K AUROC with whole-set AUROC 0.20; interaction information and concentration ≤ 0.23 in absolute
+  value with every other metric.
+- Rule applied: AUROC density, information density and ReliefF density are interchangeable (≥ 0.8). ReliefF is the
+  conditional metric that behaves like the marginal ones here, so the conditional group keeps interaction
+  information. Recommended: AUROC effect density (marginal, the simplest of the three), interaction information
+  (conditional), whole-set CV AUROC (predictive; simpler than Top-K AUROC: no ranking and no choice of K). Concentration
+  and Top-K AUROC are not interchangeable with anything and stay descriptive.
+- Answer (descriptive): the groups disagree about the feature sets. Per column, the clustered sets are no stronger
+  than Identity (Bacteria collapse is the strongest); but their top columns repeat each other less (interaction
+  information, every method above Identity) and, used whole, they predict better (Average +0.026, Ward +0.023,
+  Bernoulli-join +0.021 in 12–15 of 16 cohorts). The per-column marginal density orders methods almost opposite to
+  whole-set prediction (−0.71). Top-K AUROC does not separate the methods, as in E9 and E12.
+- What this does not show: FDR or power; whether the whole-set gain survives another model or penalty (fixed L2,
+  C = 1); interaction information only looks at the top 10 columns on coarse bins; the cohorts were seen before.
+- Decision: (pending, user)
+- Enrichment (spec, 2026-12-06, user request; same experiment, all metrics recomputed in one rerun): ten metrics,
+  each with an estimand none of the seven targets (definitions: `docs/stages/2_selection.md`, "Enrichment of E15").
+  Constraints from the user: statistical or ML measurements only, nothing about prevalence, one baseline model
+  (`new_model`) for all predictive metrics, no metric that is a transformation of another (log-loss, partial AUROC,
+  generalization gap and half-sample AUROC were dropped as followers of the model's AUROC; moderated t and
+  out-of-fold per-column signal as followers of the AUROC effect).
+  - Marginal: Chatterjee ξ density, dispersion (Fligner–Killeen) density, direction balance.
+  - Conditional: factor-adjusted association density (5 principal components), non-linear GCM (Top-10, forests),
+    synergy (PID, Top-10), unique signal density (Top-1,000).
+  - Predictive: calibration slope, signal outside the Top-100, learning-curve ratio (half / full training).
+  - Permutations: 20, except 5 for ReliefF, Fligner–Killeen and GCM (cost).
+  - Same summaries, figures (plus paired differences to Identity) and agreement rule (now 17 × 17); a new metric
+    that turns out interchangeable with an existing one is flagged for removal.
+  - Pilot on JoS_2022 and QinJ_2012 first: the seven existing metrics must reproduce E15.
 
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.

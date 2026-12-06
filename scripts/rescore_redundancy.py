@@ -12,7 +12,7 @@ from importlib import import_module
 import pandas as pd
 
 from datasets.loading import load
-from experiments.runner import OUTPUTS, fit_methods, redundancy_columns, scopes
+from experiments.runner import fit_methods, output_folder, redundancy_columns, scopes
 
 EXPERIMENTS = ("main_comparison", "pipeline_comparison")
 
@@ -62,7 +62,7 @@ def update(path, new, keys):
 def main():
     """Recompute both experiments' redundancy columns, eight datasets at a time."""
     jobs = [(module, dataset) for module in EXPERIMENTS
-            for dataset in pd.read_csv(OUTPUTS / module / "tables" / "discoveries.csv").dataset.unique()]
+            for dataset in pd.read_csv(output_folder(module) / "tables" / "discoveries.csv").dataset.unique()]
     results = {module: ([], []) for module in EXPERIMENTS}
     with ProcessPoolExecutor(8) as pool:
         for module, topk, discoveries in pool.map(recompute, *zip(*jobs)):
@@ -70,7 +70,7 @@ def main():
             results[module][1].extend(discoveries)
             print(f"{module} {topk[0]['dataset']}: done", flush=True)
     for module, (topk, discoveries) in results.items():
-        tables = OUTPUTS / module / "tables"
+        tables = output_folder(module) / "tables"
         saved = pd.read_csv(tables / "discoveries.csv")
         check = saved.merge(pd.DataFrame(discoveries), on=["dataset", "method"], suffixes=("", "_new"))
         mismatch = (check.real_discoveries != check.real_discoveries_new).sum()

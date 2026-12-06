@@ -16,7 +16,7 @@ from experiments import cache
 from experiments.clustering_exploration import PROCEDURES
 from experiments.parallel import scope_data
 from experiments.pipeline_comparison import EXPERIMENT, RULE_PROCEDURES
-from experiments.runner import OUTPUTS, fit_clusters
+from experiments.runner import fit_clusters, output_folder
 from methods.clustering import FeatureContext
 
 EXPERIMENTS = ("clustering_exploration", "clustering_comparison", "pipeline_comparison")
@@ -58,7 +58,7 @@ def rescore(experiment, dataset):
     Returns:
         Progress line.
     """
-    path = OUTPUTS / experiment / "tables" / f"clustering_metrics_{dataset}.csv"
+    path = output_folder(experiment) / "tables" / f"clustering_metrics_{dataset}.csv"
     table = pd.read_csv(path)
     data, scope, train, _, kept = scope_data(dataset, -1, EXPERIMENT)
     annotations = load_annotations(dataset)
@@ -75,7 +75,7 @@ def rescore(experiment, dataset):
 def main():
     """Re-score every saved stage 1 table, one process per table."""
     jobs = [(experiment, path.stem.removeprefix("clustering_metrics_")) for experiment in EXPERIMENTS
-            for path in sorted((OUTPUTS / experiment / "tables").glob("clustering_metrics_*.csv"))]
+            for path in sorted((output_folder(experiment) / "tables").glob("clustering_metrics_*.csv"))]
     with ProcessPoolExecutor(16) as pool:
         for line in pool.map(rescore, *zip(*jobs)):
             print(line, flush=True)

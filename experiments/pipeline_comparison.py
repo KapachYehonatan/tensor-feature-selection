@@ -17,7 +17,7 @@ from datasets.annotations import load_annotations
 from datasets.catalog import REAL_DATASETS
 from evaluation.clustering import go_null, inflation
 from experiments.parallel import evaluation_gb, report, run_parallel, run_tasks, scope_data, Task
-from experiments.runner import OUTPUTS, Experiment, fit_clusters, level_rows
+from experiments.runner import Experiment, fit_clusters, level_rows, output_folder
 from methods.clustering import (AxisCollapse, BacteriumJoin, BernoulliJoin, FeatureContext, Identity,
                                 LatentComponentJoin, SquaredWard)
 from methods.clustering.agglomerative import RULES
@@ -38,7 +38,7 @@ METHODS = tuple([Method(name, clustering, mann_whitney, BY_10, aggregation=medoi
                    for name, clustering in RULE_PROCEDURES.items() for column, rule in enumerate(RULES)])
 E3_METHOD = Method("Bernoulli-join, mean (E3)", BernoulliJoin(), mann_whitney, BY_10)  # pilot: reproduces E3
 EXPERIMENT = Experiment("pipeline_comparison", REAL_DATASETS, METHODS, coarse_k=tuple(range(20, 101, 10)))
-E6_TABLES = OUTPUTS / "clustering_comparison" / "tables"  # stage 1 metrics of the other procedures
+E6_TABLES = output_folder("clustering_comparison") / "tables"  # stage 1 metrics of the other procedures
 # Stage 1 partitions whose metrics this experiment computes: (clustering, {label column: method name})
 PARTITIONS = [(clustering, {column: f"{name}, {rule}" for column, rule in enumerate(RULES)})
               for name, clustering in RULE_PROCEDURES.items()]
@@ -120,12 +120,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", default=list(EXPERIMENT.datasets))
     parser.add_argument("--processes", type=int, default=24, help="Largest number of parallel tasks.")
-    parser.add_argument("--pilot", action="store_true", help="Write to outputs/scratch and add the E3 method.")
+    parser.add_argument("--pilot", action="store_true", help="Write to the E9 pilot folder and add the E3 method.")
     parser.add_argument("--plot-only", action="store_true", help="Redraw figures from saved tables.")
     args = parser.parse_args()
     experiment = replace(EXPERIMENT, datasets=tuple(args.datasets))
     if args.pilot:
-        experiment = replace(experiment, name="scratch/pipeline_comparison_pilot", methods=METHODS + (E3_METHOD,))
+        experiment = replace(experiment, name="pipeline_comparison_pilot", methods=METHODS + (E3_METHOD,))
     if not args.plot_only:
         run_parallel(experiment, args.processes)
         stage1_metrics(experiment, args.processes, PARTITIONS)

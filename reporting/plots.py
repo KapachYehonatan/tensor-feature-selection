@@ -753,13 +753,14 @@ def plot_effect_distributions(experiment, histograms, colors, statistics, names)
     plt.close(fig)
 
 
-def plot_representation_gain(experiment, gains):
+def plot_representation_gain(experiment, gains, suffix=""):
     """E14 figures: relative representation gain per method and aggregation, cohorts as points (gain.png), and the
     same by cluster size (gain_by_size.png). Only cohorts whose own excess is above 2 null SD have a relative gain.
 
     Args:
         experiment: The Experiment.
-        gains: Rows of tables/representation_gain.csv with a relative_gain column.
+        gains: Rows of tables/representation_gain.csv with a relative_gain column (one weighting).
+        suffix: Added to the file names (e.g. "_per_cluster").
     """
     methods = [method.name for method in experiment.methods[1:]]
     names = {"auroc": "AUROC effect", "information": "Balanced information"}
@@ -791,7 +792,7 @@ def plot_representation_gain(experiment, gains):
     fig, axes = plt.subplots(1, 2, figsize=(15, 6), squeeze=False)
     for ax, statistic in zip(axes.flat, names):
         panel(ax, gains[gains.statistic.eq(statistic) & gains.cluster_size.eq("all")], names[statistic])
-    finish(fig, "gain.png", "Representation gain over the raw features in clusters of ≥ 2 (one point per cohort)")
+    finish(fig, f"gain{suffix}.png", f"Representation gain{suffix.replace('_', ' ')}, clusters of ≥ 2 (one point per cohort)")
 
     sizes = ["2-20", "21-1000", ">1000"]
     fig, axes = plt.subplots(2, 3, figsize=(20, 11), squeeze=False)
@@ -799,4 +800,78 @@ def plot_representation_gain(experiment, gains):
         for ax, size in zip(axes[row], sizes):
             panel(ax, gains[gains.statistic.eq(statistic) & gains.cluster_size.eq(size)],
                   f"{names[statistic]}, clusters of {size}")
-    finish(fig, "gain_by_size.png", "Representation gain by cluster size (one point per cohort)")
+    finish(fig, f"gain_by_size{suffix}.png", f"Representation gain{suffix.replace('_', ' ')} by cluster size (one point per cohort)")
+
+
+def plot_feature_target_measures(experiment, measures, agreement, metrics, groups, reference_lines):
+    """E15 figures: one boxplot panel per metric (methods on x, cohorts as points), the same as paired differences to
+    Identity, and the metric agreement heatmap.
+
+    Args:
+        experiment: The Experiment.
+        measures: Rows of tables/measures.csv (one per cohort and method).
+        agreement: Rows of tables/agreement.csv (Spearman per cohort and metric pair).
+        metrics: Metric column -> display name.
+        groups: Group name -> metric columns, one figure row each.
+        reference_lines: Metric column -> y value drawn dashed (no signal, or calibrated).
+    """
+    colors = method_colors(experiment)
+    methods = list(colors)
+    short = [name.split(",")[0].replace(" - bacteria", "").replace(" ρ²", "") for name in methods]
+    wide = {metric: measures.pivot(index="dataset", columns="method", values=metric) for metric in metrics}
+
+    def boxplot_grid(values_of, title, filename, line_of):
+        """One panel per metric, one row per group; values_of(metric) -> one array of cohort values per method."""
+        rng = np.random.default_rng(0)
+        width = max(len(columns) for columns in groups.values())
+        fig, axes = plt.subplots(len(groups), width, figsize=(4.6 * width, 4.4 * len(groups)), squeeze=False)
+        for row, (group, columns) in enumerate(groups.items()):
+            for ax in axes[row, len(columns):]:
+                ax.set_visible(False)
+            for ax, metric in zip(axes[row], columns):
+                values = values_of(metric)
+                boxes = ax.boxplot(values, positions=range(len(methods)), widths=.55, showfliers=False,
+                                   patch_artist=True, medianprops=dict(color="black"))
+                for patch, color in zip(boxes["boxes"], colors.values()):
+                    patch.set(facecolor=to_rgba(color, .25), edgecolor=color)
+                for x, (points, color) in enumerate(zip(values, colors.values())):
+                    ax.scatter(x + rng.uniform(-.15, .15, len(points)), points, s=10, color=color, zorder=3)
+                if line_of(metric) is not None:
+                    ax.axhline(line_of(metric), color="gray", lw=.8, ls="--")
+                ax.set_title(f"{group}: {metrics[metric]}", fontsize=9)
+                ax.set_xticks(range(len(methods)))
+                ax.set_xticklabels(short, rotation=30, ha="right", fontsize=7)
+                ax.grid(axis="y", alpha=.2)
+        fig.suptitle(title)
+        fig.tight_layout(rect=(0, 0, 1, .97))
+        experiment.figures.mkdir(parents=True, exist_ok=True)
+        fig.savefig(experiment.figures / filename, dpi=130)
+        plt.close(fig)
+
+    boxplot_grid(lambda metric: [wide[metric][name].dropna().to_numpy() for name in methods],
+                 f"{len(metrics)} feature-target metrics per feature set (one point per cohort; dashed: no signal, "
+                 "or 1 for calibration)", "metrics_boxplots.png", reference_lines.get)
+    boxplot_grid(lambda metric: [(wide[metric][name] - wide[metric]["Identity"]).dropna().to_numpy()
+                                 for name in methods],
+                 "Paired difference to Identity per cohort (above 0: higher than Identity)",
+                 "metrics_differences.png", lambda metric: 0)
+
+    # Agreement: median over cohorts of the Spearman between two metrics across the methods
+    names = list(metrics)
+    matrix = pd.DataFrame(np.eye(len(names)), index=names, columns=names)
+    for (first, second), value in agreement.groupby(["first", "second"]).spearman.median().items():
+        matrix.loc[first, second] = matrix.loc[second, first] = value
+    fig, ax = plt.subplots(figsize=(9, 8))
+    image = ax.imshow(matrix, vmin=-1, vmax=1, cmap="RdBu_r")
+    for i in range(len(names)):
+        for j in range(len(names)):
+            ax.text(j, i, f"{matrix.iloc[i, j]:.2f}", ha="center", va="center", fontsize=9)
+    labels = [metrics[name] for name in names]
+    ax.set(xticks=range(len(names)), yticks=range(len(names)),
+           title="Agreement between metrics: Spearman over the six methods, median over cohorts")
+    ax.set_xticklabels(labels, rotation=45, ha="right")
+    ax.set_yticklabels(labels)
+    fig.colorbar(image, ax=ax, label="Spearman correlation")
+    fig.tight_layout()
+    fig.savefig(experiment.figures / "metric_agreement.png", dpi=150)
+    plt.close(fig)

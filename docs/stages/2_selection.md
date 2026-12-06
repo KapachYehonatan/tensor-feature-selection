@@ -65,3 +65,95 @@ $$
   sparser.
 
 Code: `evaluation/selection.py` (`marginal_statistics`, `set_summaries`); first used in E13.
+
+## Metrics of all three groups (E15)
+One number per feature set and cohort. Groups 1–2 use all samples and are centred on label permutations (0 = no
+signal); group 3 uses seed-42 5-fold CV with everything fitted on the training folds.
+
+### Group 1: marginal
+1. **AUROC effect density** and 2. **balanced information density**: the signal density $\Delta$ above.
+3. **Concentration** $C(0.01)$ of the AUROC effect.
+
+### Group 2: conditional
+4. **Interaction information** among today's Top-10 (the 10 columns with the smallest Mann-Whitney p). For two columns
+   binned into zero / low / high, with cases and controls weighted 1/2 each,
+
+$$
+\mathrm{II}(z_k, z_l) = I(z_k; z_l \mid y) - I(z_k; z_l)
+$$
+
+   averaged over the 45 pairs. It equals $I(z_k; y \mid z_l) - I(z_k; y)$: below 0 the top columns repeat each
+   other's information about $y$, above 0 they complement each other. A duplicated column gives $-I(z_k; y)$.
+5. **ReliefF density.** Columns are replaced by their ranks scaled to $[0, 1]$, $r_{if}$. For each sample $i$, $H_i$
+   and $M_i$ are its $k = 10$ nearest samples of the same and of the other class (Euclidean distance over all columns
+   of the feature set). The weight of column $f$ is
+
+$$
+W_f = \frac{1}{n k} \sum_{i} \left( \sum_{j \in M_i} \lvert r_{if} - r_{jf} \rvert - \sum_{j \in H_i} \lvert r_{if} - r_{jf} \rvert \right)
+$$
+
+   and the metric is the mean of $W_f$ over the feature set. Ranks tie, so distances tie; among equally distant
+   samples the lower index is taken. A column scores high when it separates a sample from its
+   nearest samples of the other class, in the context of all other columns (Urbanowicz et al. 2018).
+6. **FOCI count** (Azadkia & Chatterjee 2021; dropped from E15 after the pilot: on permuted labels it picked as many
+   columns as on the real ones, because the 200 candidates are screened on the same labels). With $R_i$ the rank of $y_i$, $N(i)$ the nearest neighbour of sample
+   $i$ in the chosen columns $X$ and $M(i)$ its nearest neighbour in $(X, z)$, the conditional coefficient is
+
+$$
+T_n(y, z \mid X) = \frac{\sum_i \left( \min(R_i, R_{M(i)}) - \min(R_i, R_{N(i)}) \right)}{\sum_i \left( R_i - \min(R_i, R_{N(i)}) \right)}
+$$
+
+   and, before any column is chosen, with $L_i = \#\{ j : y_j \ge y_i \}$ and $M(i)$ the nearest neighbour in $z$,
+
+$$
+T_n(y, z) = \frac{\sum_i \left( n \min(R_i, R_{M(i)}) - L_i^2 \right)}{\sum_i L_i (n - L_i)}
+$$
+
+   FOCI adds the column with the largest coefficient and stops when it is $\le 0$. Here it runs on the 200 columns
+   with the smallest Mann-Whitney p, on ranks scaled to $[0, 1]$ with seeded jitter to break ties, at most 30 steps.
+   The metric is the number of columns chosen.
+
+### Group 3: predictive
+7. **CV AUROC, Top-K:** today's order, K chosen on held-out folds from $\{2, 5, 10, 20, 50, 100\}$ (E12 rule).
+8. **CV AUROC, whole set:** the same model on all columns of the feature set, without selection.
+
+Code: `methods/selection.py` (`azadkia_chatterjee`, `foci`), `evaluation/selection.py` (`interaction_information`,
+`relieff_weights`); first used in E15.
+
+## Enrichment of E15: ten metrics with different estimands
+Same conventions (permutation-centred where marked). Signed AUROC deviation: $d_k = \hat A_k - 1/2$.
+
+**Marginal**
+8. **Chatterjee ξ density:** mean over columns of $\xi_n(z_k \to y)$. Samples are sorted by $z_k$ (ties broken at random);
+   with binary $y$, $\xi_n = 1 - n S / (2 n_1 n_0)$, $S$ the number of label changes between neighbours. 0 iff
+   independent, 1 iff $y$ is a function of $z_k$ (Chatterjee 2021); detects non-monotone dependence. 20 permutations.
+9. **Dispersion density:** mean over columns of the Fligner–Killeen statistic on the column's scaled ranks (absolute
+   deviations from each class's median, ranked, normal scores; `scipy.stats.fligner`). A difference in spread with the
+   location removed (Anna Karenina effect). 5 permutations.
+10. **Direction balance:** share of the AUROC-effect excess carried by columns higher in cases,
+    $\sum_{d_k > 0} d_k^2$ over $\sum_k d_k^2$, both centred on 20 permutations; 1/2 = as many signals up as down.
+
+**Conditional**
+11. **Factor-adjusted association density:** mean over columns of the squared partial correlation of the column's
+    ranks with $y$ given the 5 leading principal components of the feature set's centred scaled ranks (the factor
+    adjustment of FarmTest, Fan et al. 2019). Signal beyond the shared, community-level factors. 20 permutations.
+12. **Non-linear GCM:** for each of today's Top-10, $T_k = \sqrt{n} \, \bar R / \mathrm{sd}(R)$ with $R$ the product of the
+    out-of-bag random-forest residuals of $\mathrm{rank}(z_k)$ and of $y$, both regressed on the other nine columns
+    (Shah & Peters 2020); the metric is the mean of $T_k^2$ (about 1 under conditional independence). 5 permutations.
+13. **Synergy (PID):** mean over Top-10 pairs of $I(y; b_k, b_l) - I(y; b_k) - I(y; b_l) + I_{\min}(y; b_k, b_l)$, the
+    Williams–Beer synergy on zero / low / high bins with classes weighted 1/2. Interaction information is synergy
+    minus redundancy; this keeps only the information the pair holds jointly. 20 permutations.
+14. **Unique signal density:** mean over today's top 1,000 columns of the squared partial rank correlation with $y$
+    given the column's most correlated other column among them (0 for an exact duplicate). 20 permutations.
+
+**Predictive** (the same model as metrics 6–7; out of fold)
+15. **Calibration slope:** slope of the logistic regression of $y$ on the logit of the whole-set model's out-of-fold
+    probabilities (pooled over folds); 1 = calibrated spread, below 1 = overconfident.
+16. **Signal outside the Top-100:** $(\mathrm{AUC}_{-100} - 1/2) / (\mathrm{AUC}_{\mathrm{whole}} - 1/2)$, with
+    $\mathrm{AUC}_{-100}$ the whole-set model refitted without the training Top-100; not reported if
+    $\mathrm{AUC}_{\mathrm{whole}} - 1/2 < 0.02$.
+17. **Learning-curve ratio:** $(\mathrm{AUC}_{\mathrm{half}} - 1/2) / (\mathrm{AUC}_{\mathrm{whole}} - 1/2)$, with the
+    model fitted on a stratified half of each training fold; same rule for small denominators.
+
+Code: `evaluation/selection.py` (`chatterjee_xi_chunk`, `fligner_chunk`, `factor_adjusted_chunk`, `top_factors`,
+`rank_gram`, `nonlinear_gcm`, `pid_synergy`, `unique_signal`, `calibration_slope`).

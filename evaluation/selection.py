@@ -10,6 +10,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from methods.clustering.aggregation import standardized_ranks
+from methods.selection import scaled_ranks
 from methods.statistical_tests import WORKERS, log_likelihood_ratio, pooled_ranks, run_chunks, value_bins
 
 MODEL_SEED = 42
@@ -204,7 +205,8 @@ def marginal_statistics(Z, workers=WORKERS):
 
         # AUROC over all samples: zeros share one rank
         u = rank_sum + n1 * zero_ranks - n1 * (n1 + 1) / 2
-        effects["auroc"] = (u / (n0 * n1) - .5) ** 2
+        effects["auroc_signed"] = u / (n0 * n1) - .5  # above 0: higher in cases
+        effects["auroc"] = effects["auroc_signed"] ** 2
 
         # Prevalence and upper tail: shares of cases and controls
         effects["presence"], presence_p = share_difference(cases_detected, n_detected, n1, n0)
@@ -400,25 +402,363 @@ def set_summaries(observed, shuffled, p_values, qs=CONCENTRATION_Q):
                 nonnull_share=1 - storey_pi0(p_values))
 
 
-def representation_gain(own, represented, column_of, members):
+def representation_gain(own, represented, column_of, members, per_cluster=False):
     """Excess effect, over label permutations, of a set of raw features and of the columns that represent them.
 
-    Each raw feature counts once, so a column standing for many raw features counts that many times.
+    Feature weighting (default): each raw feature counts once, so a column standing for m raw features counts m
+    times (D). Cluster weighting: each cluster counts once, its column against the mean of its members (D'').
 
     Args:
         own: Effects of the raw features, rows × raw features; row 0 real labels, the others permutations.
         represented: Effects of the representing columns on the same label rows, rows × columns.
         column_of: Column of each raw feature (integer array).
         members: Boolean mask of the raw features to average over.
+        per_cluster: True for cluster weighting.
 
     Returns:
-        Dict: n_raw, own (excess), represented (excess), own_null_sd, represented_null_sd, gain (represented - own).
+        Dict: n_raw, n_clusters, own (excess), represented (excess), own_null_sd, represented_null_sd,
+        gain (represented - own).
     """
-    weights = np.bincount(column_of[members], minlength=represented.shape[1]) / members.sum()
-    own_means = own[:, members].mean(axis=1)
-    represented_means = represented @ weights
+    counts = np.bincount(column_of[members], minlength=represented.shape[1])
+    n_clusters = int((counts > 0).sum())
+    if per_cluster:
+        feature_weights = 1 / (n_clusters * counts[column_of[members]])
+        column_weights = (counts > 0) / n_clusters
+    else:
+        feature_weights = np.full(members.sum(), 1 / members.sum())
+        column_weights = counts / members.sum()
+    own_means = own[:, members] @ feature_weights
+    represented_means = represented @ column_weights
     own_excess = own_means[0] - own_means[1:].mean()
     represented_excess = represented_means[0] - represented_means[1:].mean()
-    return dict(n_raw=int(members.sum()), own=own_excess, represented=represented_excess,
+    return dict(n_raw=int(members.sum()), n_clusters=n_clusters, own=own_excess, represented=represented_excess,
                 own_null_sd=own_means[1:].std(ddof=1), represented_null_sd=represented_means[1:].std(ddof=1),
                 gain=represented_excess - own_excess)
+
+
+def balanced_pair_information(a, b, y):
+    """Mutual information of two binned columns, with cases and controls weighted 1/2 each: I(a; b) under the
+    balanced mixture, and I(a; b | y) as the mean of the two class-conditional informations.
+
+    Args:
+        a, b: Integer bins (0, 1, 2) per sample.
+        y: Binary labels.
+
+    Returns:
+        I(a; b), I(a; b | y) in nats.
+    """
+    def information(joint):
+        """Mutual information of a 3 × 3 joint probability table."""
+        product = joint.sum(axis=1, keepdims=True) * joint.sum(axis=0, keepdims=True)
+        mask = joint > 0
+        return np.sum(joint[mask] * np.log(joint[mask] / product[mask]))
+
+    tables = [np.bincount(3 * a[y == c] + b[y == c], minlength=9).reshape(3, 3) / np.sum(y == c) for c in (0, 1)]
+    return information((tables[0] + tables[1]) / 2), (information(tables[0]) + information(tables[1])) / 2
+
+
+def interaction_information(bins, y):
+    """Mean interaction information over all pairs of columns: I(z_k; z_l | y) - I(z_k; z_l), balanced classes.
+
+    Below 0 the columns repeat each other's information about y; above 0 they complement each other.
+
+    Args:
+        bins: Samples × columns integer bins (0 zero, 1 low, 2 high).
+        y: Binary labels.
+
+    Returns:
+        Mean over the column pairs (nats).
+    """
+    values = []
+    for k in range(bins.shape[1]):
+        for l in range(k + 1, bins.shape[1]):
+            marginal, conditional = balanced_pair_information(bins[:, k], bins[:, l], y)
+            values.append(conditional - marginal)
+    return float(np.mean(values))
+
+
+def value_bin_codes(Z):
+    """Zero / low / high bin of every value (the Bins e-value bins), as a dense integer array.
+
+    Args:
+        Z: Samples × columns nonnegative sparse matrix.
+
+    Returns:
+        Samples × columns array of 0 (zero), 1 (at most the column's non-zero median), 2 (above it).
+    """
+    presence, high, _ = value_bins(Z)
+    return presence.toarray().astype(int) + high.toarray().astype(int)
+
+
+def rank_gram(Z, chunk=2000):
+    """Gram matrix (samples × samples) of the columns' ranks scaled to [0, 1], accumulated over column chunks.
+
+    Args:
+        Z: Samples × columns matrix (sparse or dense).
+        chunk: Columns ranked at once.
+
+    Returns:
+        n × n array.
+    """
+    Z = sparse.csc_matrix(Z, dtype=np.float64)
+    gram = np.zeros((Z.shape[0], Z.shape[0]))
+    for start in range(0, Z.shape[1], chunk):
+        ranks = scaled_ranks(Z[:, start:start + chunk].toarray())
+        gram += ranks @ ranks.T
+    return gram
+
+
+def relieff_neighbours(gram, Y, k=10):
+    """Nearest hits and misses of every sample for each label vector, by Euclidean distance on scaled ranks.
+
+    Among equally distant samples the lower index wins (ranks tie, so distances tie).
+
+    Args:
+        gram: Output of rank_gram.
+        Y: Label vectors, batch × samples (or one vector).
+        k: Neighbours of each class (reduced if a class is smaller).
+
+    Returns:
+        One (samples, hits, misses, k used) tuple of index arrays per label vector.
+    """
+    n = len(gram)
+    squared_norm = np.diag(gram)
+    distance = np.round(squared_norm[:, None] + squared_norm[None, :] - 2 * gram, 9)  # rounding keeps ties exact
+    np.fill_diagonal(distance, np.inf)
+    neighbours = []
+    for labels in np.atleast_2d(Y):
+        same = labels[:, None] == labels[None, :]
+        k_used = min(k, np.bincount(labels.astype(int)).min() - 1)
+        hits = np.argsort(np.where(same, distance, np.inf), axis=1, kind="stable")[:, :k_used]
+        misses = np.argsort(np.where(same, np.inf, distance), axis=1, kind="stable")[:, :k_used]
+        neighbours.append((np.repeat(np.arange(n), k_used), hits.ravel(), misses.ravel(), k_used))
+    return neighbours
+
+
+def relieff_chunk(ranks, neighbours):
+    """ReliefF weights of a chunk of columns (scaled ranks) for each label vector's neighbours.
+
+    W_f = (1 / (n k)) sum_i ( sum over the k nearest misses of |r_if - r_jf| - the same over the k nearest hits ).
+
+    Args:
+        ranks: Samples × chunk scaled ranks.
+        neighbours: Output of relieff_neighbours.
+
+    Returns:
+        Weights, batch × chunk.
+    """
+    n = ranks.shape[0]
+    return np.array([(np.abs(ranks[samples] - ranks[misses]).sum(axis=0)
+                      - np.abs(ranks[samples] - ranks[hits]).sum(axis=0)) / (n * k_used)
+                     for samples, hits, misses, k_used in neighbours])
+
+
+def relieff_weights(Z, Y, k=10, chunk=2000):
+    """ReliefF weight of every column for each label vector, on per-column ranks scaled to [0, 1].
+
+    The distances do not depend on the labels, so one distance matrix serves every label vector.
+
+    Args:
+        Z: Samples × columns matrix (sparse or dense).
+        Y: Label vectors, batch × samples (or one vector).
+        k: Neighbours of each class (reduced if a class is smaller).
+        chunk: Columns ranked at once.
+
+    Returns:
+        Weights, batch × columns.
+    """
+    Z = sparse.csc_matrix(Z, dtype=np.float64)
+    neighbours = relieff_neighbours(rank_gram(Z, chunk), Y, k)
+    return np.hstack([relieff_chunk(scaled_ranks(Z[:, start:start + chunk].toarray()), neighbours)
+                      for start in range(0, Z.shape[1], chunk)])
+
+
+def chatterjee_xi_chunk(ranks, Y, rng):
+    """Chatterjee's xi(z -> y) of a chunk of columns for binary label vectors (Chatterjee 2021).
+
+    Samples are sorted by each column with ties broken at random; with binary y,
+    xi = 1 - n S / (2 n1 n0), S the number of label changes between neighbours in that order.
+
+    Args:
+        ranks: Samples × chunk values (ranks; only their order is used).
+        Y: Binary label vectors, batch × samples, all with the same number of cases.
+        rng: Generator for the tie-breaking.
+
+    Returns:
+        xi, batch × chunk.
+    """
+    Y = np.atleast_2d(Y).astype(np.float64)
+    n = Y.shape[1]
+    n1 = Y[0].sum()
+    order = np.argsort(ranks + rng.uniform(0, 1e-9, ranks.shape), axis=0)
+    changes = np.abs(np.diff(Y[:, order], axis=1)).sum(axis=1)
+    return 1 - n * changes / (2 * n1 * (n - n1))
+
+
+def fligner_chunk(ranks, Y):
+    """Fligner-Killeen statistic (centre: group medians) of a chunk of columns for each label vector.
+
+    Equals scipy.stats.fligner(column[y == 0], column[y == 1]) for each column and label vector.
+
+    Args:
+        ranks: Samples × chunk values.
+        Y: Binary label vectors, batch × samples.
+
+    Returns:
+        Statistic, batch × chunk.
+    """
+    Y = np.atleast_2d(Y).astype(bool)
+    n = ranks.shape[0]
+    out = np.empty((len(Y), ranks.shape[1]))
+    for row, cases in enumerate(Y):
+        medians = np.where(cases[:, None], np.median(ranks[cases], axis=0), np.median(ranks[~cases], axis=0))
+        scores = stats.norm.ppf((1 + stats.rankdata(np.abs(ranks - medians), axis=0) / (n + 1)) / 2)
+        mean = scores.mean(axis=0)
+        between = (cases.sum() * (scores[cases].mean(axis=0) - mean) ** 2
+                   + (~cases).sum() * (scores[~cases].mean(axis=0) - mean) ** 2)
+        variance = scores.var(axis=0, ddof=1)
+        out[row] = np.where(variance > 0, between / np.where(variance > 0, variance, 1), 0.)
+    return out
+
+
+def top_factors(gram, n_factors=5):
+    """Leading principal components (samples × n_factors, orthonormal) of the centred scaled-rank columns.
+
+    Args:
+        gram: Output of rank_gram.
+        n_factors: Number of components.
+
+    Returns:
+        n × n_factors array.
+    """
+    n = len(gram)
+    centring = np.eye(n) - 1 / n
+    values, vectors = np.linalg.eigh(centring @ gram @ centring)
+    return vectors[:, np.argsort(values)[::-1][:n_factors]]
+
+
+def factor_adjusted_chunk(ranks, factors, Y):
+    """Squared partial correlation of each column's ranks with y given the principal components (FarmTest idea).
+
+    Args:
+        ranks: Samples × chunk scaled ranks.
+        factors: Output of top_factors.
+        Y: Label vectors, batch × samples.
+
+    Returns:
+        Squared partial correlations, batch × chunk (0 for columns explained by the factors).
+    """
+    labels = np.atleast_2d(Y).astype(np.float64)
+    labels = labels - labels.mean(axis=1, keepdims=True)
+    labels = labels - (labels @ factors) @ factors.T
+    centred = ranks - ranks.mean(axis=0)
+    column_norm = (centred ** 2).sum(axis=0) - ((factors.T @ centred) ** 2).sum(axis=0)
+    label_norm = (labels ** 2).sum(axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        partial = (labels @ centred) ** 2 / (label_norm[:, None] * column_norm[None, :])
+    return np.where(column_norm[None, :] > 1e-12, partial, 0.)
+
+
+def pid_synergy(bins, y):
+    """Mean synergistic information about y over all column pairs (Williams-Beer decomposition, I_min redundancy),
+    with cases and controls weighted 1/2 each.
+
+    Synergy = I(y; a, b) - I(y; a) - I(y; b) + I_min(y; a, b).
+
+    Args:
+        bins: Samples × columns integer bins (0, 1, 2).
+        y: Binary labels.
+
+    Returns:
+        Mean synergy over pairs (nats).
+    """
+    def class_tables(a):
+        """p(value | y = c) for c = 0, 1, values 0..8."""
+        return np.array([np.bincount(a[y == c], minlength=9) / np.sum(y == c) for c in (0, 1)])
+
+    def information(tables):
+        """I(y; value) with p(y) = 1/2: Jensen-Shannon divergence of the two class tables."""
+        mixture = tables.mean(axis=0)
+        return 0.5 * sum(np.sum(xlogy(row, row) - xlogy(row, mixture)) for row in tables)
+
+    def specific(tables):
+        """Specific information I(y = c; value) for c = 0, 1."""
+        mixture = tables.mean(axis=0)
+        return np.array([np.sum(xlogy(row, row) - xlogy(row, mixture)) for row in tables])
+
+    values = []
+    for k in range(bins.shape[1]):
+        for l in range(k + 1, bins.shape[1]):
+            a, b = class_tables(bins[:, k]), class_tables(bins[:, l])
+            joint = class_tables(3 * bins[:, k] + bins[:, l])
+            redundancy = 0.5 * np.minimum(specific(a), specific(b)).sum()
+            values.append(information(joint) - information(a) - information(b) + redundancy)
+    return float(np.mean(values))
+
+
+def unique_signal(ranks, y):
+    """Mean over columns of the squared partial correlation with y given the column's most correlated other column.
+
+    Args:
+        ranks: Samples × columns ranks (Pearson on ranks = Spearman).
+        y: Binary labels.
+
+    Returns:
+        Mean squared partial correlation (0 for a column with an exact duplicate).
+    """
+    if ranks.shape[1] < 2:
+        return np.nan
+    correlation = np.corrcoef(np.column_stack((ranks, y)).T)
+    with_y, among = correlation[:-1, -1], correlation[:-1, :-1].copy()
+    np.fill_diagonal(among, 0)
+    nearest = np.abs(among).argmax(axis=1)
+    r_kj = among[np.arange(len(among)), nearest]
+    r_jy = with_y[nearest]
+    denominator = (1 - r_kj ** 2) * (1 - r_jy ** 2)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        partial = np.where(denominator > 1e-12, (with_y - r_kj * r_jy) ** 2 / denominator, 0.)
+    return float(np.mean(partial))
+
+
+def nonlinear_gcm(ranks, y, seed=42, n_jobs=1):
+    """Mean squared generalised covariance statistic of each column with y given the other columns (Shah & Peters
+    2020), with random-forest regressions (out-of-bag predictions) for both the column and y.
+
+    Args:
+        ranks: Samples × columns (e.g. the Top-10 scaled ranks).
+        y: Binary labels.
+        seed: Forest seed.
+        n_jobs: Forest threads.
+
+    Returns:
+        Mean of T_k^2, T_k = sqrt(n) mean(R) / sd(R), R = product of the two residuals.
+    """
+    from sklearn.ensemble import RandomForestRegressor
+    n, p = ranks.shape
+    statistics = []
+    for k in range(p):
+        others = np.delete(ranks, k, axis=1)
+        residuals = []
+        for target in (ranks[:, k], y.astype(float)):
+            forest = RandomForestRegressor(n_estimators=200, min_samples_leaf=5, oob_score=True,
+                                           random_state=seed, n_jobs=n_jobs).fit(others, target)
+            residuals.append(target - forest.oob_prediction_)
+        product = residuals[0] * residuals[1]
+        statistics.append(n * product.mean() ** 2 / product.var(ddof=1) if product.var() > 0 else 0.)
+    return float(np.mean(statistics))
+
+
+def calibration_slope(y, probability):
+    """Slope of the logistic regression of y on the logit of predicted probabilities (1 = calibrated spread).
+
+    Args:
+        y: Binary labels.
+        probability: Predicted probabilities of label 1.
+
+    Returns:
+        The slope.
+    """
+    p = np.clip(probability, 1e-6, 1 - 1e-6)
+    logit = np.log(p / (1 - p))[:, None]
+    model = LogisticRegression(C=1e6, class_weight="balanced", max_iter=1000).fit(logit, y)
+    return float(model.coef_[0, 0])

@@ -8,10 +8,14 @@ import pandas as pd
 from scipy import sparse, stats
 from sklearn.metrics import roc_auc_score
 
-from evaluation.selection import (held_out_k_auroc, marginal_statistics, representation_gain, set_redundancy,
-                                  set_summaries, storey_pi0)
+from evaluation.selection import (balanced_pair_information, calibration_slope, chatterjee_xi_chunk,
+                                  factor_adjusted_chunk, fligner_chunk, held_out_k_auroc, interaction_information,
+                                  marginal_statistics, nonlinear_gcm, pid_synergy, rank_gram, relieff_weights,
+                                  representation_gain, set_redundancy, set_summaries, storey_pi0, top_factors,
+                                  unique_signal)
 from methods.correction import by
-from methods.selection import correlation_filter, flat, greedy_correlation_filter, rank_features
+from methods.selection import (azadkia_chatterjee, correlation_filter, flat, foci, greedy_correlation_filter,
+                               rank_features)
 
 
 class SelectionTests(unittest.TestCase):
@@ -193,6 +197,14 @@ class RepresentationGainTests(unittest.TestCase):
         self.assertAlmostEqual(result["represented"], rep_rows[0] - np.mean(rep_rows[1:]))
         self.assertAlmostEqual(result["represented_null_sd"], np.std(rep_rows[1:], ddof=1))
         self.assertEqual(result["n_raw"], 9)
+        # Cluster weighting: each cluster's column against the mean of its members, averaged over clusters
+        result = representation_gain(own, represented, column_of, members, per_cluster=True)
+        clusters = [0, 2, 3]
+        own_rows = [np.mean([np.mean(own[r, column_of == k]) for k in clusters]) for r in range(6)]
+        rep_rows = [np.mean([represented[r, k] for k in clusters]) for r in range(6)]
+        self.assertAlmostEqual(result["own"], own_rows[0] - np.mean(own_rows[1:]))
+        self.assertAlmostEqual(result["represented"], rep_rows[0] - np.mean(rep_rows[1:]))
+        self.assertEqual(result["n_clusters"], 3)
 
     def test_ks_can_be_skipped(self):
         Z, y = toy_counts(np.random.default_rng(3))
@@ -202,6 +214,178 @@ class RepresentationGainTests(unittest.TestCase):
         self.assertNotIn("ks", short)
         self.assertNotIn("ks", p)
         np.testing.assert_allclose(short["auroc"], full["auroc"])
+
+
+
+def brute_information(pairs):
+    """Mutual information (nats) of equally weighted (a, b) pairs, by explicit counting."""
+    from collections import Counter
+    joint, left, right = Counter(pairs), Counter(a for a, _ in pairs), Counter(b for _, b in pairs)
+    n = len(pairs)
+    return sum(c / n * np.log((c / n) / (left[a] / n * right[b] / n)) for (a, b), c in joint.items())
+
+
+class InteractionInformationTests(unittest.TestCase):
+    def setUp(self):
+        rng = np.random.default_rng(10)
+        self.y = np.repeat([0, 1], [30, 50])
+        self.bins = rng.integers(0, 3, (80, 4))
+        self.bins[:, 1] = np.where(rng.random(80) < .7, self.bins[:, 0], self.bins[:, 1])  # depends on column 0
+
+    def test_balanced_information_by_counting(self):
+        a, b, y = self.bins[:, 0], self.bins[:, 1], self.y
+        conditional = np.mean([brute_information(list(zip(a[y == c], b[y == c]))) for c in (0, 1)])
+        # Balanced mixture: weight each sample 1 / (2 n_c); with n_0 = 30, n_1 = 50, replicate 5 and 3 times
+        pairs = [pair for c, times in ((0, 5), (1, 3)) for pair in zip(a[y == c], b[y == c]) for _ in range(times)]
+        marginal, conditional_fast = balanced_pair_information(a, b, y)
+        self.assertAlmostEqual(marginal, brute_information(pairs))
+        self.assertAlmostEqual(conditional_fast, conditional)
+
+    def test_duplicate_column_gives_minus_the_information(self):
+        a, y = self.bins[:, 0], self.y
+        weighted = [(value, c) for c, times in ((0, 5), (1, 3)) for value in a[y == c] for _ in range(times)]
+        self.assertAlmostEqual(interaction_information(np.column_stack((a, a)), y), -brute_information(weighted))
+
+
+class ReliefFTests(unittest.TestCase):
+    def test_matches_neighbour_loop(self):
+        rng = np.random.default_rng(11)
+        X = rng.random((14, 5))
+        X[:, 0] += .5 * (np.arange(14) < 6)
+        y = (np.arange(14) < 6).astype(int)
+        weights = relieff_weights(X, np.vstack((y, y[::-1])), k=2, chunk=2)
+        ranks = (stats.rankdata(X, axis=0) - 1) / 13
+        for row, labels in enumerate((y, y[::-1])):
+            expected = np.zeros(5)
+            for i in range(14):
+                distance = np.round(((ranks - ranks[i]) ** 2).sum(axis=1), 9)  # ties: lower index first
+                distance[i] = np.inf
+                order = np.argsort(distance, kind="stable")
+                hits = [j for j in order if labels[j] == labels[i] and j != i][:2]
+                misses = [j for j in order if labels[j] != labels[i]][:2]
+                expected += (np.abs(ranks[i] - ranks[misses]).sum(axis=0) - np.abs(ranks[i] - ranks[hits]).sum(axis=0))
+            np.testing.assert_allclose(weights[row], expected / (14 * 2), atol=1e-12)
+
+
+def brute_azadkia_chatterjee(y, z, X=None):
+    """T_n by explicit loops over samples (no ties in the predictors)."""
+    n = len(y)
+    R = np.array([np.sum(y <= value) for value in y])
+    L = np.array([np.sum(y >= value) for value in y])
+    def neighbour(points, i):
+        distance = np.sqrt(((points - points[i]) ** 2).sum(axis=1))
+        distance[i] = np.inf
+        return int(np.argmin(distance))
+    z = z.reshape(n, -1)
+    if X is None:
+        M = [neighbour(z, i) for i in range(n)]
+        return sum(n * min(R[i], R[M[i]]) - L[i] ** 2 for i in range(n)) / sum(L * (n - L))
+    both = np.column_stack((X, z))
+    N = [neighbour(X, i) for i in range(n)]
+    M = [neighbour(both, i) for i in range(n)]
+    return (sum(min(R[i], R[M[i]]) - min(R[i], R[N[i]]) for i in range(n))
+            / sum(R[i] - min(R[i], R[N[i]]) for i in range(n)))
+
+
+class FociTests(unittest.TestCase):
+    def test_coefficient_matches_loop(self):
+        rng = np.random.default_rng(12)
+        X, z = rng.random((40, 2)), rng.random(40)
+        y = (X[:, 0] + z + .3 * rng.random(40) > 1).astype(int)
+        self.assertAlmostEqual(azadkia_chatterjee(y, z), brute_azadkia_chatterjee(y, z))
+        self.assertAlmostEqual(azadkia_chatterjee(y, z, X), brute_azadkia_chatterjee(y, z, X))
+
+    def test_picks_signals_and_skips_a_duplicate(self):
+        rng = np.random.default_rng(13)
+        n = 400
+        signal_a, signal_b = rng.normal(size=n), rng.normal(size=n)
+        y = (signal_a + signal_b + .3 * rng.normal(size=n) > 0).astype(int)
+        Z = np.column_stack((signal_a, signal_a, signal_b, rng.normal(size=(n, 5))))  # column 1 duplicates column 0
+        chosen = list(foci(Z, y))
+        self.assertTrue({0, 1} & set(chosen[:2]) and 2 in chosen[:2])
+        self.assertFalse({0, 1} <= set(chosen))
+
+
+
+class EnrichedMetricTests(unittest.TestCase):
+    def setUp(self):
+        rng = np.random.default_rng(20)
+        self.n = 60
+        self.y = np.repeat([0, 1], [25, 35])
+        self.X = rng.random((self.n, 6)) + .4 * self.y[:, None] * (np.arange(6) < 2)  # no ties
+
+    def test_xi_matches_chatterjee_formula(self):
+        Y = np.vstack((self.y, self.y[::-1]))
+        xi = chatterjee_xi_chunk(self.X, Y, np.random.default_rng(0))
+        n = self.n
+        for row, labels in enumerate(Y):
+            for column in range(6):
+                y_sorted = labels[np.argsort(self.X[:, column])]
+                r = np.array([np.sum(y_sorted <= value) for value in y_sorted])
+                l = np.array([np.sum(y_sorted >= value) for value in y_sorted])
+                expected = 1 - n * np.abs(np.diff(r)).sum() / (2 * np.sum(l * (n - l)))
+                self.assertAlmostEqual(xi[row, column], expected)
+
+    def test_fligner_matches_scipy(self):
+        ranks = (stats.rankdata(np.round(self.X, 1), axis=0) - 1) / (self.n - 1)  # with ties
+        statistic = fligner_chunk(ranks, self.y)
+        for column in range(6):
+            expected = stats.fligner(ranks[self.y == 0, column], ranks[self.y == 1, column]).statistic
+            self.assertAlmostEqual(statistic[0, column], expected)
+
+    def test_signed_auroc(self):
+        effects, _ = marginal_statistics(sparse.csc_matrix(self.X), workers=1)(self.y, ks=False)
+        for column in range(6):
+            auc = roc_auc_score(self.y, self.X[:, column])
+            self.assertAlmostEqual(effects["auroc_signed"][0, column], auc - .5)
+
+    def test_factor_adjustment_matches_residuals(self):
+        ranks = (stats.rankdata(self.X, axis=0) - 1) / (self.n - 1)
+        factors = top_factors(rank_gram(self.X), 2)
+        partial = factor_adjusted_chunk(ranks, factors, self.y)
+        design = np.column_stack((np.ones(self.n), factors))
+        residual = lambda v: v - design @ np.linalg.lstsq(design, v, rcond=None)[0]
+        for column in range(6):
+            expected = np.corrcoef(residual(ranks[:, column]), residual(self.y.astype(float)))[0, 1] ** 2
+            self.assertAlmostEqual(partial[0, column], expected)
+
+    def test_synergy_xor_and_duplicate(self):
+        a = np.tile([0, 0, 1, 1], 25)
+        b = np.tile([0, 1, 0, 1], 25)
+        self.assertAlmostEqual(pid_synergy(np.column_stack((a, b)), a ^ b), np.log(2))
+        informative = np.repeat([0, 1, 2, 2], 25)
+        y = (np.arange(100) >= 50).astype(int)
+        self.assertAlmostEqual(pid_synergy(np.column_stack((informative, informative)), y), 0)
+
+    def test_unique_signal_matches_residuals(self):
+        ranks = stats.rankdata(self.X, axis=0)
+        value = unique_signal(ranks, self.y)
+        correlation = np.corrcoef(ranks.T)
+        np.fill_diagonal(correlation, 0)
+        expected = []
+        for column in range(6):
+            nearest = np.abs(correlation[column]).argmax()
+            design = np.column_stack((np.ones(self.n), ranks[:, nearest]))
+            residual = lambda v: v - design @ np.linalg.lstsq(design, v, rcond=None)[0]
+            expected.append(np.corrcoef(residual(ranks[:, column]), residual(self.y.astype(float)))[0, 1] ** 2)
+        self.assertAlmostEqual(value, np.mean(expected))
+
+    def test_gcm_separates_conditional_dependence(self):
+        rng = np.random.default_rng(21)
+        n = 400
+        columns = rng.normal(size=(n, 3))
+        columns[:, 1] += columns[:, 0]  # correlated columns
+        null = nonlinear_gcm(columns, rng.integers(0, 2, n))  # y independent of every column: T^2 about 1
+        y = (columns[:, 2] + .3 * rng.normal(size=n) > 0).astype(int)  # column 2 matters given the others
+        dependent = nonlinear_gcm(columns, y)
+        self.assertLess(null, 4)
+        self.assertGreater(dependent, 10)
+
+    def test_calibration_slope_near_one(self):
+        rng = np.random.default_rng(22)
+        logit = rng.normal(0, 2, 20000)
+        y = (rng.random(20000) < 1 / (1 + np.exp(-logit))).astype(int)
+        self.assertAlmostEqual(calibration_slope(y, 1 / (1 + np.exp(-logit))), 1, delta=.05)
 
 
 if __name__ == "__main__":

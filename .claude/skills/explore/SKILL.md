@@ -24,7 +24,8 @@ Rank them by promise, say which you would try first, and stop. No code until the
 ## 2. Quick looks
 - One cheap look per chosen direction, all on the same small data (1–2 cohorts or one
   bacterium) and the same few metrics, so they compare side by side.
-- Minutes each, in the scratchpad. Ask before anything that takes about 30 minutes or more.
+- Minutes each, code in the scratchpad, tables and figures in `outputs/<stage>/looks/<date>_<topic>/`. Ask before
+  anything that takes about 30 minutes or more.
 - No pre-specified decision rules, significance tests or pilots per hypothesis. A direction
   that fails or crashes is reported as such, not debugged at length.
 

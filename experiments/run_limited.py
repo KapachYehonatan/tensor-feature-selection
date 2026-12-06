@@ -6,7 +6,7 @@ threads: EXPERIMENT.workers of the module, or --workers N if given.
 
 Usage (long jobs):
     setsid nohup .venv/bin/python -m experiments.run_limited experiments.main_comparison > /dev/null 2>&1 < /dev/null &
-The log is outputs/<experiment>/logs/<start time>.log.
+The log is <the experiment's output folder>/logs/<start time>.log.
 """
 from datetime import datetime
 from importlib import import_module
@@ -38,7 +38,7 @@ def main():
     """Launch `python -m <module> [arguments]` under systemd-run and wait for it."""
     module, arguments = sys.argv[1], sys.argv[2:]
     workers = thread_count(module, arguments)
-    logs = PROJECT / "outputs" / module.removeprefix("experiments.") / "logs"
+    logs = import_module(module).EXPERIMENT.folder / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     log = logs / f"{datetime.now():%Y-%m-%d_%H%M%S}.log"
     command = ["systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=200G", "-p", "MemorySwapMax=0",
