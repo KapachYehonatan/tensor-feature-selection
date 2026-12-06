@@ -14,7 +14,17 @@ description: Derive, explain or justify a mathematical statement in the tensor_f
 Give the argument a colleague would accept: every object defined, every step checkable, no
 padding. An intuitive argument is enough unless the user asks for a full proof.
 
-## Format
+## First: answer only what was asked
+Decide which of these the question is, and stop there:
+- **What is X exactly?** ("derive the metric exactly", "write down", "define", "how is it computed"):
+  give the formula as the code computes it, then one line per symbol saying what it is, and at most
+  two lines on what the quantity means. Nothing else: no model, no expectation, no check.
+- **Why does X hold / what does X equal under some model?** Use the full format below.
+
+Keep to the symbols the question needs, in the notation already in use. If a deeper result would
+help, offer it in one line instead of giving it.
+
+## Format (only for a claim to derive or justify)
 1. **Statement:** the claim in one line, in LaTeX, in the notation of
    `docs/stages/notation.md`.
 2. **Assumptions:** what must hold (null model, independence, ties, sizes), one line each.
@@ -30,6 +40,7 @@ If the result will be used in the thesis, offer to add it to the relevant stage 
 
 ## Rules
 - Prefer one clean identity over a page of algebra.
+- Introduce as few new symbols as possible; every new symbol must be needed for the answer.
 - If an assumption fails in our data (ties, dependence, sparsity), say what changes.
 - Display equations `$$...$$` go on their own lines with blank lines around them, outside
   lists. Use only simple commands (`\frac`, `\sum`, `\hat`, `\left( \right)`, `\mathrm`).
