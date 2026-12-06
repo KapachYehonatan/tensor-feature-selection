@@ -15,7 +15,7 @@ decisions are inferred and should be corrected where wrong.
   Bacteria collapse, Gene collapse, Bernoulli-join, Bernoulli-join - bacteria, Block
   co-clustering, Ward ρ² - bacteria and PC1 ρ² - bacteria (one partition per merge-level rule:
   fixed 0.5, fitted-fixed, adaptive, adaptive-floor), Random control. Aggregations kept: mean and
-  medoid (E10 decision).
+  medoid (E10 decision); **mean is the default** from 2026-12-06 (E14).
 - **Stage 1 metrics:** redundancy reduction (RR, from λ), fidelity, compression, genus
   purity, GO lift with its GO coverage (revised 2026-12-01: simGIC on propagated BP + MF terms,
   feature weighting). RR and fidelity are threshold-free and compare across cohorts.
@@ -24,7 +24,9 @@ decisions are inferred and should be corrected where wrong.
   (Top-K and discovery NNR); Ward and PC1 merge costs grow with cluster size (2026-12-01). E11 (size-consistent
   merging) was stopped: at the fitted-fixed level a size-consistent criterion collapses most of a large bacterium.
   E11b: average linkage at the fixed level r = 0.7 beats Ward and PC1 fitted-fixed on Top-50 NNR (median −0.20,
-  14/14 cohorts) with fidelity and AUROC kept. Adoption is pending.
+  14/14 cohorts) with fidelity and AUROC kept. Adopted as the default on 2026-12-03; the focus moves to stages 2–3.
+  E14: with the mean, a cluster's column is 37–130% more strongly associated with y than its raw features (medoid
+  6–77%); the mean is the default aggregation from 2026-12-06.
 
 The rest of this section describes the pre-refactor comparison (E1–E4):
 - **Data:** 16 cMD/ASAP cohorts, binary disease-vs-control. Features are (bacterium, gene)
@@ -941,7 +943,8 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
 - Not shown: whether the less redundant discoveries are more often true (no ground truth); redundancy between
   bacteria; whether r = 0.7 is the best level (the curves show a monotone trade-off, not an optimum); the cohorts
   were seen in E9.
-- Decision: (pending, user)
+- Decision (user, 2026-12-03): Average ρ² - bacteria at r = 0.7 is the default stage 1 procedure. The other procedures
+  stay in the comparisons.
 
 ## 2026-12-02 E12: shortlist of methods, best AUROC over K, one NNR figure  [engineering]
 - Decisions (user, 2026-12-02):
@@ -987,6 +990,191 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   - GO lift (medoid, mean over cohorts): 1.51 for Average against 1.77 for Ward.
 - Code: `experiments/method_shortlist.py` copies the six methods' rows of the E11b tables and draws the figures, with
   no fitting (30 s). 47 tests pass.
+
+## 2026-12-02 Why is GO lift lower for average linkage than for Ward?  [exploratory]
+- Gap (E11b, medoid): average r = 0.7 has GO lift 1.37–1.66 against 1.58–1.99 for Ward fitted-fixed, lower in all 16
+  cohorts, with lower GO coverage (0.71–0.95 against 0.90–0.98).
+- Looks on JoS_2022 and QinJ_2012, full data, cached partitions, go_lift sampling (`go_lift_gap.py`, scratchpad;
+  tables `outputs/scratch/go_lift_gap/`). The recomputed overall lifts equal the logged ones.
+  - **Size dilution (look 1):** keep, it explains most of the gap. At equal cluster size, average linkage's clusters
+    are as coherent as Ward's or more:
+    - 6–20 members: 2.48 against 1.59 (JoS), 3.78 against 2.51 (QinJ);
+    - 21–100 members: 1.90 against 1.36, 2.74 against 1.45.
+
+    But 57% (JoS) and 70% (QinJ) of its scored features lie in clusters of more than 1,000 features, whose lift is
+    1.01–1.04. A random pair of genes from one bacterium scores 1.08, so these clusters are functionally random
+    within their bacterium. Ward has almost no feature in such clusters (0–0.4%).
+  - **Merges join unrelated blocks (look 2):** keep, this is the mechanism. Within an average-linkage cluster, pairs
+    that Ward also puts together score 3.2–3.9; pairs in different Ward clusters score 1.14–1.17, close to random
+    within the bacterium. In the clusters above 1,000 features, 94–97% of the pairs span different Ward clusters
+    (lift 1.01–1.04). Reading (conjecture): average linkage merges Ward's functional blocks along the bacterium's
+    shared abundance factor.
+  - **Coverage (look 3):** keep as a minor part, about a third of the gap. On the features both partitions score
+    (92% of Ward's), the gap is 1.67 against 1.48 (JoS) and 1.89 against 1.67 (QinJ). The 23k / 31k features
+    only Ward scores (left unscored by average linkage at r = 0.7) have lift 2.9–3.1.
+- Biggest caveat: two cohorts, and only GO similarity as the measure of function.
+- **Where the selected features come from** (all 16 cohorts, full data, cached partitions; `selected_cluster_sizes.py`,
+  scratchpad; table `outputs/scratch/selected_cluster_sizes/`; the recomputed discovery counts equal E11b and E9).
+  Keep: the GO-lift gap barely reaches the pipeline output.
+  - **Clusters above 1,000 features:** 75–208 per cohort, 0.1–0.2% of the tested columns. They give 0 of the Top-50 in
+    11 of 16 cohorts, at most 8 of 50 (QinN_2014), and at most 2% of the discoveries.
+  - **Average linkage's selected features are mostly singletons** (median 54% of the Top-50, 61% of the
+    discoveries) and clusters of 2–20 (42%, 36%). Its tested family is 54–88% singletons (Ward: 3–27%).
+  - **Ward's selected features** come from clusters of 2–20 (median 84% of the Top-50, 81% of the discoveries) and of
+    21–1,000 (11%, 17%), almost never from singletons.
+  - Reading (derived here): a singleton of average linkage has ρ² < 0.49 with every other singleton of its bacterium,
+    and mean ρ² < 0.49 with every cluster. This lowers the Top-50 NNR by construction.
+  - **MetaCardis_2020_a (discoveries 37,138 against 8,635):** average linkage tests 3.7 times more columns (88%
+    singletons) at a similar discovered share (22% against 19%). Both sets of discoveries represent 25% of the raw
+    features. Across the cohorts with many discoveries, both partitions cover similar shares of the raw features
+    (for example QinN 0.36 against 0.37, JieZ 0.14 against 0.15).
+  - **Base rate** (2026-12-03, same table, no refit): the shares above follow the composition of the tested family.
+    Per tested column the selection rate rises with cluster size in both partitions (pooled observed / expected
+    counts over 16 cohorts, Top-50 / discoveries):
+
+    | Cluster size | Average | Ward |
+    |---|---|---|
+    | 1 | 0.8 / 0.9 | 0.3 / 0.2 |
+    | 2–20 | 1.4 / 1.2 | 0.9 / 1.0 |
+    | 21–1,000 | 1.8 / 1.4 | 3.7 / 1.9 |
+    | > 1,000 | 13 / 2.6 (14 Top-50 picks against 1.1 expected, from 5 cohorts) | none tested |
+
+    Reading: "small clusters are picked" is composition; singletons are the least productive tests. Why the rate
+    rises with size (test power and prevalence, bacterium, a shared-factor signal, or masking inside large clusters)
+    is not looked at yet.
+
+## 2026-12-03 Stage 2 design: three groups of selection criteria  [decision]
+- Decisions (user, 2026-12-03): stages 2 and 3 are designed together. Selection criteria fall into three groups:
+  marginal dependence, conditional dependence given other features, and prediction quality. Group 1 comes first.
+- Requirements for their evaluation metrics: no multiple-testing correction (discoveries favour small feature sets),
+  computed over the whole feature set of each clustering method, and comparable across cohorts. Definitions:
+  `docs/stages/2_selection.md`.
+
+## 2026-12-03 E13: marginal effect statistics and their feature-set summaries  [experiment]
+- Question: which marginal effect statistics carry information beyond the AUROC effect, and how do the feature-set
+  summaries (signal density, concentration, non-null share) describe the 6 shortlisted methods and the 16 cohorts?
+- Spec (`experiments/marginal_summaries.py`; definitions in `docs/stages/2_selection.md`):
+  - Changed: the per-feature statistic, six levels: AUROC effect (baseline, equivalent to today's Mann-Whitney
+    evidence), presence effect, abundance-when-present effect, balanced information (zero / low / high bins), KS
+    distance, upper-tail effect.
+  - Fixed: full data, prevalence filter, medoid aggregation; the E12 shortlist (Identity, Bacteria collapse, Gene
+    collapse, Bernoulli-join - bacteria, Ward ρ² fitted-fixed, Average ρ² r = 0.7) from cached partitions.
+    B = 20 label permutations (seed 42), the same for every method and statistic, plus one more permutation used
+    as fake real labels (null check).
+  - Metrics per cohort × method × statistic: signal density Δ with its null SD, concentration C(q) at q = 0.1%, 1%,
+    10%, non-null share 1 − π̂0. Secondary: per-feature Spearman agreement between statistics (median over
+    cohorts, Average method); the null check's density in null-SD units.
+  - Decision rule (which statistics to keep), in the order above: keep a statistic if (a) the null check is within
+    ±2 null SD in ≥ 15 of 16 cohorts (Average method), and (b) its median Spearman agreement with every statistic
+    already kept is < 0.8. Comparisons of methods and cohorts are descriptive, without tests.
+  - Sanity check: KarlssonFH_2013 and YeZ_2018 (no discoveries under any method, E9) should have the lowest AUROC
+    density (Average method); reported either way.
+  - Assumptions: permutation centring removes each statistic's null bias at its own n (only approximately under the
+    alternative, for the non-linear KS and information); medoid columns are raw features; 20 permutations suffice
+    for means over thousands of columns.
+  - Runtime: unknown; pilot on JoS_2022 and QinJ_2012 first.
+- Pre-checks: 52 tests pass (new: every statistic and p-value against scipy on toy data, label batches against single
+  calls, summaries by hand).
+- Pilot (2026-12-03, JoS_2022 and QinJ_2012, 2 processes): 13–138 s per method and cohort, about 9 min in all. The
+  column counts of all 12 feature sets equal E11b's `tested_features`. Null check within ±2 null SD in 71 of 72 rows
+  (QinJ Bacteria collapse, upper tail: −2.5). Found: the KS non-null share is 0 everywhere, because the asymptotic KS
+  p-value is very conservative for columns with many zeros (p > 0.5 for almost all columns, so π̂0 is capped at 1).
+  Not a bug (the formula matches scipy); the KS non-null share is uninformative, while its density and concentration
+  are permutation-centred and unaffected. No change to the spec.
+- Full run: launched 2026-12-03 16:59 by the user's go-ahead, before the pilot report (log
+  `outputs/marginal_summaries/logs/2026-12-03_165905.log`), about 18 min.
+- Figure change (2026-12-04, user request, descriptive only): the per-cohort density figure was hard to read and is
+  replaced by `effect_distributions.png`, the share of features with effect ≥ t per method, all cohorts weighted
+  equally, real and permuted labels. It needed the per-feature distributions, so E13 was rerun with histograms of
+  every statistic (`tables/effect_histograms.csv.gz`; 40 log bins per decade; the permuted histogram is the mean
+  over the 20 permutations). The rerun reproduced `set_summaries.csv` exactly.
+
+## 2026-12-06 Does clustering make stronger features?  [exploratory]
+- Question (user): in E13 the three baselines have the fattest effect tails. Is the evaluation faulty, or does the
+  clustering not strengthen the features?
+- Reading of E13: every E13 method uses medoid aggregation, so each column is one raw feature and the clustering
+  only chooses which raw columns remain. A per-column distribution over a whole feature set also counts redundant
+  copies of strong features, so removing copies thins its tail by construction. It measures the strength of a
+  typical column, not whether clustering strengthens features. Known: a label-free transformation cannot add
+  information about y to the feature set as a whole (data processing inequality); it can only concentrate it into
+  fewer, stronger columns.
+- Look (`representation_gain.py`, scratchpad; `outputs/scratch/representation_gain/`): JoS_2022 and QinJ_2012, full
+  data, Average r = 0.7. For every raw feature in a cluster of ≥ 2, the excess effect (real minus one label
+  permutation, each raw feature counted once) of the feature itself, of its cluster's medoid and of its cluster's
+  mean:
+
+  | Cluster size | AUROC effect, own / medoid / mean (JoS) | (QinJ) | Balanced information (JoS) | (QinJ) |
+  |---|---|---|---|---|
+  | 2–20 | 0.00093 / 0.00096 / 0.00121 | 0.00036 / 0.00036 / 0.00051 | 0.0026 / 0.0027 / 0.0031 | 0.0013 / 0.0012 / 0.0016 |
+  | 21–1,000 | 0.00088 / 0.00099 / 0.00121 | 0.00065 / 0.00072 / 0.00123 | 0.0025 / 0.0026 / 0.0038 | 0.0020 / 0.0023 / 0.0030 |
+  | > 1,000 | 0.00196 / 0.00228 / 0.00221 | 0.00097 / 0.00107 / 0.00151 | 0.0049 / 0.0062 / 0.0031 | 0.0026 / 0.0029 / 0.0031 |
+
+  - Medoid: about equal to the members (+0–16%). Keep as the explanation of the E13 picture.
+  - Mean: the AUROC effect rises by 30–90% over the members in clusters of 2–1,000, and the information by 15–50%.
+    In clusters above 1,000 the gain is smaller (AUROC +13% JoS, +56% QinJ) and the JoS information falls (0.0049
+    to 0.0031). These clusters join unrelated functional blocks (GO-lift entry above), and their mean is dense, so
+    presence differences disappear. Needs an experiment.
+- Biggest caveat: two cohorts and one permutation as the null reference.
+- Reading: the evaluation is not wrong, but it answers another question; the clustering does strengthen features
+  when the aggregation averages.
+
+## 2026-12-06 E14: representation gain, medoid against mean  [experiment]
+- Question: for each clustering method, is the column that represents a raw feature more strongly associated with y
+  than the raw feature itself, and is the mean a stronger representative than the medoid?
+- Spec (`experiments/representation_gain.py`; approved 2026-12-06):
+  - Changed: the aggregation, medoid against mean (of raw values), for Bacteria collapse, Gene collapse,
+    Bernoulli-join - bacteria, Ward ρ² fitted-fixed and Average ρ² r = 0.7. The raw features (Identity) are the
+    reference.
+  - Fixed: full data, prevalence filter, cached partitions, the E13 statistics code, the 20 E13 label permutations.
+  - Metric (`evaluation/selection.py: representation_gain`): over the raw features J in clusters of ≥ 2 members, each
+    counted once, the excess over the permutations of the mean effect of the features themselves (Δ_own) and of
+    their representing columns (Δ_rep); gain D = Δ_rep − Δ_own; relative gain Δ_rep / Δ_own − 1, only where Δ_own
+    is above 2 null SD.
+  - Primary: per-cohort D of the AUROC effect. Secondary: D of the balanced information; D by cluster size (2–20,
+    21–1,000, > 1,000); the E13 per-column summaries of both aggregations.
+  - Decision rule, per method on the 14 cohorts other than JoS_2022 and QinJ_2012 (which motivated the question;
+    reported only), two-sided Wilcoxon signed-rank, Holm over the 5 methods: the mean strengthens if D_mean > 0
+    with p < 0.05 and median relative gain ≥ +10%; the mean beats the medoid if D_mean − D_medoid > 0 with p < 0.05
+    and median (Δ_rep,mean − Δ_rep,medoid) / Δ_own ≥ +10%. Otherwise no clear gain.
+  - Assumptions: rank- and bin-based statistics compare fairly between raw and cluster features; centring on the
+    same permutations removes their different noise floors; the mean of raw relative abundances weights members by
+    abundance; cohorts are independent units; the 14 cohorts were seen in E9 and E13.
+  - Runtime: about 10–15 min (two statistics, no KS); check on JoS_2022 first (Average numbers close to the
+    2026-12-06 look, which used one permutation), then the full run.
+- Pre-checks: 54 tests pass (new: the gain against a feature loop; KS can be skipped without changing the others).
+  JoS_2022 check (151 s): raw-feature counts per size bin equal the look; AUROC excess within one null SD of it.
+- Ran: 2026-12-06, 16 cohorts, 19 min (log `outputs/representation_gain/logs/2026-12-06_114041.log`), no deviation.
+- Result (`outputs/representation_gain/tables/decision.csv`; 14 decision cohorts, 12 with own excess above 2 null SD;
+  AUROC effect, raw features in clusters of ≥ 2):
+
+  | Method | Median relative gain, mean | Wilcoxon p (Holm) | Medoid | Mean − medoid (Holm p) | Verdict |
+  |---|---|---|---|---|---|
+  | Average ρ² r = 0.7 | +0.67 | 0.0006 | +0.11 | +0.57 (0.0010) | strengthens; beats medoid |
+  | Ward ρ² fitted-fixed | +0.41 | 0.0006 | +0.06 | +0.36 (0.0006) | strengthens; beats medoid |
+  | Bernoulli-join - bacteria | +0.98 | 0.0024 | +0.24 | +0.71 (0.0026) | strengthens; beats medoid |
+  | Gene collapse | +0.37 | 0.0007 | +0.09 | +0.28 (0.0026) | strengthens; beats medoid |
+  | Bacteria collapse | +1.30 | 0.0024 | +0.77 | +0.65 (0.0067) | strengthens; beats medoid |
+
+  - The gain is positive in 13–14 of 14 cohorts for every method. The medoid also gains a little (+6% to +24%,
+    Bacteria collapse +77%): the central member is stronger than the average member.
+  - Balanced information (secondary): mean gains +0.31 to +0.91, except Gene collapse (+0.06, positive in 8 of 14).
+  - By size (secondary, AUROC, mean): Average +0.55 (2–20), +0.96 (21–1,000), +0.67 (> 1,000); Ward +0.58, +0.28,
+    −0.04 (> 1,000: 3 cohorts with signal). Information in Average's > 1,000 clusters: +0.44, so the JoS loss (−0.18)
+    was not typical. Gene collapse information in 21–1,000 clusters: −0.13.
+  - Development cohorts: QinJ agrees (Average +0.60 mean against +0.12 medoid); JoS does not (+0.13 against +0.14;
+    information −0.18 against +0.18).
+  - Per-column summaries of the sets (secondary, medians over cohorts): the mean raises the AUROC density for every
+    method (Ward 0.00104 to 0.00172, Average 0.00103 to 0.00110, Bacteria collapse 0.00162 to 0.00252) and leaves
+    concentration and the non-null share nearly unchanged.
+- Answer: yes. With the mean, the column that stands for a raw feature is clearly more strongly associated with y
+  than the feature itself, for every method, and clearly more than with the medoid. With the medoid it is only a
+  little stronger.
+- What this does not show: that the feature set holds more information (it cannot) or predicts better (E10 pilot
+  inconclusive); that tests on mean columns stay valid or gain power (FDR needs the simulator); the gain is against
+  the average member, not the best one; raw features in large clusters dominate the average.
+- Decision (user, 2026-12-06): the mean is the default aggregation from now on. `Method` already defaults to
+  `mean`; experiments up to E14 pin `medoid` explicitly and are left unchanged, so their logged tables stay
+  reproducible.
 
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.

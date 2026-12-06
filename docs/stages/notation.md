@@ -34,6 +34,17 @@
   (adaptive and fitted-fixed rules); $\alpha$ is the share of features allowed a chance partner above
   the level. These are scalars, unlike the rank vectors $r_j$ of stage 1.
 
+## Feature-outcome dependence (stage 2)
+- $n_1$, $n_0$: the numbers of cases ($y_i = 1$) and controls.
+- $F_{k1}$, $F_{k0}$: the distribution of $z_k$ among cases and among controls; hats mark their empirical
+  versions. A statistic that depends only on $(F_{k1}, F_{k0})$ does not depend on the share of cases.
+- $\pi_{k1}$, $\pi_{k0}$: the prevalence of $z_k$ (share with $z_k > 0$) among cases and among controls.
+- $s_k$: a per-feature effect statistic of $z_k$ against $y$; $s_k^{(b)}$ is the same on the $b$-th label
+  permutation, $b = 1, \dots, B$.
+- Feature set: the $m$ columns $z_1, \dots, z_m$ one clustering method produces in one cohort.
+- $\Delta$, $C(q)$, $1 - \hat\pi_0$: signal density, concentration and non-null share of a feature set
+  (`docs/stages/2_selection.md`).
+
 ## Fitting rule
 Stages 1 and 2 never use $y$, except where a stage doc says so. Everything is fitted on the
 training rows of a fold, or on all samples in the full-data scope.

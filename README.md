@@ -10,7 +10,7 @@ Methods should generalize beyond these datasets.
 | Stage | Question | Code | Current options |
 |---|---|---|---|
 | 0. Preprocessing | Which features are observed often enough? | `methods/preprocessing.py` | prevalence filter |
-| 1. Clustering | How do we reduce the dimension, and how is a cluster turned into one feature? | `methods/clustering/` | partitions: `Identity`, `AxisCollapse`, `BernoulliJoin`, `BacteriumJoin`, `BlockCoClustering`, `SquaredWard`, `LatentComponentJoin`, `RandomControl`; aggregations: `mean`, `detected_fraction`, `medoid` |
+| 1. Clustering | How do we reduce the dimension, and how is a cluster turned into one feature? | `methods/clustering/` | partitions: `Identity`, `AxisCollapse`, `BernoulliJoin`, `BacteriumJoin`, `BlockCoClustering`, `SquaredWard`, `LatentComponentJoin`, `RandomControl`; aggregations: `mean` (default, E14), `detected_fraction`, `medoid` |
 | 2. Selection | In what order, and which features, do we select? | `methods/selection.py` | `flat`, `correlation_filter` |
 | 3. Test | What is the evidence of association with the target? | `methods/statistical_tests.py` | `mann_whitney` (p), `bins_evalue` (e) |
 | 4. MMC | Which features are discoveries under multiple testing? | `methods/correction.py` | `by`, `ebh` |

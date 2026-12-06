@@ -3,6 +3,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.ticker
 from matplotlib.lines import Line2D
 from matplotlib.colors import to_rgba
 from matplotlib.patches import Ellipse
@@ -654,3 +655,148 @@ def plot_tradeoff_curves(experiment, curves, colors, marked):
     experiment.figures.mkdir(parents=True, exist_ok=True)
     fig.savefig(experiment.figures / "tradeoff_curves.png", dpi=150)
     plt.close(fig)
+
+
+def plot_marginal_summaries(experiment, summaries, agreement, histograms):
+    """E13 figures: distribution of the per-feature effects, median concentration curves, and agreement between
+    statistics.
+
+    Args:
+        experiment: The Experiment.
+        summaries: Rows of tables/set_summaries.csv.
+        agreement: Rows of tables/statistic_agreement.csv.
+        histograms: Rows of tables/effect_histograms.csv.gz.
+    """
+    from evaluation.selection import MARGINAL_STATISTICS  # display names
+    colors = method_colors(experiment)
+    statistics = list(MARGINAL_STATISTICS)
+    reference = list(colors)[-1]  # the default method (Average linkage)
+    plot_effect_distributions(experiment, histograms, colors, statistics, MARGINAL_STATISTICS)
+
+    # Concentration: median over cohorts of the share of the total excess in the top q of columns
+    qs = sorted(float(column.removeprefix("concentration_")) for column in summaries if column.startswith("concentration_"))
+    fig, axes = plt.subplots(2, 3, figsize=(18, 9), squeeze=False)
+    for ax, statistic in zip(axes.flat, statistics):
+        part = summaries[summaries.statistic.eq(statistic)]
+        for name, color in colors.items():
+            rows = part[part.method.eq(name)]
+            medians = [rows[f"concentration_{q:g}"].median() for q in qs] + [1.]
+            ax.plot(qs + [1.], medians, color=color, marker="o")
+        ax.set(title=MARGINAL_STATISTICS[statistic], xscale="log", ylim=(-.05, 1.05),
+               xlabel="Top fraction of columns q", ylabel="Median share of the total excess, C(q)")
+        ax.grid(alpha=.2)
+    save(fig, experiment, colors, "concentration.png",
+         "Concentration of the signal (median over cohorts with signal above 2 null SD)")
+
+    # Agreement between statistics: median per-feature Spearman over cohorts, reference method
+    part = agreement[agreement.method.eq(reference)].groupby(["first", "second"]).spearman.median()
+    matrix = pd.DataFrame(np.eye(len(statistics)), index=statistics, columns=statistics)
+    for (first, second), value in part.items():
+        matrix.loc[first, second] = matrix.loc[second, first] = value
+    fig, ax = plt.subplots(figsize=(8, 7))
+    image = ax.imshow(matrix, vmin=-1, vmax=1, cmap="RdBu_r")
+    for i in range(len(statistics)):
+        for j in range(len(statistics)):
+            ax.text(j, i, f"{matrix.iloc[i, j]:.2f}", ha="center", va="center", fontsize=9)
+    labels = [MARGINAL_STATISTICS[name] for name in statistics]
+    ax.set(xticks=range(len(statistics)), yticks=range(len(statistics)),
+           title=f"Per-feature Spearman between statistics (median over cohorts)\n{reference}")
+    ax.set_xticklabels(labels, rotation=45, ha="right")
+    ax.set_yticklabels(labels)
+    fig.colorbar(image, ax=ax, label="Spearman correlation")
+    fig.tight_layout()
+    experiment.figures.mkdir(parents=True, exist_ok=True)
+    fig.savefig(experiment.figures / "agreement.png", dpi=150)
+    plt.close(fig)
+
+
+def plot_effect_distributions(experiment, histograms, colors, statistics, names):
+    """Share of features with an effect of at least t, against t, per method: all features of all cohorts, each cohort
+    weighted equally; solid on the real labels, dashed on label permutations (the null).
+
+    Args:
+        experiment: The Experiment.
+        histograms: Rows of tables/effect_histograms.csv.gz (dataset, method, statistic, labels, bin, bin_low, count).
+        colors: Method name -> color.
+        statistics: Statistic keys, one panel each.
+        names: Statistic key -> display name.
+    """
+    fig, axes = plt.subplots(2, 3, figsize=(18, 10), squeeze=False)
+    for ax, statistic in zip(axes.flat, statistics):
+        part = histograms[histograms.statistic.eq(statistic)]
+        left = np.inf  # x axis starts where the first curve drops below 0.95
+        for name, color in colors.items():
+            for labels, style, width in (("real", "-", 1.8), ("permuted", "--", 1.)):
+                rows = part[part.method.eq(name) & part.labels.eq(labels)]
+                if rows.empty:
+                    continue
+                # Each cohort's histogram as shares, averaged over cohorts (equal weights)
+                shares = rows.pivot_table(index="bin", columns="dataset", values="count", fill_value=0)
+                pooled = (shares / shares.sum()).mean(axis=1).sort_index()
+                at_least = pooled[::-1].cumsum()[::-1]  # share with effect >= the bin's lower edge
+                low = rows.drop_duplicates("bin").set_index("bin").bin_low.reindex(at_least.index)
+                keep = low > 0
+                ax.step(low[keep], at_least[keep], where="post", color=color, ls=style, lw=width)
+                left = min(left, low[keep & (at_least < .95)].min())
+        ax.set(title=names[statistic], xscale="log", yscale="log", ylim=(1e-6, 1.5), xlim=(left / 2, None),
+               xlabel="Effect t", ylabel="Share of features with effect ≥ t")
+        ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())  # short log ranges label minor ticks
+        ax.grid(alpha=.2)
+    handles = ([Line2D([], [], color=c, label=n) for n, c in colors.items()]
+               + [Line2D([], [], color="black", ls="-", label="real labels"),
+                  Line2D([], [], color="black", ls="--", label="permuted labels (null)")])
+    fig.suptitle("Distribution of the per-feature effects: all features of all 16 cohorts, each cohort weighted equally")
+    fig.legend(handles=handles, loc="lower center", ncol=4)
+    fig.tight_layout(rect=(0, .07, 1, .95))
+    experiment.figures.mkdir(parents=True, exist_ok=True)
+    fig.savefig(experiment.figures / "effect_distributions.png", dpi=150)
+    plt.close(fig)
+
+
+def plot_representation_gain(experiment, gains):
+    """E14 figures: relative representation gain per method and aggregation, cohorts as points (gain.png), and the
+    same by cluster size (gain_by_size.png). Only cohorts whose own excess is above 2 null SD have a relative gain.
+
+    Args:
+        experiment: The Experiment.
+        gains: Rows of tables/representation_gain.csv with a relative_gain column.
+    """
+    methods = [method.name for method in experiment.methods[1:]]
+    names = {"auroc": "AUROC effect", "information": "Balanced information"}
+    styles = {"medoid": ("tab:gray", -.15), "mean": ("tab:blue", .15)}
+
+    def panel(ax, part, title):
+        """Cohort points and medians per method, medoid and mean side by side."""
+        for aggregation, (color, offset) in styles.items():
+            for x, method in enumerate(methods):
+                values = part[part.method.eq(method) & part.aggregation.eq(aggregation)].relative_gain.dropna()
+                ax.scatter(np.full(len(values), x + offset), values, color=color, s=14, alpha=.6)
+                if len(values):
+                    ax.hlines(values.median(), x + offset - .12, x + offset + .12, color=color, lw=2.5)
+        ax.axhline(0, color="black", lw=.8)
+        ax.set(title=title, xticks=range(len(methods)), ylabel="Relative gain (represented / own − 1)")
+        ax.set_xticklabels(methods, rotation=20, ha="right", fontsize=8)
+        ax.grid(axis="y", alpha=.2)
+
+    def finish(fig, filename, title):
+        """Legend, title and save."""
+        fig.legend(handles=[Line2D([], [], color=c, marker="o", ls="none", label=f"{a} (line: median)")
+                            for a, (c, _) in styles.items()], loc="lower center", ncol=2)
+        fig.suptitle(title)
+        fig.tight_layout(rect=(0, .06, 1, .95))
+        experiment.figures.mkdir(parents=True, exist_ok=True)
+        fig.savefig(experiment.figures / filename, dpi=150)
+        plt.close(fig)
+
+    fig, axes = plt.subplots(1, 2, figsize=(15, 6), squeeze=False)
+    for ax, statistic in zip(axes.flat, names):
+        panel(ax, gains[gains.statistic.eq(statistic) & gains.cluster_size.eq("all")], names[statistic])
+    finish(fig, "gain.png", "Representation gain over the raw features in clusters of ≥ 2 (one point per cohort)")
+
+    sizes = ["2-20", "21-1000", ">1000"]
+    fig, axes = plt.subplots(2, 3, figsize=(20, 11), squeeze=False)
+    for row, statistic in enumerate(names):
+        for ax, size in zip(axes[row], sizes):
+            panel(ax, gains[gains.statistic.eq(statistic) & gains.cluster_size.eq(size)],
+                  f"{names[statistic]}, clusters of {size}")
+    finish(fig, "gain_by_size.png", "Representation gain by cluster size (one point per cohort)")

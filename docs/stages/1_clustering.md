@@ -125,7 +125,7 @@ permutation (seed 42). It keeps the Bernoulli-join cluster sizes but gives rando
 it shows what the metrics give for a partition of the same shape with no structure.
 
 ### Aggregations
-**Mean.** The average abundance of the members.
+**Mean** (the default from 2026-12-06, E14). The average abundance of the members.
 
 $$
 z_k = \frac{1}{|C_k|} \sum_{j \in C_k} x_j
