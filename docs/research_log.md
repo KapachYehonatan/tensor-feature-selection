@@ -1407,6 +1407,52 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   procedure from now on. Experiments up to E15 keep `AverageLinkage` (pinned), so their results stay reproducible; the
   partitions differ only in 7 features of KarlssonFH_2013 and YeZ_2018, so no rerun.
 
+## 2026-12-07 Cohort set: four larger cohorts prepared, five small ones to be dropped  [decision]
+- Question: per-cohort prediction estimates (nested CV, tuning) are too noisy in our small cohorts. Which larger public
+  cohorts can we add, and which small ones should go?
+- Why the size matters (*known*, Hanley & McNeil 1982; checked by simulation, 0.0387 against 0.0388 for 82/74): the
+  standard error of an AUROC of 0.75 is about 0.07 for YeZ_2018 (65), 0.04 at n ≈ 150 and 0.018 at n ≈ 700.
+- Search (sources and counts in `docs/references.md`, "Larger public cohorts"): only cohorts whose species-stratified
+  HUMAnN gene families are already computed (user: no raw-read cohorts), so cMD and ASAP-MAC. cMD has no new disease
+  cohort with n ≥ 120. The ASAP-MAC MazmanianS_* and SampsonTR_2025 datasets are mouse studies.
+- Decisions (user, 2026-12-07):
+  - Size threshold n ≈ 150. WirbelJ_2018 (125) stays by exception.
+  - To be removed later: YeZ_2018, KarlssonFH_2013, NagySzakalD_2017, FengQ_2015, HMP_2019_ibdmdb_unique. For now all
+    16 stay in `REAL_DATASETS` and nothing is deleted.
+  - Added and exported, not yet run (`ADDED_DATASETS` in `datasets/catalog.py`, `cache/inputs/<name>/`):
+
+    | Cohort | Label (case vs control) | n | Cases / controls | Pairs | Source |
+    |---|---|---:|---|---:|---|
+    | WallenZD_2022 | Parkinson's vs study controls (USA) | 724 | 490 / 234 | 2,233,960 | ASAP-MAC |
+    | MetaCardis_2020_a_IHD | IHD without T2D (CAD, HF;CAD) vs metabolic syndrome | 474 | 117 / 357 | 1,361,331 | cMD |
+    | BoktorJC_2023 | Parkinson's vs population controls (USA) | 172 | 92 / 80 | 1,117,916 | ASAP-MAC |
+    | NishiwakiH_2024 | Parkinson's vs study controls (Japan) | 167 | 94 / 73 | 1,306,082 | ASAP-MAC |
+
+  - Not added: VilaAV_2018 + LifeLinesDeep_2016 (IBD, 355 / 1,135; cases and controls are two studies, median reads
+    21 M against 34 M); DuruIC_2024 (134); obesity defined from BMI (not a diagnosis).
+- Exclusions, by the existing rule (no classified-pair abundance in the source table):
+  - MetaCardis_2020_a_IHD: 13 samples (MS 8, HF;CAD 4, CAD 1).
+  - BoktorJC_2023: 13 samples (10 population controls, 3 cases). Two cases are not in the table; 11 samples have only
+    `|unclassified` gene families (HUMAnN assigned nothing to a species, even at 20 M reads), likely a profiling
+    failure. The expected count was 2, so the export stopped at its count check; the 13 were then excluded under the
+    same rule. The cohort drops from 95 / 90 to 92 / 80.
+  - Left out by design: Boktor's 59 household controls (paired with cases), 8 MSA and 58 "Study Control" rows (donor
+    group BLANK, no age or reads, likely blanks); Wallen's one unlabelled sample.
+- Checks: label counts as approved; 0 shared accessions across all 20 exports; MetaCardis_2020_a_IHD shares no sample
+  or participant with MetaCardis_2020_a. Value scale as in the same sources: median classified sum per sample 0.55
+  (Nishiwaki), 0.64 (Wallen), 0.52 (Boktor) against 0.53 (JoS_2022); 0.585 against 0.573 (MetaCardis). Boktor has
+  the lowest single sample (0.02). 72 tests pass (new: MetaCardis label merge).
+- Code (engineering, no change to existing exports): `datasets/acquisition/acquire.py` (ASAP-MAC branch for any study,
+  MetaCardis label maps, approved exclusions per cohort, cohort names on the command line), `read_parquet.py` (lists
+  samples without classified pairs instead of failing), `datasets/catalog.py`. Logs:
+  `datasets/cMD_downloads/.sources/acquire_2026-12-07_*.log`.
+- Consequences:
+  - Parkinson's becomes 4 cohorts, all from the ASAP-MAC pipeline (units as JoS_2022, not cMD). The two MetaCardis
+    cohorts come from one study; treat them as dependent in tests across cohorts.
+  - E1–E16 used the 16 cohorts. The new set (15 cohorts: the 11 kept plus `ADDED_DATASETS`) needs reruns of whatever
+    is compared. Open question 5 (no discoveries in KarlssonFH and YeZ) lapses once they are removed.
+- Next: the user decides when experiments switch to the new set.
+
 
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.

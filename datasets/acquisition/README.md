@@ -19,7 +19,7 @@ integer read counts. See the [source pipeline](https://waldronlab.io/curatedMeta
 and [gene-family table assembly](https://github.com/waldronlab/curatedMetagenomicDataPipeline/blob/main/R/read_dir.R).
 
 **ASAP-MAC** means [parkinsonsMetagenomicData](https://asap-mac.github.io/parkinsonsMetagenomicData/).
-JoS_2022 abundances were downloaded from the public
+JoS_2022, WallenZD_2022, BoktorJC_2023 and NishiwakiH_2024 abundances come from one table downloaded from the public
 [metagenomics_mac repository](https://huggingface.co/datasets/waldronlab/metagenomics_mac/tree/781465e08de1bf565fb9c3b3a4bbcf1c9e13cb7e),
 with metadata from the ASAP-MAC package. Its standardized pipeline includes
 quality checks, quality/host-read filtering, and HUMAnN functional profiling.
@@ -44,6 +44,7 @@ participants.
 
 | Study | Download source | Source samples | Clinical conditions available |
 |---|---|---:|---|
+| BoktorJC_2023 | ASAP-MAC | 310 | Parkinson's disease, multiple system atrophy, household controls (paired with cases) and population controls; 58 rows without donor information (donor group BLANK). |
 | FengQ_2015 | cMD | 154 | Colorectal cancer, adenoma and healthy controls. |
 | HMP_2019_ibdmdb | cMD | 1,628 | Inflammatory bowel disease and healthy controls; longitudinal sampling. |
 | JieZ_2017 | cMD | 385 | Atherosclerotic cardiovascular disease and healthy controls. |
@@ -51,11 +52,14 @@ participants.
 | KarlssonFH_2013 | cMD | 145 | Type 2 diabetes, impaired glucose tolerance and healthy controls. |
 | LiJ_2017 | cMD | 196 | Hypertension, pre-hypertension and healthy controls. |
 | MetaCardis_2020_a | cMD | 1,831 | Diabetes, metabolic syndrome, impaired glucose tolerance, coronary artery disease, heart failure, combinations of these conditions and healthy controls. |
+| MetaCardis_2020_a_IHD | cMD | 1,831 | The MetaCardis_2020_a files; ischaemic heart disease (CAD, HF;CAD) against metabolic syndrome. |
 | NagySzakalD_2017 | cMD | 100 | Myalgic encephalomyelitis/chronic fatigue syndrome and healthy controls. |
+| NishiwakiH_2024 | ASAP-MAC | 167 | Parkinson's disease and study controls (Japan). |
 | NielsenHB_2014 | cMD | 396 | Inflammatory bowel disease and healthy controls; includes repeated samples. |
 | QinJ_2012 | cMD | 363 | Type 2 diabetes and healthy controls. |
 | QinN_2014 | cMD | 237 | Cirrhosis and healthy controls. |
 | RubelMA_2020 | cMD | 175 | Soil-transmitted helminth infection and healthy controls. |
+| WallenZD_2022 | ASAP-MAC | 725 | Parkinson's disease and study controls (USA); one sample without a label. |
 | WirbelJ_2018 | cMD | 125 | Colorectal cancer and healthy controls. |
 | YachidaS_2019 | cMD | 616 | Colorectal cancer, adenoma, previous carcinoma surgery, few-polyps category and healthy controls. |
 | YeZ_2018 | cMD | 65 | Behçet's disease and healthy controls. |

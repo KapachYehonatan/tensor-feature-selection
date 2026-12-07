@@ -9,6 +9,11 @@ from scipy import sparse
 
 
 def extract(source, metadata_path, destination):
+    """Write the cohort's classified (gene|species) values as genes × samples, in metadata order.
+
+    Samples without any classified pair in the table keep a zero column and are listed in absent.txt.
+    """
+    name = Path(destination).name
     metadata = pd.read_csv(metadata_path, dtype=str)
     if metadata.uuid.isna().any() or metadata.uuid.duplicated().any():
         raise ValueError('Invalid sample UUID mapping')
@@ -44,8 +49,8 @@ def extract(source, metadata_path, destination):
             samples.append(frame.uuid.map(sample_index).to_numpy(dtype=np.int32))
             values.append(v)
         if group % 100 == 0:
-            print(f'JoS_2022: Parquet row group {group + 1}/{table.num_row_groups}', flush=True)
-    if seen != set(sample_index) or not values:
+            print(f'{name}: Parquet row group {group + 1}/{table.num_row_groups}', flush=True)
+    if not values:
         raise ValueError('Selected cohort samples missing from abundance table')
     matrix = sparse.coo_matrix((np.concatenate(values), (np.concatenate(rows), np.concatenate(samples))),
                                shape=(len(genes), len(metadata))).tocsr()
@@ -54,7 +59,10 @@ def extract(source, metadata_path, destination):
     output = Path(destination)
     sparse.save_npz(output / 'values.npz', matrix)
     (output / 'features.txt').write_text(''.join(g + '\n' for g in genes))
-    print(f'JoS_2022: extracted {len(metadata)} samples and {len(genes)} classified pairs', flush=True)
+    absent = sorted(set(sample_index) - seen)
+    (output / 'absent.txt').write_text(''.join(u + '\n' for u in absent))
+    print(f'{name}: extracted {len(metadata) - len(absent)} samples ({len(absent)} without classified pairs) '
+          f'and {len(genes)} classified pairs', flush=True)
 
 
 if __name__ == '__main__':

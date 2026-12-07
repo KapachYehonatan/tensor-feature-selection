@@ -61,10 +61,32 @@ class DatasetTests(unittest.TestCase):
             folder / f"{name}_metadata.tsv", sep="\t", index=False)
         values = np.vstack([np.r_[np.zeros(16), [2.5, 7]], np.ones(18)])
         mmwrite(folder / f"{name}_gene_families.mtx", sparse.coo_matrix(values))
-        matrix, _, samples, _, omitted = acquire.metacardis_source(folder)
+        matrix, _, samples, _, omitted = acquire.metacardis_source(
+            folder, {"healthy": "healthy", "T2D": "T2D"}, {"T2D": 12, "healthy": 4})
         np.testing.assert_array_equal(matrix.toarray(), values[:, -2:])
         self.assertEqual(samples, ids[-2:])
         self.assertEqual(omitted.disease.value_counts().to_dict(), {"T2D": 12, "healthy": 4})
+
+    def test_metacardis_merges_diseases_into_one_label(self):
+        # CAD and HF;CAD become IHD, MS stays, CAD;T2D and healthy are left out; s5 has no classified abundance
+        name = "MetaCardis_2020_a"
+        folder = self.root / name
+        folder.mkdir()
+        ids = [f"s{i}" for i in range(6)]
+        diseases = ["CAD", "HF;CAD", "MS", "CAD;T2D", "healthy", "MS"]
+        (folder / f"{name}_samples.txt").write_text("\n".join(ids) + "\n")
+        (folder / f"{name}_genes.txt").write_text("g0|b0\ng1|unclassified\n")
+        pd.DataFrame(dict(sample_id=ids, disease=diseases)).to_csv(folder / f"{name}_metadata.tsv", sep="\t", index=False)
+        values = np.vstack([np.r_[np.arange(1, 6), 0], np.ones(6)])
+        mmwrite(folder / f"{name}_gene_families.mtx", sparse.coo_matrix(values))
+        labels = {"MS": "MS", "CAD": "IHD", "HF;CAD": "IHD"}
+        with self.assertRaisesRegex(ValueError, "counts changed"):
+            acquire.metacardis_source(folder, labels, {})
+        matrix, _, samples, metadata, omitted = acquire.metacardis_source(folder, labels, {"MS": 1})
+        self.assertEqual(samples, ["s0", "s1", "s2"])
+        self.assertEqual(metadata.disease.tolist(), ["IHD", "IHD", "MS"])
+        np.testing.assert_array_equal(matrix.toarray(), values[:, :3])
+        self.assertEqual(omitted.sample_id.tolist(), ["s5"])
 
     def test_prevalence_filter_uses_training_rows_only(self):
         # Column 1 is detected 6 times, but only twice in the first 36 (training) rows

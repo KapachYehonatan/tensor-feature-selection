@@ -1,7 +1,8 @@
-"""Acquire the eight approved cohorts and export unchanged sparse supplied values."""
+"""Acquire the approved cohorts and export unchanged sparse supplied values."""
 from pathlib import Path
 import json
 import subprocess
+import sys
 import tempfile
 from functools import lru_cache
 import numpy as np
@@ -32,6 +33,32 @@ COHORTS = {
     'FengQ_2015': ('study_condition', 'control', 'CRC', 61, 46),
     'YeZ_2018': ('study_condition', 'control', 'BD', 45, 20),
     'JoS_2022': ('control', 'Study Control', 'Case', 74, 82),
+    'WallenZD_2022': ('control', 'Study Control', 'Case', 234, 490),
+    'BoktorJC_2023': ('control', 'External Comparison Group', 'Case', 80, 92),
+    'NishiwakiH_2024': ('control', 'Study Control', 'Case', 73, 94),
+    'MetaCardis_2020_a_IHD': ('disease', 'MS', 'IHD', 357, 117),
+}
+# Cohorts taken from the ASAP-MAC species-stratified table
+ASAP_MAC = ('JoS_2022', 'WallenZD_2022', 'BoktorJC_2023', 'NishiwakiH_2024')
+# MetaCardis cohorts: source disease value -> cohort label (other diseases are left out)
+METACARDIS = {
+    'MetaCardis_2020_a': {'healthy': 'healthy', 'T2D': 'T2D'},
+    'MetaCardis_2020_a_IHD': {'MS': 'MS', 'CAD': 'IHD', 'HF;CAD': 'IHD'},
+}
+# Approved exclusions per cohort label: samples without any classified-pair abundance in the source table
+EXCLUDED = {
+    'MetaCardis_2020_a': {'T2D': 12, 'healthy': 4},
+    'MetaCardis_2020_a_IHD': {'IHD': 5, 'MS': 8},
+    # Boktor: 2 cases are not in the table; 11 samples have only unclassified gene families
+    'BoktorJC_2023': {'Case': 3, 'External Comparison Group': 10},
+}
+TARGET_NOTES = {
+    'QinN_2014': 'study_condition is authoritative; one detailed disease entry lists hepatitis only',
+    'WallenZD_2022': 'one sample without a case/control label is left out',
+    'BoktorJC_2023': 'controls are the population controls (External Comparison Group); household controls, '
+                     'MSA and the Study Control rows (donor group BLANK) are left out',
+    'MetaCardis_2020_a_IHD': 'IHD = disease CAD or HF;CAD (no T2D); controls = MS (metabolic syndrome without IHD '
+                             'or T2D); same study as MetaCardis_2020_a, no shared samples',
 }
 
 
@@ -93,8 +120,17 @@ def check_counts(samples, cohort):
         raise ValueError(f'{cohort}: labels changed: expected {expected}, found {actual}')
 
 
-def metacardis_source(directory):
-    """Apply the approved exclusion of samples without classified-pair abundance."""
+def metacardis_source(directory, labels, expected_excluded):
+    """Select MetaCardis samples by disease and apply the approved zero-classified exclusion.
+
+    Args:
+        directory: Folder with the local cMD MetaCardis_2020_a files.
+        labels: Source disease value -> cohort label (e.g. CAD and HF;CAD -> IHD).
+        expected_excluded: Approved number of samples without classified-pair abundance, per cohort label.
+
+    Returns:
+        matrix, features, sample IDs, metadata whose disease column holds the cohort label, omitted samples.
+    """
     name = 'MetaCardis_2020_a'
     raw = mmread(directory / f'{name}_gene_families.mtx', spmatrix=True).tocsr()
     features = (directory / f'{name}_genes.txt').read_text().splitlines()
@@ -102,26 +138,29 @@ def metacardis_source(directory):
     metadata = pd.read_csv(directory / f'{name}_metadata.tsv', sep='\t', low_memory=False).set_index('sample_id').loc[ids]
     classified = np.fromiter(('|' in f and f.split('|', 1)[1] != 'unclassified' for f in features), dtype=bool)
     totals = np.asarray(raw[classified].sum(axis=0)).ravel()
-    target = metadata.disease.isin(['healthy', 'T2D']).to_numpy()
+    # Samples of the cohort's diseases; those without classified abundance must match the approved counts
+    target = metadata.disease.isin(list(labels)).to_numpy()
     excluded = target & (totals == 0)
-    observed = metadata.iloc[np.flatnonzero(excluded)].disease.value_counts().to_dict()
-    if observed != {'T2D': 12, 'healthy': 4}:
+    omitted = metadata.iloc[np.flatnonzero(excluded)].reset_index()[['sample_id', 'disease']]
+    observed = omitted.disease.map(labels).value_counts().to_dict()
+    if observed != expected_excluded:
         raise ValueError(f'MetaCardis zero-classified sample counts changed: {observed}')
     keep = np.flatnonzero(target & ~excluded)
-    omitted = metadata.iloc[np.flatnonzero(excluded)].reset_index()[['sample_id', 'disease']]
+    selected = metadata.iloc[keep].reset_index()
+    selected['disease'] = selected.disease.map(labels)
     print(f'MetaCardis: excluding {len(omitted)} approved zero-classified samples; keeping {len(keep)}.', flush=True)
-    return raw[:, keep], features, [ids[i] for i in keep], metadata.iloc[keep].reset_index(), omitted
+    return raw[:, keep], features, [ids[i] for i in keep], selected, omitted
 
 
 def prepare_one(name, metadata, resources):
     target, negative, positive, _, _ = COHORTS[name]
     folder = DOWNLOADS / name
     folder.mkdir(parents=True, exist_ok=True)
-    if name in {'YachidaS_2019', 'MetaCardis_2020_a'}:
-        directory = SOURCE / name
+    if name == 'YachidaS_2019' or name in METACARDIS:
+        directory = SOURCE / ('MetaCardis_2020_a' if name in METACARDIS else name)
         sources = {p.name: cache.file_hash(p) for p in directory.iterdir() if p.is_file()}
         kind = 'local_cmd'
-    elif name == 'JoS_2022':
+    elif name in ASAP_MAC:
         sources = {
             filename: download(HF + filename, DOWNLOADS / filename)
             for filename in ('genefamilies_relab_stratified_uuid.parquet',)
@@ -141,12 +180,13 @@ def prepare_one(name, metadata, resources):
         dict(cohort=name, target_column=target, negative=negative, positive=positive,
              expected_counts=COHORTS[name][3:], normalization='none', transformation='none',
              source_units='relative abundance; preserved as supplied', conversion_software=conversion_versions(),
-             **(dict(exclusion='zero classified-pair abundance; user approved 2026-10-28',
-                     excluded_negative=4, excluded_positive=12) if name == 'MetaCardis_2020_a' else {}),
-             target_note='study_condition is authoritative; one detailed disease entry lists hepatitis only' if name == 'QinN_2014' else ''),
+             **(dict(exclusion='no classified-pair abundance in the source table (rule approved 2026-10-28)',
+                     excluded_negative=EXCLUDED[name].get(negative, 0),
+                     excluded_positive=EXCLUDED[name].get(positive, 0)) if name in EXCLUDED else {}),
+             target_note=TARGET_NOTES.get(name, '')),
         (prepare, prepare_matrix, pair_mapping, check_counts)
         + ((read_sparse_rds,) if kind == 'rds' else ())
-        + ((metacardis_source,) if name == 'MetaCardis_2020_a' else ()),
+        + ((metacardis_source,) if name in METACARDIS else ()),
         files=((Path(__file__).with_name('read_cmd.R'),) if kind == 'rds' else
                (Path(__file__).with_name('read_parquet.py'),) if kind == 'parquet' else ()),
         software=('numpy', 'scipy', 'pandas'))
@@ -163,9 +203,9 @@ def prepare_one(name, metadata, resources):
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.import_', dir=destination.parent) as temporary:
         output = Path(temporary) / name
-        if name == 'MetaCardis_2020_a':
-            matrix, features, ids, source_metadata, omitted = metacardis_source(directory)
-            prepare_matrix(name, matrix, features, ids, source_metadata, source_study=name,
+        if name in METACARDIS:
+            matrix, features, ids, source_metadata, omitted = metacardis_source(directory, METACARDIS[name], EXCLUDED[name])
+            prepare_matrix(name, matrix, features, ids, source_metadata, source_study='MetaCardis_2020_a',
                 target_column=target, negative_label=negative, positive_label=positive, destination=output)
             omitted.to_csv(output / 'excluded_samples.csv', index=False)
         elif kind == 'local_cmd':
@@ -177,19 +217,27 @@ def prepare_one(name, metadata, resources):
                 source_study=name, target_column=target, negative_label=negative,
                 positive_label=positive, destination=output)
         else:
+            # Labelled samples of this study, then their values from the stratified table
             subprocess.run([str(R), '-e',
                 'args<-commandArgs(TRUE);e<-new.env();load(args[1],e);'
-                'x<-as.data.frame(e$sampleMetadata);x<-x[x$study_name=="JoS_2022",];'
+                'x<-as.data.frame(e$sampleMetadata);x<-x[x$study_name==args[3]&x$control%in%args[4:5]&!is.na(x$uuid),];'
                 'write.csv(x[,intersect(c("sample_id","subject_id","uuid","control","BioSample","NCBI_accession"),names(x))],args[2],row.names=FALSE)',
-                str(DOWNLOADS / 'parkinsons_sampleMetadata.rda'), str(folder / 'metadata.csv')], check=True)
+                str(DOWNLOADS / 'parkinsons_sampleMetadata.rda'), str(folder / 'metadata.csv'),
+                name, negative, positive], check=True)
             subprocess.run([str(PARQUET_PYTHON), str(Path(__file__).with_name('read_parquet.py')),
                 str(DOWNLOADS / 'genefamilies_relab_stratified_uuid.parquet'),
                 str(folder / 'metadata.csv'), str(folder)], check=True)
             matrix = sparse.load_npz(folder / 'values.npz')
             samples = pd.read_csv(folder / 'metadata.csv', dtype=str)
-            prepare_matrix(name, matrix, (folder / 'features.txt').read_text().splitlines(),
-                samples.sample_id.tolist(), samples, source_study=name, target_column=target,
+            # Samples with no classified pair in the table must match the approved exclusion
+            absent = samples.uuid.isin((folder / 'absent.txt').read_text().split()).to_numpy()
+            observed = samples.control[absent].value_counts().to_dict()
+            if observed != EXCLUDED.get(name, {}):
+                raise ValueError(f'{name}: samples without classified pairs changed: {observed}')
+            prepare_matrix(name, matrix[:, ~absent], (folder / 'features.txt').read_text().splitlines(),
+                samples.sample_id[~absent].tolist(), samples[~absent], source_study=name, target_column=target,
                 negative_label=negative, positive_label=positive, destination=output)
+            samples[absent].to_csv(output / 'excluded_samples.csv', index=False)
         samples = pd.read_csv(output / 'samples.csv')
         check_counts(samples, name)
         cache.write_json(output / 'protocol.json', record)
@@ -200,14 +248,15 @@ def prepare_one(name, metadata, resources):
           f'genes={len(np.unique(data.feature_axes[:, 1]))}, bacteria={len(np.unique(data.feature_axes[:, 0]))}', flush=True)
 
 
-def prepare_all():
+def prepare_all(names=NEW_DATASETS):
+    """Acquire and export the named cohorts, then audit shared accessions across all exports."""
     DOWNLOADS.mkdir(parents=True, exist_ok=True)
     download(CMD_METADATA, DOWNLOADS / 'sampleMetadata.csv')
     download(CMD_FILES, DOWNLOADS / 'resources.csv')
     metadata = pd.read_csv(DOWNLOADS / 'sampleMetadata.csv', low_memory=False)
     resources = pd.read_csv(DOWNLOADS / 'resources.csv')
     failures = []
-    for name in NEW_DATASETS:
+    for name in names:
         print(f'{name}: acquiring/preparing approved cohort', flush=True)
         cache.write_json(DOWNLOADS / 'status.json', dict(dataset=name, stage='preparing'))
         try:
@@ -231,8 +280,10 @@ def audit_overlap(metadata):
         if not (directory / 'samples.csv').exists():
             continue
         samples = pd.read_csv(directory / 'samples.csv', dtype=str)
-        if directory.name == 'JoS_2022':
-            source = pd.read_csv(DOWNLOADS / 'JoS_2022/metadata.csv', dtype=str)
+        if directory.name in ASAP_MAC:
+            source = pd.read_csv(DOWNLOADS / directory.name / 'metadata.csv', dtype=str)
+        elif directory.name in METACARDIS:
+            source = metadata.loc[metadata.study_name.eq('MetaCardis_2020_a')]
         else:
             source = metadata.loc[metadata.study_name.eq(directory.name.removesuffix('_unique'))]
         source = source.loc[source.sample_id.isin(samples.sample_id)]
@@ -253,4 +304,5 @@ def audit_overlap(metadata):
 
 
 if __name__ == '__main__':
-    prepare_all()
+    # Cohort names on the command line, or the eight cohorts of 2026-10-28
+    prepare_all(sys.argv[1:] or NEW_DATASETS)

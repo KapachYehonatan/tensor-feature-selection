@@ -226,3 +226,61 @@ Collected from search abstracts; details marked "from memory" were not confirmed
 - **Greenacre and co-authors** (amalgamations against isometric log-ratio balances, 2020–2021): for compositional
   data, summing parts (amalgamation) is the interpretable aggregation; balances of geometric means are dominated by
   small parts.
+
+## Larger public cohorts (data search 2026-12-07)
+Goal: shotgun case-control cohorts with n ≥ ~300 and ≥ ~100 in the smaller class, with species-stratified HUMAnN gene
+families or raw reads. Counts come from the local metadata or the ENA portal API; access terms marked "not verified"
+were not confirmed.
+- **Searched:** the local cMD sample metadata (93 studies, 22,588 samples), the ASAP-MAC metadata and the local
+  `metagenomics_mac` parquet (2,833 sample UUIDs), the ENA portal API (runs, bytes), ExperimentHub file sizes, and web
+  searches (GMrepo, CRC, IBD, T2D, cardiometabolic, autism, PD).
+- **cMD adds nothing new at this size.** Case-control pairs with ≥ 60 per class are ours plus MetaCardis_2020_a subsets
+  (IGT 275, CAD 269, HF 95 against 642 study controls) and YachidaS_2019 adenoma (67). The large cMD studies without
+  cases: LifeLinesDeep_2016 (1,135), AsnicarF_2021 (1,098), ZeeviD_2015 (900), SchirmerM_2016 (471); VilaAV_2018 has
+  355 IBD and no controls.
+- **WallenZD_2022** (Wallen et al. 2022, *Nat Commun* 13, 6958): PD 490 / control 234, one sample per participant,
+  USA; SRA PRJNA834801 (725 runs, 2.6 TB). All 725 samples are in the local ASAP-MAC parquet (same table and units as
+  JoS_2022).
+- **MetaCardis_2020_a, second contrast:** ischaemic heart disease (CAD, CAD;T2D, HF;CAD, HF;CAD;T2D) 363 against
+  metabolic syndrome (MS) 364; 122 of the 363 have no T2D. No sample is shared with our T2D-vs-healthy cohort, but the
+  study, sites and lab are the same. ENA holds 1,985 MetaCardis samples (PRJEB37249 888, PRJEB38742 1,019, PRJEB41311
+  63, PRJEB46098 15), close to cMD's 1,831: no larger public version.
+- **VilaAV_2018 + LifeLinesDeep_2016** (Vich Vila et al. 2018, *Sci Transl Med*, PMID 30567928, used LifeLines-DEEP
+  as controls): IBD 355 against 1,135; both Dutch, HiSeq and Qiagen in cMD, but median reads 21 M against 34 M. cMD
+  gene-family files: 1.26 GB + 4.88 GB.
+- **Su et al. 2024** (*Nat Microbiol* 9, 2344–2355), autism, Hong Kong: 1,627 participants aged 1–13 from five
+  cohorts; SRA PRJNA943687 has 2,089 runs (7.25 TB, median 23 M reads) and no diagnosis in the BioSamples. The
+  ASD/neurotypical split was not verified (article page gated).
+- **Akiyama et al. 2024** (*Nat Commun* 15, 10291), Japanese 4D cohort: UC 111 + CD 31 against 540 controls; data
+  access not verified.
+- **IBD family cohort** (2026, *Biomarker Research*; PRJNA1171764, 242 runs, and PRJNA1146994, 497 runs from a separate
+  diet study): CD 68 + UC 77 against 497 unrelated controls; raw reads only, 2.15 TB.
+- **Wu et al. 2020** (*Cell Metab* 32, 379–390), Swedish prediabetes/T2D, discovery n = 1,011: controlled access
+  (NGDC HRA000020, EGA EGAS00001004480).
+- **Too small or not public:** ONCOBIOME CRC cohorts (Piccinno et al. 2025, *Nat Med* 31, 2416–2429; PRJEB72523–72526:
+  163 trial patients, 203, 124 and 101 runs); Thingholm et al. 2019 (shotgun for 201 of 1,280); Talmor-Barkan et al.
+  2022 (ACS metagenomes not public, only the controls, PRJEB11532); iMSMS (Zhou et al. 2022, *Cell*: 576 MS /
+  household-control pairs, shallow shotgun, raw location not verified); Mei et al. 2024 (*Nat Med*, T2D, 8,117
+  metagenomes from 10 cohorts; access to the new cohorts not verified).
+- **GMrepo v3** (*Nucleic Acids Res* 54, D734): 890 projects, 31,917 metagenomic runs, 302 phenotypes; taxonomic
+  profiles only (from memory), so it serves as an index to raw reads. Its API returned server errors on 2026-12-07.
+- **Large population cohorts with disease labels** (FINRISK 2002, Dutch Microbiome Project, SCAPIS, HCHS/SOL):
+  controlled access, from memory, not verified.
+- **Revision (same day, user):** raw-read cohorts are dropped and n ≈ 200 is enough, which leaves cMD and ASAP-MAC.
+  - cMD at n ≥ 150 adds only the MetaCardis and VilaAV_2018 + LifeLinesDeep_2016 options above; VatanenT_2016
+    (infants, repeated samples), XieH_2016 (twins, 49 migraine) and LiJ_2014 (10 controls) do not qualify.
+  - ASAP-MAC (local metadata is the newest commit, 2026-10-04; the Hugging Face data are unchanged since 2026-01-06):
+    BoktorJC_2023 has PD 95 against 90 population controls; its 59 household controls are paired with cases, and its
+    58 "Study Control" rows have donor group BLANK and no age or read count (likely blanks). NishiwakiH_2024 (94/73)
+    is just below 200. Correction: the MazmanianS_* datasets and SampsonTR_2025 are mouse studies (host *Mus
+    musculus*), not human cohorts.
+  - 400 sample UUIDs in the local MAC parquet have no metadata, so their study is unknown.
+- **Second revision (same day, user): n ≈ 150.**
+  - Human ASAP-MAC cohorts at n ≥ 130: WallenZD_2022, BoktorJC_2023, NishiwakiH_2024 (Japan), JoS_2022 (ours),
+    DuruIC_2024 (Finland, 68/66). No household or spouse field in the Nishiwaki or Duru metadata.
+  - cMD at n ≥ 120 adds no new disease cohort (YuJ_2015, CRC 74/54, is the next largest). Obesity from BMI (≥ 30
+    against < 25, adults, one sample per participant) gives large single studies: AsnicarF_2021 160/581, ZeeviD_2015
+    192/390, LifeLinesDeep_2016 136/602, LeChatelierE_2013 169/95 (Danish MetaHIT, may overlap NielsenHB_2014).
+  - **Hanley & McNeil (1982).** The meaning and use of the area under a ROC curve. *Radiology* 143, 29–36. Standard
+    error of the AUROC from the two class sizes; at AUROC 0.75 it matched a simulation for 82/74 (0.0387 against
+    0.0388). Used here to size per-cohort noise: about 0.04 at n ≈ 150 against 0.02 at n ≈ 700.

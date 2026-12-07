@@ -8,3 +8,5 @@ NEW_DATASETS = (
     "YeZ_2018", "QinN_2014", "YachidaS_2019", "MetaCardis_2020_a",
 )
 REAL_DATASETS = ORIGINAL_DATASETS + NEW_DATASETS
+# Prepared 2026-12-07 (research log, "Cohort set"); not yet used by any experiment
+ADDED_DATASETS = ("WallenZD_2022", "BoktorJC_2023", "NishiwakiH_2024", "MetaCardis_2020_a_IHD")
