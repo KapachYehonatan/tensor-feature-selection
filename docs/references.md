@@ -160,3 +160,69 @@ Collected from search abstracts; check details before citing.
   common factors before testing; motivates the factor-adjusted association metric.
 - **Feature-selection evaluation beyond accuracy:** reviews of MI-based criteria (arXiv 1509.07577) and
   complementarity / redundancy (arXiv 1502.00231); stability is the main non-accuracy criterion.
+
+## Comparing prediction across methods and data sets (literature search 2026-12-07)
+Collected from search abstracts; details marked "from memory" were not confirmed by the search.
+- **Demšar (2006).** Statistical comparisons of classifiers over multiple data sets. *JMLR* 7, 1–30. Data sets are the
+  units: Wilcoxon signed-rank for two methods, Friedman with post-hoc tests (Nemenyi, from memory) and critical
+  difference diagrams for several. **García & Herrera (2008)**, *JMLR* 9: all pairwise comparisons.
+- **Benavoli, Corani, Demšar & Zaffalon (2017).** Time for a change: comparing multiple classifiers through Bayesian
+  analysis. *JMLR* 18(77). Bayesian signed-rank test and a hierarchical correlated t-test on the fold-level results
+  of repeated CV over many data sets, with a region of practical equivalence (ROPE). **Corani et al.** (arXiv
+  1609.08905): the hierarchical model, more conservative than the signed-rank test.
+- **Nadeau & Bengio (2003).** Corrected resampled t-test: the variance of CV differences is inflated by
+  (1/R + n_test/n_train) because training sets overlap; the plain t-test is anti-conservative (Dietterich 1998).
+- **Varma & Simon (2006).** Bias in error estimation when using CV for model selection. *BMC Bioinformatics* 7, 91.
+  Tuning inside the same CV loop is biased; nested CV is close to an independent test set.
+- **Cawley & Talbot (2010).** On over-fitting in model selection and subsequent selection bias. *JMLR* 11, 2079–2107.
+  The variance of the selection criterion lets tuning overfit, with effects as large as the differences between
+  methods.
+- **Airola et al. (2011).** CV estimation of AUROC. *Comput. Stat. Data Anal.* 55(4), 1828–1844. Many CV schemes are
+  biased or highly variable for AUROC on small samples; leave-pair-out CV is nearly unbiased with low variance.
+  Pooling fold predictions before computing AUROC can be biased (a related small-sample source).
+- **Bouthillier et al. (2021).** Accounting for variance in machine learning benchmarks. *MLSys*. Data splits,
+  seeds and hyperparameter choices all move benchmark results; randomize them and repeat.
+- **Boulesteix and co-authors** (Weber et al. 2019; Couronné, Probst & Boulesteix 2018; Nießl et al. 2022): neutral
+  benchmark design; many data sets with few methods; pre-specification against over-optimism.
+- **Microbiome prediction benchmarks.** **Pasolli et al. (2016)**, *PLoS Comput. Biol.* 12(7): MetAML, within-study
+  CV on 8 metagenomic cohorts plus cross-study transfer (models transferred between studies are less accurate).
+  **Wirbel et al. (2021)**, *Genome Biol.* 22, 93: SIAMCAT, feature selection inside training folds, cross-study
+  transfer loses accuracy and disease specificity. **Thomas et al. (2019)**, *Nat. Med.* 25: CRC models trained on
+  several cohorts tested on held-out cohorts (mean AUC 0.84; leave-one-dataset-out, from memory).
+  **Topçuoğlu et al. (2020)**, *mBio* 11(3): seven models, repeated 80/20 splits with hyperparameters tuned by inner
+  CV on the training part (100 splits, from memory).
+- **Model and tuning details of the benchmarks (read 2026-12-07 from full texts or code):**
+  - Pasolli 2016: SVM (C, γ on 2^k grids by 5-fold stratified inner CV, accuracy), Lasso and ENet (inner 5-fold CV),
+    random forest fixed (500 trees, √p features, "no significant variations" when tuned). Outer: 10-fold CV repeated
+    20 times, the same folds for all classifiers; paired per-fold AUC differences, t-test with 9 df.
+  - Duvallet 2017: random forest, 1000 trees, other defaults, no tuning ("no significant effect of various Random
+    Forest parameters"); stratified 5-fold CV, no repeats; the same classifier for all 28 data sets; AUC > 0.7 as
+    "classifiable"; no test across data sets.
+  - Topçuoğlu 2020: seven models, hyperparameters by grid search with repeated stratified 5-fold CV on the training
+    part (AUROC); outer 100 random stratified 80/20 splits; median and IQR, empirical paired p-values over splits;
+    test AUROC varied by 0.23 across splits within a model.
+  - Bommert 2020 (code): learner chosen among ridge logistic (glmnet, alpha 0), kNN and SVM, plus the filter's
+    proportion of features, by random search (100 configurations) with stratified 10-fold inner CV; outer stratified
+    10-fold CV (nested); misclassification rate; each filter compared at its best tuned configuration per data set.
+  - Wirbel 2021: about 7,000 pipeline configurations per task (normalization, filtering, feature selection, LASSO /
+    ENet / random forest); the best CV AUROC per task is compared across algorithms by paired Wilcoxon (best over the
+    grid, not nested).
+  - Wirbel 2019 (Results verbatim; Methods from a summary, unverified): LASSO logistic regression, lambda by internal
+    CV, 10 × 10-fold CV within studies, study-to-study transfer and leave-one-study-out.
+  - Couronné, Probst & Boulesteix 2018, *BMC Bioinformatics* 19, 270: random forest with defaults against logistic
+    regression on 243 data sets, tuning excluded on purpose to keep the comparison neutral.
+
+## Aggregating a cluster with mixed-sign correlations (literature search 2026-12-07)
+- **WGCNA (Langfelder & Horvath 2008, *BMC Bioinformatics* 9, 559; PMC2727539).** Module eigengene = first principal
+  component of the standardized members; in an unsigned network a module can hold members anticorrelated with the
+  eigengene, so the authors recommend signed (or signed hybrid) networks, where modules share one direction.
+  csuWGCNA (bioRxiv 288225) combines both to keep negative relations.
+- **ClustOfVar (Chavent et al. 2012)**: the cluster's synthetic variable is its first principal component; membership
+  by squared correlation, so signs are absorbed by the loadings.
+- **Bühlmann et al. (2013)** with the discussion by **Shah & Samworth**: the cluster-representative lasso (mean of the
+  cluster) wins in simulations but can fail when members of a cluster cancel each other out.
+- **Hastie et al. (2000), gene shaving**: clusters summarized by their column average ("super gene"). The sign flip
+  of anticorrelated members often attributed to it was not confirmed by this search.
+- **Greenacre and co-authors** (amalgamations against isometric log-ratio balances, 2020–2021): for compositional
+  data, summing parts (amalgamation) is the interpretable aggregation; balances of geometric means are dominated by
+  small parts.

@@ -6,11 +6,13 @@ from scipy import sparse, stats
 from scipy.cluster.hierarchy import linkage
 
 from evaluation.clustering import (feature_fidelity, fidelity, go_lift, go_null, inflation, information_content,
+                                   member_mean_correlation,
                                    redundancy_reduction, simgic, simgic_weights)
 from methods.clustering import (AverageLinkage, AxisCollapse, BacteriumJoin, BernoulliJoin, BlockCoClustering,
                                 ClusterMerge, CorrelationJoin, FeatureContext, Identity, LatentComponentJoin,
                                 RandomControl, SquaredWard, represent)
 from methods.clustering.agglomerative import (RULES, average_levels, latent_component_merges, nearest_neighbours,
+                                              squared_ward_tree,
                                               rank1_direction, rank1_merged, rule_levels, shuffle_maxima,
                                               summary_merges, ward_levels, ward_linkage)
 from methods.clustering.aggregation import detected_fraction, mean, medoid, standardized_ranks
@@ -492,6 +494,58 @@ class SizeConsistentMergeTests(unittest.TestCase):
         # The merge pass only joins whole base clusters
         merged, _ = ClusterMerge(SquaredWard(workers=1)).fit(X, context)
         self.assertTrue(is_nested(merged[:, 0], ward[:, RULES.index("fitted-fixed")]))
+
+
+
+class SignedAverageLinkageTests(unittest.TestCase):
+    def unit(self, X):
+        """Unit rank vectors of the columns of X (as per_bacterium builds them)."""
+        return standardized_ranks(X) / np.sqrt(X.shape[0])
+
+    def test_equals_unsigned_on_positive_data(self):
+        rng = np.random.default_rng(30)
+        common = rng.normal(size=(80, 1))
+        U = self.unit(common + rng.normal(size=(80, 12)) * np.linspace(.3, 2, 12))  # all pairs positive
+        self.assertTrue(np.all(U.T @ U > 0))
+        np.testing.assert_array_equal(squared_ward_tree(U, average=True, signed=True),
+                                      squared_ward_tree(U, average=True))
+
+    def test_matches_scipy_average_linkage(self):
+        rng = np.random.default_rng(31)
+        U = self.unit(rng.normal(size=(50, 9)) @ rng.normal(size=(9, 9)))  # mixed-sign correlations
+        rho = U.T @ U
+        distance = 1 - rho * np.abs(rho)
+        condensed = np.clip(distance[np.triu_indices(9, 1)], 0, 2)
+        np.testing.assert_allclose(squared_ward_tree(U, average=True, signed=True)[:, 2],
+                                   linkage(condensed, "average")[:, 2])
+
+    def test_anticorrelated_blocks_stay_apart(self):
+        rng = np.random.default_rng(32)
+        factor = rng.normal(size=(200, 1))
+        X = np.hstack((factor + .2 * rng.normal(size=(200, 4)), -factor + .2 * rng.normal(size=(200, 4))))
+        U = self.unit(X)
+        unsigned = average_levels(U, (.7,))[:, 0]
+        signed = average_levels(U, (.7,), signed=True)[:, 0]
+        self.assertEqual(len(np.unique(unsigned)), 1)  # |rho| is high everywhere: one cluster
+        self.assertEqual(len(np.unique(signed[:4])), 1)
+        self.assertEqual(len(np.unique(signed[4:])), 1)
+        self.assertNotEqual(signed[0], signed[4])
+
+
+
+class MemberMeanCorrelationTests(unittest.TestCase):
+    def test_matches_spearman_loop(self):
+        rng = np.random.default_rng(40)
+        X = rng.random((30, 7)) * (rng.random((30, 7)) < .7)
+        X[:, 3] = X[:, 2].max() - X[:, 2]  # anticorrelated with column 2
+        labels = np.array([0, 0, 1, 1, 1, 2, 3])
+        correlation = member_mean_correlation(sparse.csr_matrix(X), labels)
+        for cluster in (0, 1):
+            members = np.flatnonzero(labels == cluster)
+            mean = X[:, members].mean(axis=1)
+            for j in members:
+                self.assertAlmostEqual(correlation[j], stats.spearmanr(X[:, j], mean).statistic)
+        self.assertTrue(np.isnan(correlation[5]) and np.isnan(correlation[6]))
 
 
 if __name__ == "__main__":

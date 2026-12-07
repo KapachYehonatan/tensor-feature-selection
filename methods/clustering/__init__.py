@@ -14,7 +14,7 @@ import numpy as np
 
 from datasets.loading import AXIS_NAMES
 from methods.clustering.agglomerative import (AverageLinkage, ClusterMerge, CorrelationJoin, LatentComponentJoin,
-                                              SquaredWard)
+                                              SignedAverageLinkage, SquaredWard)
 from methods.clustering.aggregation import AGGREGATIONS, mean
 from methods.clustering.bernoulli_join import BacteriumJoin, BernoulliJoin
 from methods.clustering.structured import BlockCoClustering

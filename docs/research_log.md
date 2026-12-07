@@ -26,7 +26,9 @@ decisions are inferred and should be corrected where wrong.
   E11b: average linkage at the fixed level r = 0.7 beats Ward and PC1 fitted-fixed on Top-50 NNR (median −0.20,
   14/14 cohorts) with fidelity and AUROC kept. Adopted as the default on 2026-12-03; the focus moves to stages 2–3.
   E14: with the mean, a cluster's column is 37–130% more strongly associated with y than its raw features (medoid
-  6–77%); the mean is the default aggregation from 2026-12-06.
+  6–77%); the mean is the default aggregation from 2026-12-06. E16: the signed average linkage
+  (`SignedAverageLinkage`, distance 1 − ρ|ρ|) is the default from 2026-12-07; it differs from the unsigned partitions in
+  7 features of 2 cohorts, and no member moves against its cluster's mean.
 
 The rest of this section describes the pre-refactor comparison (E1–E4):
 - **Data:** 16 cMD/ASAP cohorts, binary disease-vs-control. Features are (bacterium, gene)
@@ -1321,6 +1323,90 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   - Same summaries, figures (plus paired differences to Identity) and agreement rule (now 17 × 17); a new metric
     that turns out interchangeable with an existing one is flagged for removal.
   - Pilot on JoS_2022 and QinJ_2012 first: the seven existing metrics must reproduce E15.
+- Enrichment ran: 2026-12-06, 16 cohorts, 90 min (log `logs/2026-12-06_182149.log`). Deviation: the full run was
+  launched before the pilot report (user decision, to leave the session); the pilot was not completed. The seven
+  original metrics reproduce the E15 run exactly (ReliefF to 1e-16; copy in `seven_metric_run/`).
+- Enrichment result (medians over 16 cohorts; paired difference to Identity, cohorts above it):
+  - Interchangeable (median agreement ≥ 0.8): AUROC effect, balanced information, ξ, dispersion and ReliefF densities
+    (0.80–0.94), one "marginal strength" family; whole-set AUROC and calibration slope (0.80).
+  - Chatterjee ξ and dispersion add nothing beyond the AUROC effect at the feature-set level. The calibration slope
+    is 0.10–0.21 everywhere (the fixed L2 model is strongly overconfident on these feature sets) and follows the
+    whole-set AUROC (Average +0.057, 16 of 16 above Identity).
+  - Factor-adjusted density partly follows the marginal family (0.60–0.71); Average and Bernoulli-join are below
+    Identity (2 and 1 of 16 above).
+  - Unique signal density (Top-1,000): Bernoulli-join above Identity in 16 of 16, Average 15, Bacteria collapse 14,
+    Ward 7. Synergy (Top-10): Bernoulli-join, Average and Bacteria collapse above Identity in 14 of 16, Ward 7. Both
+    agree moderately with interaction information (0.71, 0.69): together they say the clustered top columns repeat
+    each other less and complement each other more.
+  - Direction balance: 0.53–0.67 (a bit more of the signal in columns higher in cases), no method differs from
+    Identity (p ≥ 0.08).
+  - Not informative as built: non-linear GCM is below its permutation mean in 25% of rows and above in 5% (Top-10
+    chosen on the same labels: on permuted labels the ten are unrelated spurious columns that stay conditionally
+    associated, on real labels they repeat each other), the same problem as FOCI; signal outside the Top-100 is
+    about 1 for every method except Bacteria collapse (0.35: removing 100 of about 200 columns), because the L2
+    model spreads its weight over many columns; learning-curve ratio shows no clear difference (p ≥ 0.12).
+- Answer (enrichment): of the ten new metrics, two families agree with what E15 already had (marginal strength;
+  whole-set prediction), three are distinct and readable (unique signal, synergy, direction balance), and three are
+  not informative here (GCM, signal outside the top, learning-curve ratio). The picture of E15 stands: clustering
+  lowers per-column strength but leaves top columns less redundant and more complementary, and improves whole-set
+  prediction.
+- Decision: (pending, user)
+
+## 2026-12-07 E16: signed average linkage  [experiment]
+- Question: does the signed criterion change the average-linkage partitions at r = 0.7, and if so where and how much?
+- Why: the mean aggregation (E14) cancels signal if a cluster holds anticorrelated members; average linkage on
+  1 − ρ² ignores the sign. The signed distance 1 − ρ|ρ| (merge iff the mean of sign(ρ) ρ² between members is at least
+  r²) keeps anticorrelated features apart, as WGCNA's signed networks do, and equals the current rule when every pair
+  is positive. A look on JoS_2022 and QinJ_2012 found no negative member pair in the current partitions.
+- Spec (`experiments/signed_average_linkage.py`; `SignedAverageLinkage` in `methods/clustering/agglomerative.py`):
+  - Changed: the pairwise distance, 1 − ρ² against 1 − ρ|ρ|; same cut at 1 − r² = 0.51. Cost unchanged (all pairs
+    within a bacterium already; the Lance–Williams update is exact for the mean of any pairwise quantity).
+  - Fixed: r = 0.7, within bacteria, prevalence filter; full data of 16 cohorts plus fold_0 of JoS_2022 and QinJ_2012.
+    Unsigned partitions from the E11b cache; the signed class has its own cache folders (no new field, so the
+    unsigned cache keys are unchanged).
+  - Primary: features whose cluster differs and the adjusted Rand index. Secondary: negative member pairs in each
+    partition (exact, all pairs per cluster); stage 1 metrics (compression, fidelity mean and 10th percentile, RR,
+    largest cluster); fit time and peak memory.
+  - Decision rule: identical in all 16 cohorts → the signed rule becomes the default, E11b–E15 stand. Otherwise adopt it
+    if fidelity mean and 10th percentile change by at most 0.01 in every cohort and no signed cluster has a negative
+    pair; whether to rerun E15 is the user's decision.
+- Pre-checks: tests pass (new: signed equals unsigned on positive data, equals scipy average linkage on 1 − ρ|ρ|,
+  keeps two anticorrelated blocks apart that the unsigned rule merges).
+- Ran: 2026-12-07, 22 min (log `logs/2026-12-07_115028.log`), 18 scopes, no deviation. 92 tests pass.
+- Result (`outputs/1_clustering/E16_signed_average_linkage/tables/`):
+  - Partitions identical in 14 of 16 cohorts and both fold_0 spot checks. KarlssonFH_2013: 2 features differ (107,736
+    against 107,738 clusters); YeZ_2018: 5 features differ (543,564 features, same number of clusters). Adjusted Rand
+    index 1.0000 everywhere (to 4 decimals).
+  - Negative member pairs in the unsigned partition: 0 in 10 cohorts; 7–64 pairs in HMP_2019, KarlssonFH_2013,
+    NagySzakalD_2017, FengQ_2015 and YeZ_2018 (and 14 in QinJ fold_0), out of 1.6 × 10^8 to 1.3 × 10^9 member pairs
+    (below 10^-7). The signed partition keeps almost all of them (KarlssonFH 25 of 28): the signed rule bounds the
+    mean of sign(ρ) ρ² between clusters, not every pair, so weak negative pairs inside large positive clusters
+    remain.
+  - Stage 1 metrics: compression, fidelity (mean, 10th percentile) and RR equal to 6 decimals, except KarlssonFH and
+    YeZ (differences ≤ 1 × 10^-5).
+  - Fit time 70–381 s signed against 76–377 s unsigned; peak memory 3.5–31 GB, as before.
+- Answer: on our data the two rules are practically the same partition (7 features in 2 of 16 cohorts). By the pre-set
+  rule the signed variant is not adopted: the partitions are not identical everywhere, and the signed partitions still
+  contain negative pairs. That second condition was mis-specified: the signed rule prevents a cluster whose members
+  cancel on average, not every weak negative pair; the earlier look found no member negatively correlated with its
+  cluster mean in JoS_2022 and QinJ_2012.
+- What this does not show: the size of the remaining negative correlations (only counts were recorded); behaviour on
+  data with strong anticorrelation.
+- Corrected check (2026-12-07, user request; rule fixed before running: adopt the signed rule if no member of a signed
+  partition is negatively correlated with its cluster's mean column, in every cohort). For every member j of a cluster
+  of ≥ 2, s_j = Spearman(x_j, z_k) with z_k the mean of the raw values (the column the pipeline tests);
+  `evaluation/clustering.py: member_mean_correlation` (brute-force test against scipy), `--member-check` in the E16
+  module, 3 min, table `member_sign_check.csv`.
+  - Unsigned: 2 members with s_j < 0, both in KarlssonFH_2013 (smallest −0.32); none in the other 15 cohorts and the
+    two fold_0 scopes.
+  - Signed: 0 members with s_j < 0 and 0 below 0.1 in every scope; smallest s_j 0.33–0.41, 1st percentile 0.46–0.55,
+    median 0.77–0.87.
+  - Answer: by this rule the signed variant is adopted. The two members it changes in KarlssonFH are exactly the
+    members whose signal the mean would have cancelled.
+- Decision (user, 2026-12-07): the signed average linkage, `SignedAverageLinkage(level=0.7)`, is the default stage 1
+  procedure from now on. Experiments up to E15 keep `AverageLinkage` (pinned), so their results stay reproducible; the
+  partitions differ only in 7 features of KarlssonFH_2013 and YeZ_2018, so no rerun.
+
 
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.

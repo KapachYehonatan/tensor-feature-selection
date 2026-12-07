@@ -16,6 +16,7 @@ Spearman correlation of two features is u_j' u_l. Definitions: docs/stages/1_clu
 validated against exact ClustOfVar in E7 and E7b (docs/research_log.md).
 """
 from dataclasses import dataclass
+from functools import partial
 import heapq
 
 from numba import njit
@@ -84,6 +85,7 @@ class AverageLinkage(SquaredWard):
     """Average linkage on 1 - rho^2 within each bacterium: two clusters merge iff the mean rho^2 between their members
     is at least r^2, whatever their sizes. r is a fixed level (E11b), or the fitted-fixed level r_D if None (E11)."""
     level: float = None
+    signed = False  # class attribute, not a field: the cache keys of existing partitions stay the same
 
     def fit(self, X, context):
         """Cluster the features of every bacterium at the level.
@@ -97,12 +99,20 @@ class AverageLinkage(SquaredWard):
         """
         n_bacteria = len(cluster_members(context.axes[:, 0])[0])
         if self.level is not None:
-            labels = per_bacterium(X, context.axes[:, 0], average_levels, [(self.level,)] * n_bacteria)
+            labels = per_bacterium(X, context.axes[:, 0], partial(average_levels, signed=self.signed),
+                                   [(self.level,)] * n_bacteria)
             return labels, dict(level=self.level, levels=level_info(labels))
         levels, info = rule_levels(X, context.axes[:, 0], self.fixed, self.alpha, self.seed)
         fitted = [None if level is None else (level[FITTED],) for level in levels]
-        labels = per_bacterium(X, context.axes[:, 0], average_levels, fitted)
+        labels = per_bacterium(X, context.axes[:, 0], partial(average_levels, signed=self.signed), fitted)
         return labels, dict(info, levels=level_info(labels))
+
+
+class SignedAverageLinkage(AverageLinkage):
+    """Average linkage on 1 - rho |rho| (E16): two clusters merge iff the mean of sign(rho) rho^2 between their
+    members is at least r^2. The same rule as AverageLinkage when every pair is positively correlated; an
+    anticorrelated pair counts against merging, so the mean of a cluster's members does not cancel."""
+    signed = True
 
 
 @dataclass(frozen=True)
@@ -318,14 +328,15 @@ def level_info(labels):
 
 # ---------- Squared-correlation Ward and average linkage ----------
 
-def squared_ward_tree(U, average=False, block=2000):
+def squared_ward_tree(U, average=False, block=2000, signed=False):
     """Ward tree on distances sqrt(2 (1 - rho^2)), the Euclidean distances between the maps u u';
-    or the average-linkage tree on 1 - rho^2.
+    or the average-linkage tree on 1 - rho^2 (or on 1 - rho |rho| if signed).
 
     Args:
         U: Samples × features unit rank vectors.
         average: Average linkage on 1 - rho^2 instead of Ward.
         block: Features whose correlations are computed at once.
+        signed: With average linkage, use 1 - rho |rho| (an anticorrelated pair is far apart).
 
     Returns:
         scipy linkage matrix.
@@ -337,7 +348,8 @@ def squared_ward_tree(U, average=False, block=2000):
     for start in range(0, d, block):
         rho = U[:, start:start + block].T @ U[:, start:]
         for i in range(rho.shape[0]):
-            row = np.clip(1 - rho[i, i + 1:] ** 2, 0, None)
+            pair = rho[i, i + 1:]
+            row = np.clip(1 - pair * np.abs(pair), 0, 2) if signed and average else np.clip(1 - pair ** 2, 0, None)
             condensed[position:position + len(row)] = row if average else np.sqrt(2 * row)
             position += len(row)
     return ward_linkage(condensed, d, average)
@@ -478,17 +490,19 @@ def ward_levels(U, correlations):
                             for r in correlations])
 
 
-def average_levels(U, correlations):
-    """Cuts of the average-linkage tree on 1 - rho^2 where two clusters merge iff their mean rho^2 >= r^2.
+def average_levels(U, correlations, signed=False):
+    """Cuts of the average-linkage tree on 1 - rho^2 where two clusters merge iff their mean rho^2 >= r^2 (with signed,
+    on 1 - rho |rho|: iff their mean sign(rho) rho^2 >= r^2).
 
     Args:
         U: Samples × features unit rank vectors.
         correlations: Levels r.
+        signed: Signed criterion (SignedAverageLinkage).
 
     Returns:
         labels (features × levels).
     """
-    tree = squared_ward_tree(U, average=True)
+    tree = squared_ward_tree(U, average=True, signed=signed)
     return np.column_stack([fcluster(tree, t=1 - r ** 2, criterion="distance") for r in correlations])
 
 

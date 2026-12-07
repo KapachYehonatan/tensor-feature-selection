@@ -110,6 +110,11 @@ $$
 \frac{1}{|A| |B|} \sum_{j \in A} \sum_{l \in B} \rho_{jl}^2 \ge r^2
 $$
 
+  **Signed variant** (E16, `SignedAverageLinkage`; the default stage 1 procedure from 2026-12-07, at r = 0.7): the same with the distance $1 - \rho \lvert \rho \rvert$, so that
+  $A$ and $B$ merge iff the mean of $\mathrm{sign}(\rho_{jl}) \rho_{jl}^2$ is at least $r^2$. It equals the unsigned rule
+  when every pair is positive; an anticorrelated pair counts against merging, so the mean of a cluster's members does
+  not cancel. The Lance–Williams update is exact for the mean of any pairwise quantity, so time and memory are the same.
+
 - **PC1-corr ρ² - bacteria:** PC1 with the cost $1 - |v_A^\top v_B|$, i.e. the clusters merge iff
   their PC1 scores correlate at $|\rho| \ge r$. Candidates and summaries are as above. This cost can
   drop after a merge, so the method is run at one level. Dropped from E11 (2026-12-02): started from

@@ -9,6 +9,8 @@ Definitions: docs/stages/1_clustering.md.
 import numpy as np
 from scipy import sparse
 
+from methods.clustering.aggregation import cluster_members, standardized_ranks
+
 
 SEED = 42
 
@@ -236,3 +238,29 @@ def go_lift(labels, gene, go, null, n_draws=1_000_000):
         partner[draw] = rng.choice(block[gene[block] != gene[first[draw]]])
     similarity = simgic(weighted, total, gene[first], gene[partner])
     return float(similarity.mean() / null), float(coverage)
+
+
+def member_mean_correlation(X, labels):
+    """Spearman correlation of every member of a cluster (of at least two members) with the cluster's mean column.
+
+    The mean column is the mean aggregation of the raw values, the column the pipeline tests. A member with a
+    negative correlation moves against its cluster's column, so the mean cancels its signal (E16).
+
+    Args:
+        X: Samples × features matrix (the fitting rows), sparse or dense.
+        labels: Cluster label per feature.
+
+    Returns:
+        Correlation per feature (NaN for singletons).
+    """
+    X = sparse.csc_matrix(X, dtype=np.float64)
+    n = X.shape[0]
+    correlation = np.full(X.shape[1], np.nan)
+    for members in cluster_members(labels)[1]:
+        if len(members) < 2:
+            continue
+        values = X[:, members].toarray()
+        member_ranks = standardized_ranks(values)
+        mean_ranks = standardized_ranks(values.mean(axis=1, keepdims=True))[:, 0]
+        correlation[members] = member_ranks.T @ mean_ranks / n
+    return correlation

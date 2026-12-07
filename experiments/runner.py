@@ -46,6 +46,7 @@ FOLDERS = {
     "marginal_summaries": "2_selection/E13_marginal_summaries",
     "representation_gain": "2_selection/E14_representation_gain",
     "feature_target_measures": "2_selection/E15_feature_target_measures",
+    "signed_average_linkage": "1_clustering/E16_signed_average_linkage",
 }
 
 
