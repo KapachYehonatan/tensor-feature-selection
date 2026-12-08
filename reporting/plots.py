@@ -1,4 +1,6 @@
 """Figures drawn from saved experiment tables only (never fits a method)."""
+import textwrap
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -875,3 +877,235 @@ def plot_feature_target_measures(experiment, measures, agreement, metrics, group
     fig.tight_layout()
     fig.savefig(experiment.figures / "metric_agreement.png", dpi=150)
     plt.close(fig)
+
+
+def plot_nested_prediction(experiment, summary, folds, methods):
+    """E17 figures: per pipeline, the paired outer-AUROC difference to Identity per cohort (methods on x, cohorts as
+    points, median bar); and the chosen C (and K) per method and pipeline.
+
+    Args:
+        experiment: The Experiment.
+        summary: Rows of tables/cohort_summary.csv.
+        folds: Rows of tables/fold_results.csv.
+        methods: Method names in display order (Identity first).
+    """
+    pipelines = ["whole set", "Top-K", "whole set, C = 1"]
+    others = methods[1:]
+    rng = np.random.default_rng(0)
+    fig, axes = plt.subplots(1, len(pipelines), figsize=(5.5 * len(pipelines), 5), squeeze=False, sharey=True)
+    for ax, pipeline in zip(axes[0], pipelines):
+        part = summary[summary.pipeline.eq(pipeline)]
+        values = [part.loc[part.method.eq(name), "difference"].dropna().to_numpy() for name in others]
+        ax.boxplot(values, positions=range(len(others)), widths=.5, showfliers=False)
+        for x, points in enumerate(values):
+            ax.scatter(x + rng.uniform(-.12, .12, len(points)), points, s=14, zorder=3)
+        ax.axhline(0, color="gray", ls="--", lw=.8)
+        ax.set(title=pipeline, xticks=range(len(others)), ylabel="Outer AUROC minus Identity (per cohort)")
+        ax.set_xticklabels(others, rotation=20, ha="right", fontsize=8)
+        ax.grid(axis="y", alpha=.2)
+    fig.suptitle("Nested CV: paired AUROC difference to Identity (one point per cohort)")
+    fig.tight_layout(rect=(0, 0, 1, .94))
+    experiment.figures.mkdir(parents=True, exist_ok=True)
+    fig.savefig(experiment.figures / "auroc_differences.png", dpi=150)
+    plt.close(fig)
+
+    tuned = folds[folds.pipeline.isin(["whole set", "Top-K"])]
+    fig, axes = plt.subplots(1, 3, figsize=(16, 4.5))
+    for ax, (pipeline, column) in zip(axes, [("whole set", "C"), ("Top-K", "C"), ("Top-K", "K")]):
+        part = tuned[tuned.pipeline.eq(pipeline)]
+        table = part.groupby(["method", column]).size().unstack(fill_value=0).reindex(methods)
+        table.plot.bar(ax=ax, rot=20)
+        ax.set(title=f"{pipeline}: chosen {column}", xlabel="", ylabel="Outer folds")
+        ax.legend(title=column, fontsize=7)
+    fig.tight_layout()
+    fig.savefig(experiment.figures / "chosen_settings.png", dpi=150)
+    plt.close(fig)
+
+
+# E18 feature sets in display order: colour only for the two clusterings (the decision family), neutral inks and
+# marker shapes for Identity and the collapses (at most three hues side by side; dataviz reference palette)
+SET_STYLES = (("#191919", "o"), ("#8c8c8c", "^"), ("#8c8c8c", "s"), ("#257de0", "o"), ("#f47230", "D"))
+COHORT_LINE = "#c8c8c8"
+
+
+def cohort_dots(ax, wide, colors, markers):
+    """One dot per cohort and category, each cohort's dots joined by a thin line across the categories.
+
+    Args:
+        ax: Axes.
+        wide: Cohorts × categories table of values.
+        colors, markers: Style per category.
+    """
+    # A fixed small offset per cohort keeps its line straight and separates overlapping dots
+    offsets = np.linspace(-.15, .15, len(wide))
+    positions = np.arange(wide.shape[1])
+    for offset, (_, row) in zip(offsets, wide.iterrows()):
+        ax.plot(positions + offset, row.to_numpy(), color=COHORT_LINE, lw=.8, zorder=1)
+    for position, column in enumerate(wide.columns):
+        ax.scatter(position + offsets, wide[column], s=26, color=colors[position], marker=markers[position],
+                   edgecolor="white", linewidth=.6, zorder=3)
+    ax.set_xticks(positions)
+    ax.set_xticklabels([wrap(name) for name in wide.columns], fontsize=8)
+    ax.grid(axis="y", alpha=.25)
+
+
+def wrap(name, width=15):
+    """A long display name broken into lines.
+
+    Args:
+        name: Name.
+        width: Largest line length.
+
+    Returns:
+        Text with line breaks.
+    """
+    return "\n".join(textwrap.wrap(name, width))
+
+
+def style_handles(methods):
+    """Legend handles of the E18 feature sets.
+
+    Args:
+        methods: Set names in display order.
+
+    Returns:
+        List of Line2D handles.
+    """
+    return [Line2D([], [], ls="", marker=marker, color=color, markeredgecolor="white", markersize=7, label=name)
+            for name, (color, marker) in zip(methods, SET_STYLES)]
+
+
+def save_figure(fig, experiment, filename):
+    """Save a figure into the experiment's figure folder and close it.
+
+    Args:
+        fig: The figure.
+        experiment: The Experiment.
+        filename: File name.
+    """
+    experiment.figures.mkdir(parents=True, exist_ok=True)
+    fig.savefig(experiment.figures / filename, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
+def plot_nested_pipelines(experiment, summary, folds, k_curve, replication, decision, methods, pipelines):
+    """E18 figures; every cohort is its own dot or line, nothing is summarized across cohorts.
+
+    difference_to_identity.png: per pipeline, the AUROC difference to Identity per cohort and set (adjusted p of the
+    two clusterings above their columns). auroc_by_cohort.png: per pipeline, the outer AUROC of every set per cohort,
+    with Identity's fold AUROCs behind. pipelines_by_set.png: per set, the AUROC per cohort across pipelines.
+    k_profiles.png: per clustering and ordering, the difference to Identity against K, one line per cohort.
+    replication.png: pi1, discoveries per fold and resolution per cohort and set.
+
+    Args:
+        experiment: The Experiment.
+        summary: Rows of tables/cohort_summary.csv.
+        folds: Rows of tables/fold_results.csv.
+        k_curve: Rows of tables/k_curve.csv.
+        replication: Rows of tables/replication.csv.
+        decision: Rows of tables/decision.csv, or None (fewer than 5 cohorts).
+        methods: Set names in display order (Identity first, then the collapses, then the two clusterings).
+        pipelines: Pipeline names in display order.
+    """
+    colors, markers = [style[0] for style in SET_STYLES], [style[1] for style in SET_STYLES]
+    others = methods[1:]
+
+    # Difference to Identity, one panel per pipeline
+    fig, axes = plt.subplots(2, 3, figsize=(13, 9), sharey=True)
+    for ax, pipeline in zip(axes.ravel(), pipelines):
+        part = summary[summary.pipeline.eq(pipeline)]
+        cohort_dots(ax, part.pivot(index="dataset", columns="method", values="difference")[others], colors[1:],
+                    markers[1:])
+        ax.axhline(0, color="#191919", lw=.8)
+        for level in (-.01, .01):
+            ax.axhline(level, color="#666666", lw=.8, ls="--")
+        if decision is not None:
+            rows = decision[decision.rule.eq("prediction") & decision.pipeline.eq(pipeline)].set_index("method")
+            for position, method in enumerate(others):
+                if method in rows.index:
+                    ax.text(position, 1.01, f"adj. p {rows.adjusted_p[method]:.2g}", fontsize=7, ha="center",
+                            va="bottom", transform=ax.get_xaxis_transform())
+        ax.set_title(pipeline, pad=14)
+    for ax in axes[:, 0]:
+        ax.set_ylabel("Outer AUROC minus Identity")
+    fig.suptitle("AUROC difference to Identity per cohort (dashed: the ±0.01 margins of the decision rule;\n"
+                 "adjusted p: Westfall-Young over the 12 clustering tests)")
+    fig.tight_layout()
+    save_figure(fig, experiment, "difference_to_identity.png")
+
+    # AUROC per cohort, one row per pipeline; cohorts ordered by Identity's whole-set AUROC
+    identity_whole = summary[summary.method.eq("Identity") & summary.pipeline.eq(pipelines[0])]
+    cohorts = identity_whole.sort_values("auroc").dataset.tolist()
+    offsets = np.linspace(-.24, .24, len(methods))
+    fig, axes = plt.subplots(len(pipelines), 1, figsize=(13, 2.3 * len(pipelines)), sharex=True, sharey=True)
+    for ax, pipeline in zip(axes, pipelines):
+        part = summary[summary.pipeline.eq(pipeline)].pivot(index="dataset", columns="method", values="auroc")
+        part = part.reindex(index=cohorts, columns=methods)
+        identity_folds = folds[folds.method.eq("Identity") & folds.pipeline.eq(pipeline)]
+        for x, cohort in enumerate(cohorts):
+            values = identity_folds.loc[identity_folds.dataset.eq(cohort), "auroc"]
+            ax.scatter(np.full(len(values), x + offsets[0]), values, marker="_", s=60, color="#b0b0b0", lw=.8,
+                       zorder=1)
+            ax.plot(x + offsets, part.loc[cohort].to_numpy(), color=COHORT_LINE, lw=.8, zorder=2)
+        for offset, method, color, marker in zip(offsets, methods, colors, markers):
+            ax.scatter(np.arange(len(cohorts)) + offset, part[method], s=24, color=color, marker=marker,
+                       edgecolor="white", linewidth=.5, zorder=3)
+        ax.set_title(pipeline, fontsize=10, loc="left")
+        ax.set_ylabel("Outer AUROC")
+        ax.grid(axis="y", alpha=.25)
+    axes[-1].set_xticks(range(len(cohorts)))
+    axes[-1].set_xticklabels(cohorts, rotation=30, ha="right", fontsize=8)
+    axes[-1].set_xlabel("Cohort (ordered by Identity's whole-set AUROC)")
+    fold_handle = Line2D([], [], ls="", marker="_", markersize=10, color="#b0b0b0", label="Identity, one outer fold")
+    fig.legend(handles=style_handles(methods) + [fold_handle], loc="upper center", ncol=6, fontsize=8,
+               bbox_to_anchor=(.5, 1.0), frameon=False)
+    fig.suptitle("Outer AUROC per cohort and feature set (mean of the outer folds)", y=1.02)
+    fig.tight_layout(rect=(0, 0, 1, .98))
+    save_figure(fig, experiment, "auroc_by_cohort.png")
+
+    # Pipelines per set
+    fig, axes = plt.subplots(1, len(methods), figsize=(3.4 * len(methods), 4.8), sharey=True)
+    for ax, method, color, marker in zip(axes, methods, colors, markers):
+        wide = summary[summary.method.eq(method)].pivot(index="dataset", columns="pipeline", values="auroc")
+        cohort_dots(ax, wide[pipelines], [color] * len(pipelines), [marker] * len(pipelines))
+        ax.set_title(method, fontsize=10)
+    axes[0].set_ylabel("Outer AUROC")
+    fig.suptitle("Outer AUROC per cohort across pipelines, for each feature set")
+    fig.tight_layout()
+    save_figure(fig, experiment, "pipelines_by_set.png")
+
+    # Difference to Identity against K, one line per cohort coloured by its size
+    sizes = folds.groupby("dataset").n_samples.first()
+    norm = matplotlib.colors.Normalize(sizes.min(), sizes.max())
+    shades = matplotlib.colors.LinearSegmentedColormap.from_list("cohort size", ["#a9c9f0", "#0b3d7a"])
+    clusterings, orderings = methods[-2:], pipelines[1:]
+    fig, axes = plt.subplots(len(clusterings), len(orderings), figsize=(3.2 * len(orderings), 3.3 * len(clusterings)),
+                             sharex=True, sharey=True, squeeze=False)
+    for row, method in enumerate(clusterings):
+        for ax, ordering in zip(axes[row], orderings):
+            part = k_curve[k_curve.method.eq(method) & k_curve.pipeline.eq(ordering)]
+            for cohort, lines in part.groupby("dataset"):
+                lines = lines.sort_values("K")
+                ax.plot(lines.K, lines.difference, color=shades(norm(sizes[cohort])), lw=1)
+            ax.axhline(0, color="#191919", lw=.8)
+            ax.set_xscale("log")
+            ax.grid(alpha=.25)
+            ax.set_title(f"{method}\n{ordering}" if row == 0 else ordering, fontsize=8)
+        axes[row, 0].set_ylabel(f"AUROC minus Identity\n({method})", fontsize=8)
+    for ax in axes[-1]:
+        ax.set_xlabel("K (columns kept)")
+    fig.colorbar(matplotlib.cm.ScalarMappable(norm, shades), ax=axes, label="Cohort size n", shrink=.6)
+    fig.suptitle("AUROC difference to Identity at each K (C tuned per K), one line per cohort")
+    save_figure(fig, experiment, "k_profiles.png")
+
+    # Replication of discoveries
+    panels = (("pi1", "π̂1 of held-out p-values", "linear"), ("discoveries_per_fold", "Discoveries per fold", "symlog"),
+              ("resolution", "Raw features per discovered column", "log"))
+    fig, axes = plt.subplots(len(panels), 1, figsize=(7.5, 10), sharex=True)
+    for ax, (column, label, scale) in zip(axes, panels):
+        cohort_dots(ax, replication.pivot(index="dataset", columns="method", values=column)[methods], colors, markers)
+        ax.set_yscale(scale, **({"linthresh": 1} if scale == "symlog" else {}))
+        ax.set_ylabel(label)
+    fig.suptitle("Discoveries (Mann-Whitney + BY on the outer training rows) and their held-out replication")
+    fig.tight_layout()
+    save_figure(fig, experiment, "replication.png")

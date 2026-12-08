@@ -10,7 +10,7 @@ from evaluation.clustering import (feature_fidelity, fidelity, go_lift, go_null,
                                    redundancy_reduction, simgic, simgic_weights)
 from methods.clustering import (AverageLinkage, AxisCollapse, BacteriumJoin, BernoulliJoin, BlockCoClustering,
                                 ClusterMerge, CorrelationJoin, FeatureContext, Identity, LatentComponentJoin,
-                                RandomControl, SquaredWard, represent)
+                                RandomControl, SignedBacteriumJoin, SquaredWard, represent)
 from methods.clustering.agglomerative import (RULES, average_levels, latent_component_merges, nearest_neighbours,
                                               squared_ward_tree,
                                               rank1_direction, rank1_merged, rule_levels, shuffle_maxima,
@@ -124,6 +124,34 @@ class StructuredClusteringTests(unittest.TestCase):
         for expected, actual in zip(filtered, per_bacterium):
             np.testing.assert_array_equal(expected, actual)
         np.testing.assert_array_equal(join.fit(X, context)[0], join.fit(X, toy_context(X.shape[1]))[0])
+
+    def test_signed_bacterium_join_equals_unsigned_without_negative_edges(self):
+        rng = np.random.default_rng(6)
+        bases = rng.random((80, 4)) < rng.uniform(.1, .5, 4)
+        # Columns c and c + 3 share a base and a bacterium (bacterium = c % 3)
+        detected = bases[:, np.arange(24) // 6] ^ (rng.random((80, 24)) < .03)
+        X = sparse.csr_matrix(detected * rng.uniform(.1, 5, detected.shape))
+        context = toy_context(X.shape[1])
+        unsigned = BacteriumJoin(workers=1)
+        phi = unsigned.within_bacterium_edges(X, context)[2]
+        self.assertGreater(len(phi), 0)
+        self.assertTrue(np.all(phi > 0))
+        np.testing.assert_array_equal(SignedBacteriumJoin(workers=1).fit(X, context)[0], unsigned.fit(X, context)[0])
+
+    def test_signed_bacterium_join_keeps_exclusive_blocks_apart(self):
+        rng = np.random.default_rng(5)
+        base = rng.random(80) < .4
+        detected = rng.random((80, 12)) < .3
+        detected[:, [0, 3]] = base[:, None]  # a co-detected block in bacterium 0
+        detected[:, [6, 9]] = ~base[:, None]  # its mutually exclusive partner, also in bacterium 0
+        X = sparse.csr_matrix(detected * rng.uniform(.1, 5, detected.shape))
+        context = toy_context(X.shape[1])
+        unsigned = BacteriumJoin(workers=1).fit(X, context)[0][:, 0]
+        signed = SignedBacteriumJoin(workers=1).fit(X, context)[0][:, 0]
+        self.assertEqual(len(set(unsigned[[0, 3, 6, 9]])), 1)
+        self.assertEqual(signed[0], signed[3])
+        self.assertEqual(signed[6], signed[9])
+        self.assertNotEqual(signed[0], signed[6])
 
     def test_random_control_keeps_sizes_and_is_reproducible(self):
         X = correlated_detections(80, 12, np.random.default_rng(3))

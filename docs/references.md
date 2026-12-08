@@ -284,3 +284,34 @@ were not confirmed.
   - **Hanley & McNeil (1982).** The meaning and use of the area under a ROC curve. *Radiology* 143, 29–36. Standard
     error of the AUROC from the two class sizes; at AUROC 0.75 it matched a simulation for 82/74 (0.0387 against
     0.0388). Used here to size per-cohort noise: about 0.04 at n ≈ 150 against 0.02 at n ≈ 700.
+
+## Selectors, L1 paths and multiplicity for E18 (citations checked 2026-12-08)
+Bibliographic details checked against the publisher or arXiv records; the claims used here are standard results,
+not re-read from the full texts.
+- **Fan & Fan (2008).** High-dimensional classification using features annealed independence rules. *Ann. Statist.*
+  36(6), 2605–2637. FAIR keeps the features with the largest two-sample t-statistics, then fits an independence
+  classifier. Our pooled-t ordering is its screening step, followed by the L2 logistic instead.
+- **Peng, Long & Ding (2005).** (listed above.) E18 uses their max-relevance min-redundancy greedy form with the mean
+  redundancy, and the max form as a variant, both on Spearman correlations instead of mutual information.
+- **Tibshirani, Bien, Friedman, Hastie, Simon, Taylor & Tibshirani (2012).** Strong rules for discarding predictors
+  in lasso-type problems. *JRSS-B* 74(2), 245–266. The sequential strong rule can discard an active predictor, so it
+  is combined with a KKT check; the paper covers penalized logistic regression. Its glmnet strategy solves on the
+  ever-active set and adds KKT violators until none remain; the E18 L1 path uses that working set (the strong set
+  was too large for liblinear to converge on). Checked 2026-12-08 (web search, arXiv 1011.2234).
+- **Minoux (1978).** Accelerated greedy algorithms for maximizing submodular set functions. In *Optimization
+  Techniques*, Lecture Notes in Control and Information Sciences 7, Springer (doi:10.1007/BFb0121195). Lazy greedy:
+  when a candidate's marginal score can only fall as the selection grows, a stale score is an upper bound, so only
+  the candidates with the highest bounds are re-evaluated (later CELF, Leskovec et al. 2007). E18's max-redundancy
+  mRMR has this property and uses it; the mean form does not. Checked 2026-12-08 (web search; pages not verified).
+- **Rosset, Zhu & Hastie (2004).** Boosting as a regularized path to a maximum margin classifier. *JMLR* 5,
+  941–973. L1-regularized paths of convex losses. Cited, with Tibshirani (2013), for the bound of at most n non-zero
+  coefficients at one penalty.
+- **Tibshirani (2013).** The lasso problem and uniqueness. *Electron. J. Statist.* 7, 1456–1490. A lasso solution
+  with at most min(n, p) non-zeros exists, and it is unique when the predictors are continuous (in general position).
+- **Westfall & Young (1993).** *Resampling-Based Multiple Testing: Examples and Methods for p-Value Adjustment.*
+  Wiley. The step-down max-T procedure: it estimates the dependence between the test statistics by resampling and is
+  never less powerful than Holm. Strong FWER control rests on their subset pivotality condition. Used for the E18
+  decision family, with joint sign flips of whole cohorts.
+- **Storey (2002).** A direct approach to false discovery rates. *JRSS-B* 64(3), 479–498. The estimate
+  $\hat\pi_0 = \#\{p > \lambda\} / ((1 - \lambda) m)$ is conservative (biased upward). E18 uses $1 - \hat\pi_0$ on
+  held-out p-values as a lower bound on the share of discoveries that replicate.

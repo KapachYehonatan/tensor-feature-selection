@@ -113,3 +113,23 @@ class BacteriumJoin(BernoulliJoin):
         order = np.argsort((i.astype(np.uint64) << np.uint64(32)) | j.astype(np.uint64))  # pairs are unique
         return i[order], j[order], phi[order]
 
+
+@dataclass(frozen=True)
+class SignedBacteriumJoin(BacteriumJoin):
+    """BacteriumJoin on positive edges only (phi >= threshold): genes that replace each other (anti-co-detected) are
+    never joined, so the mean of a cluster's members does not mix opposite detection patterns."""
+
+    def within_bacterium_edges(self, X, context):
+        """Edges inside one bacterium with phi >= threshold.
+
+        Args:
+            X: Samples × features matrix.
+            context: FeatureContext with the feature axes.
+
+        Returns:
+            i, j (int32), phi (float32) edge arrays, sorted by (i, j).
+        """
+        i, j, phi = super().within_bacterium_edges(X, context)
+        positive = phi > 0
+        return i[positive], j[positive], phi[positive]
+

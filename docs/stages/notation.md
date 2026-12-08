@@ -46,6 +46,12 @@
   (stage 2 doc, FOCI).
 - $\Delta$, $C(q)$, $1 - \hat\pi_0$: signal density, concentration and non-null share of a feature set
   (`docs/stages/2_selection.md`).
+- $D$: the diagonal matrix of inverse training SDs of the columns (the scaling of the logistic model);
+  $K = Z D^2 Z^\top + 1 1^\top$ is the model's kernel.
+- $\mathrm{rel}(k) = \left| \rho(z_k, y) \right|$ and $\mathrm{red}(k, s) = \left| \rho(z_k, z_s) \right|$:
+  relevance and redundancy in mRMR (stage 2 doc, E18).
+- $\hat\pi_1 = 1 - \hat\pi_0$ of held-out p-values: the replication rate of a set of discoveries
+  (`docs/stages/3_test.md`).
 
 ## Fitting rule
 Stages 1 and 2 never use $y$, except where a stage doc says so. Everything is fitted on the

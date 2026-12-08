@@ -1,4 +1,5 @@
-"""Stage 4 evaluation: discoveries on real labels compared with label-shuffled data.
+"""Stage 4 evaluation: discoveries on real labels compared with label-shuffled data, and how well discoveries made on
+training rows hold up on held-out rows.
 
 Shuffling the labels (keeping class counts) creates the global null: every
 discovery on shuffled labels is false. Comparing the real discovery count with
@@ -8,6 +9,13 @@ not an estimate of the false discovery proportion of the real set.
 import hashlib
 
 import numpy as np
+from scipy import stats
+
+from evaluation.selection import storey_pi0
+from methods.correction import by
+from methods.statistical_tests import WORKERS, mann_whitney_p_values, pooled_ranks
+
+MIN_HELD_OUT = 20  # fewest held-out p-values for a replication rate
 
 
 def label_permutations(y, key, n_shuffles, seed=42):
@@ -45,3 +53,68 @@ def discovery_statistics(shuffled_counts, real_count):
                 shuffle_p_value=(exceedances + 1) / (len(counts) + 1),
                 mean_shuffled_discoveries=float(counts.mean()),
                 null_any_discovery_rate=float(np.mean(counts > 0)))
+
+
+def held_out_p_values(Z_test, y_test, direction, workers=WORKERS):
+    """One-sided asymptotic Mann-Whitney p-values on held-out rows, in a given direction (tie and continuity
+    corrected, as scipy.stats.mannwhitneyu(alternative="greater" / "less", method="asymptotic")).
+
+    Args:
+        Z_test: Held-out rows × columns, nonnegative sparse.
+        y_test: Held-out labels.
+        direction: +1 per column if cases are expected higher, -1 if lower.
+        workers: Threads.
+
+    Returns:
+        P-values; NaN for a column constant on the held-out rows (untestable).
+    """
+    ranks, zero_ranks, tie_terms = pooled_ranks(Z_test, workers)
+    y = np.asarray(y_test, dtype=np.float64)
+    n, n1 = len(y), y.sum()
+    n0 = n - n1
+    # U - n1 n0 / 2 equals the cases' rank sum minus its null mean
+    centered_u = ranks.T @ (y - y.mean())
+    variance = n1 * n0 / 12 * ((n + 1) - tie_terms / (n * (n - 1)))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        z = (direction * centered_u - .5) / np.sqrt(variance)
+    return np.where(variance > 0, stats.norm.sf(z), np.nan)
+
+
+def replication_fold(Z_train, y_train, Z_test, y_test, alpha=.10, workers=WORKERS):
+    """Discoveries on the training rows and their held-out evidence (E18 stages 3-4).
+
+    Two-sided Mann-Whitney on the training rows with BY at alpha over all tested columns; then, for each discovery,
+    a one-sided Mann-Whitney p-value on the held-out rows in the direction of its training effect.
+
+    Args:
+        Z_train, Z_test: Training and held-out rows × columns (columns vary on the training rows).
+        y_train, y_test: Their labels.
+        alpha: BY level.
+        workers: Threads.
+
+    Returns:
+        Discovered column positions, their held-out p-values.
+    """
+    ranks, zero_ranks, tie_terms = pooled_ranks(Z_train, workers)
+    p = mann_whitney_p_values(ranks, zero_ranks, tie_terms, y_train, workers)[0]
+    discovered = np.flatnonzero(by(p, alpha=alpha))
+    y = np.asarray(y_train, dtype=np.float64)
+    direction = np.sign(ranks[:, discovered].T @ (y - y.mean()))
+    return discovered, held_out_p_values(Z_test[:, discovered], y_test, direction, workers)
+
+
+def replication_rate(p_values, min_count=MIN_HELD_OUT):
+    """pi1 = 1 - Storey's pi0 of held-out p-values: a lower bound on the share of discoveries with a real held-out
+    effect in the training direction. Not an FDR estimate.
+
+    Args:
+        p_values: Held-out p-values pooled over folds (NaN entries are left out).
+        min_count: Fewest p-values for an estimate.
+
+    Returns:
+        pi1, or NaN if fewer than min_count p-values.
+    """
+    p_values = np.asarray(p_values, dtype=np.float64)
+    if np.count_nonzero(~np.isnan(p_values)) < min_count:
+        return np.nan
+    return 1 - storey_pi0(p_values)

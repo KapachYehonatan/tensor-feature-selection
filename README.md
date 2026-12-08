@@ -10,8 +10,8 @@ Methods should generalize beyond these datasets.
 | Stage | Question | Code | Current options |
 |---|---|---|---|
 | 0. Preprocessing | Which features are observed often enough? | `methods/preprocessing.py` | prevalence filter |
-| 1. Clustering | How do we reduce the dimension, and how is a cluster turned into one feature? | `methods/clustering/` | partitions: `Identity`, `AxisCollapse`, `BernoulliJoin`, `BacteriumJoin`, `BlockCoClustering`, `SquaredWard`, `AverageLinkage`, `SignedAverageLinkage` (default, r = 0.7, E16), `LatentComponentJoin`, `RandomControl`; aggregations: `mean` (default, E14), `detected_fraction`, `medoid` |
-| 2. Selection | In what order, and which features, do we select? | `methods/selection.py` | `flat`, `correlation_filter` |
+| 1. Clustering | How do we reduce the dimension, and how is a cluster turned into one feature? | `methods/clustering/` | partitions: `Identity`, `AxisCollapse`, `BernoulliJoin`, `BacteriumJoin`, `SignedBacteriumJoin` (E18), `BlockCoClustering`, `SquaredWard`, `AverageLinkage`, `SignedAverageLinkage` (default, r = 0.7, E16), `LatentComponentJoin`, `RandomControl`; aggregations: `mean` (default, E14), `detected_fraction`, `medoid` |
+| 2. Selection | In what order, and which features, do we select? | `methods/selection.py` | `flat`, `correlation_filter`; orderings for nested CV (E18): `pooled_t_order`, `mrmr_order` (max or mean redundancy), `l1_entry_order` |
 | 3. Test | What is the evidence of association with the target? | `methods/statistical_tests.py` | `mann_whitney` (p), `bins_evalue` (e) |
 | 4. MMC | Which features are discoveries under multiple testing? | `methods/correction.py` | `by`, `ebh` |
 
@@ -50,7 +50,7 @@ Data passed between stages:
 |---|---|---|
 | 1. Clustering | `clustering.py` | compression; redundancy reduction (share of the raw features' excess λ − 1 removed, where λ = mean (n − 1)ρ² over pairs, 1 = chance); fidelity (mean ρ² of every feature with its cluster feature, singletons included); GO lift (mean simGIC of a feature to its cluster-mates over propagated BP + MF terms, against random feature pairs) with its GO coverage |
 | 2. Selection | `selection.py` | CV Top-K AUROC (fold mean ± SD; pooled out-of-fold AUROC, precision, recall and F1 stay in the tables but are not reported); the same with K chosen for each fold on the other folds (one number per method and cohort); nearest-neighbour redundancy (NNR) of the Top-K: the mean over the chosen features of the largest Spearman ρ² with another chosen feature (0 = none related, 1 = every one has a duplicate), with its chance level (the same statistic after shuffling each column's samples independently) |
-| 3. Test | (to be defined) | |
+| 3. Test | `correction.py` | held-out replication (E18): BY discoveries on the outer training rows, their one-sided held-out Mann-Whitney p-values on the outer test rows, and per cohort $\hat\pi_1 = 1 - \hat\pi_0$ (Storey) of the pooled p-values, a lower bound on the share that replicates (`docs/stages/3_test.md`) |
 | 4. MMC | `correction.py` | discoveries; their NNR and its chance level (above 10,000 discoveries, the mean over 10,000 random ones, each against all); shuffle p-value; global-null rate of ≥ 1 discovery |
 
 No metric yet measures FDR or power: that needs data with a known truth (see `docs/research_log.md`).
@@ -106,6 +106,19 @@ setsid nohup .venv/bin/python -m experiments.run_limited experiments.average_lin
 figures, with no fitting (`.venv/bin/python -m experiments.method_shortlist`). Its prediction summary is the CV
 AUROC with K ∈ {2, 5, 10, 20, 50, 100} chosen for each fold on the other folds (`evaluation/selection.py:
 held_out_k_auroc`).
+
+`experiments.nested_pipelines` (E18) runs nested CV (5 repeats × 5 outer folds, 10 inner folds) for five feature
+sets and six pipelines with one kernel L2 logistic model (`docs/stages/2_selection.md`), plus the held-out
+replication of BY discoveries (`docs/stages/3_test.md`). Finished folds are kept in `tables/parts/`, so a stopped run
+resumes. `--member-check` fits (or loads) the signed Bernoulli-join partitions and checks them with E16's rule; run it
+first, 6 at once (a fit is single-threaded but needs up to about 30 GB), then the folds, 12 at once with 4 threads
+each. `--plot-only` redraws from the saved tables:
+```bash
+setsid nohup .venv/bin/python -m experiments.run_limited experiments.nested_pipelines --cpus 48 --member-check --processes 6 --workers 8 > /dev/null 2>&1 < /dev/null &
+```
+```bash
+setsid nohup .venv/bin/python -m experiments.run_limited experiments.nested_pipelines --cpus 48 > /dev/null 2>&1 < /dev/null &
+```
 
 An experiment writes all its tables after each dataset:
 `clustering.csv`, `predictions.csv.gz`, `prediction_summary.csv`, `topk_redundancy.csv` and

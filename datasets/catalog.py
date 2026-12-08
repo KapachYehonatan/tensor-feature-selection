@@ -10,3 +10,7 @@ NEW_DATASETS = (
 REAL_DATASETS = ORIGINAL_DATASETS + NEW_DATASETS
 # Prepared 2026-12-07 (research log, "Cohort set"); not yet used by any experiment
 ADDED_DATASETS = ("WallenZD_2022", "BoktorJC_2023", "NishiwakiH_2024", "MetaCardis_2020_a_IHD")
+# The cohort set from 2026-12-07 (research log, "Cohort set"): n >= about 150 (WirbelJ_2018, 125, by exception) plus
+# the four added cohorts. Experiments from E17 on use it; REAL_DATASETS stays for E1-E16.
+DROPPED_DATASETS = ("YeZ_2018", "KarlssonFH_2013", "NagySzakalD_2017", "FengQ_2015", "HMP_2019_ibdmdb_unique")
+COHORTS = tuple(name for name in REAL_DATASETS if name not in DROPPED_DATASETS) + ADDED_DATASETS

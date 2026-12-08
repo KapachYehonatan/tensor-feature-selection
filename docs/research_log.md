@@ -1454,6 +1454,139 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
 - Next: the user decides when experiments switch to the new set.
 
 
+## 2026-12-07 E17: nested-CV prediction on the 15-cohort set  [experiment]
+- Question: with honest tuning, do the signed average-linkage features predict better than the raw features, as a whole
+  set and as a Top-K, across the 15 cohorts?
+- Spec (`experiments/nested_prediction.py`; protocol in `docs/stages/2_selection.md`, "Nested CV"):
+  - Cohorts: `COHORTS` (the 15 of the 2026-12-07 cohort set); the two MetaCardis cohorts count as independent (user).
+  - Feature sets: SignedAverageLinkage r = 0.7, Identity, Bacteria collapse, Gene collapse; mean aggregation.
+  - Pipelines (scaled, class-balanced L2 logistic): whole set, C tuned; Top-K by Mann-Whitney, K and C tuned; plus the
+    whole set at C = 1 for reference to E15.
+  - Outer: 5 repeats (seeds 42–46) × stratified 5-fold; partitions refit per outer training set. Inner: stratified
+    10-fold on the outer training rows; partition and column scaling reused (label-free), Top-K ranking recomputed per
+    inner training set. Grids C ∈ {10⁻⁴, …, 10}, K ∈ {2, 5, 10, 20, 50, 100}; choice by the pooled inner balanced
+    log-loss, ties to the stronger penalty and smaller K.
+  - Whole-set fits through the n × n kernel (`dual_logistic`; equal to liblinear to 10⁻⁵ in a unit test).
+  - Primary: outer AUROC per cohort and its paired difference to Identity. Secondary: balanced log-loss, calibration
+    slope, chosen C and K, fold SD, Nadeau–Bengio intervals (display).
+  - Decision rule per pipeline: Wilcoxon over the 15 cohorts, Holm over the 3 sets; better if p < 0.05 and median
+    difference ≥ +0.01, worse if p < 0.05 and ≤ −0.01, otherwise no clear difference. Sensitivity: the four
+    Parkinson's cohorts as one unit.
+  - Runtime: about 1 h wall per repeat (75 partitions); pilot (one repeat) on JoS_2022 and WallenZD_2022 first; check
+    that the C = 1 whole set reproduces E15 on JoS_2022.
+- Pre-checks: tests pass (new: the kernel fit equals liblinear to 10⁻⁵ at C = 10⁻³ to 10 with a penalized intercept and
+  a constant column; the tuning choice by brute force).
+- Pilot (2026-12-07, one repeat, JoS_2022 and WallenZD_2022, 5 processes; log `logs/2026-12-07_125604.log`): 23 min.
+  - Time per outer fold (4 feature sets): JoS 2–5 min, WallenZD 16–19 min (Identity 8 min: 10 inner Mann-Whitney
+    rankings on 676k columns); peak memory 2–14 GB.
+  - Reproduction failed narrowly, and the reason is in E15: the C = 1 whole set gives JoS Identity 0.785 against E15's
+    0.791, Gene collapse 0.806 against 0.808 (Bacteria collapse and average linkage equal). On one fold, liblinear at its
+    default tolerance (10⁻⁴, as `new_model`) stops after 10 iterations with probabilities up to 0.09 away from the
+    optimum (AUROC 0.804); at tolerance 10⁻⁸ it gives 0.792, equal to the kernel fit (probabilities within 2 × 10⁻⁵).
+    So E15's whole-set AUROCs (and E9–E15 Top-K fits on many columns, less so) come from an unconverged fit; E17's are
+    exact.
+  - Chosen C for the whole set: 10⁻⁴ or 10⁻³ for Identity, Gene collapse and both sets on WallenZD, the lower edge of
+    the grid, so the optimum may lie below it. Calibration slope after tuning: 0.39–1.09 (fixed C = 1: 0.12–0.27).
+- Deviation (user decision, 2026-12-07): C grid extended to {10⁻⁶, …, 10} (8 values); the pilot folds were deleted
+  and rerun with the full run; 8 processes.
+- Deviation (user, 2026-12-07): at most 48 of 96 cores. The first full launch (8 processes × 11 threads, BLAS threads
+  18) was stopped after 4 min, no fold finished. Relaunched with a hard CPU quota (`run_limited --cpus 48`, systemd
+  CPUQuota) and 6 processes × 8 threads (BLAS threads 8); expected 11–15 h.
+- Result (`outputs/2_selection/E17_nested_prediction/tables/`; log `logs/2026-12-07_134338.log`): 375 outer folds,
+  no errors, 9.6 h wall (13:43–23:20). Peak memory per fold 11.6 GB median, 34 GB max (JieZ).
+  - Decision rule: no clear difference for every set in both pipelines (Holm p = 1 in all six comparisons).
+    Median difference to Identity, whole set: signed +0.006 (9 of 15 cohorts above), Gene collapse +0.002, Bacteria
+    collapse −0.002. Top-K: signed −0.000, Gene collapse +0.000, Bacteria collapse +0.006. The Parkinson's-merged
+    sensitivity agrees (all p ≥ 0.11).
+  - Reference, fixed C = 1 (not part of the rule): signed +0.017 (11 of 15 above, unadjusted p = 0.026, Holm 0.051),
+    Bacteria collapse −0.029 (Holm 0.006). So the E15 whole-set gain of the clustered sets is mostly a tuning effect:
+    tuning raises Identity (median AUROC 0.785 → 0.800) more than the signed set (0.789 → 0.793).
+  - The signed set's differences are heterogeneous, not uniformly zero: whole set +0.11 WirbelJ, +0.07 ZhuF, +0.04
+    BoktorJC against −0.03 LiJ and NishiwakiH. Top-K differences are small for signed and Gene collapse (within
+    ±0.025) and large in both directions for Bacteria collapse (−0.11 to +0.12).
+  - Calibration slope (median over cohorts) moves from 0.12–0.24 at C = 1 to 0.65–0.84 after tuning.
+  - Chosen whole-set C follows the column count: Bacteria collapse 10⁻² (220 columns), signed 10⁻⁴–10⁻³ (137k),
+    Identity and Gene collapse 10⁻⁵ (444k–656k). The lower edge 10⁻⁶ is chosen in 67 of 375 Identity folds (18%) and
+    52 Gene collapse folds (14%). Derived here (sketch): as C → 0 the L2 logistic weight is proportional to its
+    gradient at zero, the class-weighted difference of scaled column means, so the ranking (and AUROC) converges as C
+    falls; the edge should matter little for AUROC (not checked numerically).
+  - Chosen K: 100 (the upper edge) in 39–54% of folds for every set.
+- Interpretation (empirical): with honest tuning none of the clustered or collapsed sets predicts better or worse than
+  the raw features across the 15 cohorts; the signed set helps strongly in a few cohorts and loses slightly in others.
+- Decision: (pending, user)
+
+## 2026-12-08 E18: nested-CV pipelines and held-out replication of discoveries  [experiment]
+- Question: with honest tuning, do clustered or collapsed feature sets predict better than raw features under
+  marginal, redundancy-aware and conditional selection, and do their marginal discoveries replicate better on held-out
+  samples? Claim types: prediction (AUROC); replicability of marginal discoveries (not FDR, which needs known truth).
+- Spec (`experiments/nested_pipelines.py`; protocol in `docs/stages/2_selection.md`, "Six pipelines", and
+  `docs/stages/3_test.md`; design agreed with the user 2026-12-08):
+  - Cohorts: `COHORTS` (15; the two MetaCardis cohorts count as independent).
+  - Feature sets, mean aggregation: Identity, Bacteria collapse, Gene collapse, signed average linkage r = 0.7 and,
+    new, signed Bernoulli-join - bacteria (positive φ ≥ 0.7 edges only, so the mean never mixes anti-co-detected
+    genes; the unsigned version is not justified for generic data, user).
+  - Protocol of E17: 5 repeats (seeds 42–46) × stratified 5-fold outer, stratified 10-fold inner; label-free steps
+    (prevalence filter, partition, mean, column scale) fitted on the outer training rows and reused in the inner
+    folds; C ∈ {10⁻⁶, …, 10}; choice by the pooled inner balanced log-loss, ties to the stronger penalty, then smaller
+    K; one model, the scaled class-balanced L2 logistic fitted exactly through its kernel.
+  - Six pipelines: the whole set (C tuned) and five orderings recomputed on every training set, cut at
+    K ∈ {2, 5, 10, 20, 50, 100, 200, 500, 1000} (K and C tuned): Top-K Mann-Whitney (as E17), Top-K pooled t, mRMR
+    with max and with mean redundancy (Spearman), and the L1 path entry order (exact path: ever-active working set with
+    KKT checks on all columns, liblinear tolerance 10⁻¹⁰, 20 C values over three decades, no screen; changed from the
+    strong rule before the run, see below). The fixed C = 1 whole set of E17 is dropped. Top-K now uses the kernel fit with the
+    outer scale (E17: liblinear with the scale refit on each inner training set).
+  - Stages 3–4 per outer fold: Mann-Whitney + BY (q = 0.10) on the outer training rows; one-sided held-out
+    Mann-Whitney p-values of the discoveries on the outer test rows, in the training direction; per cohort
+    $\hat\pi_1 = 1 - \hat\pi_0$ (Storey, λ = 0.5) of the pooled p-values, defined with at least 20.
+  - Primary metrics: outer AUROC (mean of the 25 folds), paired difference to Identity per cohort and pipeline;
+    $\hat\pi_1$, paired difference to Identity. Secondary: AUROC at each K (C tuned per K), chosen K and C, L1 path
+    length, discoveries per fold, raw features covered, resolution (median raw features per discovered column).
+  - Decision rules, fixed before the run:
+    - Prediction: per comparison, the two-sided Wilcoxon signed-rank test over the 15 cohorts. The family is the
+      2 clusterings × 6 pipelines = 12 tests, with Westfall–Young step-down max-T adjusted p-values (joint sign flips
+      of whole cohorts, all 2¹⁵ patterns; user chose it over Holm). Better: adjusted p < 0.05 and median ≥ +0.01;
+      worse: adjusted p < 0.05 and median ≤ −0.01; otherwise no clear difference. Bacteria and Gene collapse are
+      reported with raw p only. Sensitivity: the four Parkinson's cohorts merged into one unit (12 units, 2¹²
+      patterns).
+    - Replication: the same on $\hat\pi_1$ for the 2 clusterings, over cohorts where all three values are defined;
+      higher / lower at adjusted p < 0.05 and median ±0.05; not assessable with fewer than 8 cohorts.
+  - Caveats: $\hat\pi_1$ is a lower bound and favours sets with strong columns; mRMR with mean redundancy is expected
+    to re-admit near-copies at large K (derived here, sketch).
+  - Engineering (results unchanged, tested): the kernel is built from dense column blocks (WallenZD Identity: 12 s
+    against 99 s), one eigendecomposition per kernel serves all C, rows are sliced once per outer fold.
+- Pre-checks: tests pass (new: SignedBacteriumJoin equals BacteriumJoin without negative edges and keeps exclusive
+  blocks apart; pooled t equals scipy and orders as |r| and the small-C L2 weight; lazy mRMR equals a brute-force
+  greedy in both forms, also with one-column update batches; the working-set L1 path equals direct fits; the block
+  kernel equals the sparse product; the
+  kernel Top-K equals liblinear; the pipeline choice by brute force; Westfall–Young equals the exact Wilcoxon p for one
+  test and a brute-force step-down for three; held-out p-values equal scipy; $\hat\pi_1$ by hand).
+- Pilot plan: JoS_2022 and WallenZD_2022, repeat 0 (10 outer folds). Checks: whole-set fold AUROCs of the four E17
+  sets equal E17's; Top-K Mann-Whitney against E17 (differences from the scale and solver change reported); signed
+  Bernoulli-join member check (no member negatively correlated with its cluster mean, else stop for the user); time
+  and peak memory per set; L1 path lengths and mRMR behaviour; discoveries equal a direct BY run.
+- Runtime and fixes before the run (2026-12-08; user: 1–1.5 days at most, no grid cut chosen):
+  - Smoke fold (JoS_2022, repeat 0, fold 0): 989 s, of which the L1 path 290 s, mRMR 289 s, the SBJ fit 232 s,
+    kernel fits 122 s. Component times on one inner fold of JoS (n = 111) and WallenZD (n = 521), moved to every cohort
+    by n·m (n for fits) with exponents fitted between the two: about 38 h at 6 processes × 8 threads.
+  - Lazy max-redundancy mRMR (stale scores are upper bounds, Minoux 1978): same picks in all 9 set × cohort checks,
+    2.7× faster on WallenZD Identity and single-threaded.
+  - L1 path, a correctness fix: on the strong-rule working set (about 134 000 of 534 000 columns) liblinear stopped
+    early: at the last λ on JoS Identity the KKT residual was 16% of λ, and a refit on the fit's own support lowered
+    the objective (0.7639 → 0.7289). The working set of active columns plus KKT violators at tolerance 10⁻¹⁰ converges
+    (residual 6 × 10⁻⁶, objective 0.728506) and enters 118 columns instead of 259 (the top 10 and 50 are unchanged).
+    The smoke fold's L1 results are therefore not comparable.
+  - Kernel fits are not a bottleneck (about 4 ms each); Newton–Cholesky and warm starts gave no gain.
+  - Layout: most steps are single-threaded, and an SBJ fit (Leiden, 241 of 302 s) needs about 19 GB on JoS. So
+    `--member-check` first fits every SBJ partition, 6 at once, and checks it; then the folds run 12 at once with
+    4 threads, cohorts interleaved. Estimate about 15 h (8 h partitions, 7 h folds).
+  - Member check on JoS fold 1 (cached partition): 76 of 456 388 clustered members have a negative correlation with
+    their cluster mean (smallest −0.14). By the pilot rule this stops for the user.
+  - Decision (user, 2026-12-08): keep the signed Bernoulli-join as it is; the member check over all folds is reported
+    as a caveat. (Reason: the clusters are built on detection, so a few weak negative abundance correlations are
+    expected; the E16 rule was set for abundance-based linkage.)
+  - Smoke with the new code (JoS fold 0, 4 threads): runs end to end, L1 paths of 96–127 columns, discoveries as
+    before. Lazy mRMR equals the eager search in both forms on JoS Identity and SAL (1000 picks).
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real

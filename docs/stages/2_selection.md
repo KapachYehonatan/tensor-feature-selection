@@ -157,3 +157,99 @@ Same conventions (permutation-centred where marked). Signed AUROC deviation: $d_
 
 Code: `evaluation/selection.py` (`chatterjee_xi_chunk`, `fligner_chunk`, `factor_adjusted_chunk`, `top_factors`,
 `rank_gram`, `nonlinear_gcm`, `pid_synergy`, `unique_signal`, `calibration_slope`).
+
+## Nested CV for the predictive metrics (E17)
+- Outer: 5 repeats × stratified 5-fold. Everything that uses labels is fitted on the outer training rows only.
+- Inner: stratified 10-fold on the outer training rows. Label-free steps fitted on the outer training rows (the
+  partition, the aggregation, the column scaling) are reused in the inner folds; the Top-K ranking uses labels and is
+  recomputed on each inner training set.
+- Tuning: the setting with the smallest balanced log-loss of the pooled inner out-of-fold predictions (ties: stronger
+  penalty, then smaller K), refit on the outer training rows, scored on the outer test fold.
+- Whole-set model through its kernel: the scaled, class-balanced L2 logistic has its solution in the span of the
+  training rows, so it is fitted on the n × n kernel $K = Z D^2 Z^\top + 1 1^\top$ ($D$: inverse training SD per
+  column; $1 1^\top$: liblinear's penalized intercept). Every fit then costs a solve on at most a few hundred rows,
+  whatever the number of columns.
+
+## Six pipelines in nested CV (E18)
+The E17 protocol, with one model throughout (the kernel L2 logistic) and six pipelines. Every pipeline except the
+whole set is an ordering of the columns that uses $y$, so it is recomputed on every inner and outer training set. The
+ordering is cut at $K \in \{2, 5, 10, 20, 50, 100, 200, 500, 1000\}$, capped at its length, and $K$ and $C$ are tuned
+together. The model on the first $K$ columns is fitted exactly through their kernel $Z_K D_K^2 Z_K^\top + 1 1^\top$,
+built incrementally along the ordering. The scale $D$ is fitted on the outer training rows and reused in the inner
+folds (label-free).
+
+| Pipeline | Ordering |
+|---|---|
+| Whole set | none (all columns; $C$ tuned) |
+| Top-K Mann-Whitney | Mann-Whitney p, ascending (as E17) |
+| Top-K pooled t | $\lvert t_k \rvert$, descending |
+| mRMR, max redundancy | greedy, score $\mathrm{rel}(k) - \max_{s \in S} \mathrm{red}(k, s)$ |
+| mRMR, mean redundancy | greedy, score $\mathrm{rel}(k) - \frac{1}{\lvert S \rvert} \sum_{s \in S} \mathrm{red}(k, s)$ |
+| L1 ordering | entry order along the class-balanced L1 logistic path |
+
+**Pooled t.** The Student two-sample statistic with pooled variance,
+
+$$
+t_k = \frac{\bar z_{k1} - \bar z_{k0}}{s_k \sqrt{1 / n_1 + 1 / n_0}}
+$$
+
+where $\bar z_{k1}$, $\bar z_{k0}$ are the class means and $s_k^2$ is the within-class sum of squared deviations
+over $n - 2$; a constant column has $t_k = 0$. Its order is the order by $\lvert r_k \rvert$, the Pearson correlation
+with $y$, because $t_k = r_k \sqrt{n - 2} / \sqrt{1 - r_k^2}$ (*known*). It is also the order of the L2 logistic
+weights on the scaled columns as $C \to 0$ (*derived here*): at $w = 0$ every probability is $1/2$, so
+$w_k / C \to \frac{n}{4} (\bar z_{k1} - \bar z_{k0}) / \sigma_k$ with $\sigma_k$ the total SD, and $\sigma_k^2$ is
+$s_k^2$ plus a term in $(\bar z_{k1} - \bar z_{k0})^2$, which makes the weight increasing in $\lvert t_k \rvert$. This
+is the marginal screening of FAIR (Fan & Fan 2008). Tested against scipy and a small-$C$ fit.
+
+**mRMR** (Peng, Long & Ding 2005), on Spearman correlations of the training rows: $\mathrm{rel}(k)$ and
+$\mathrm{red}(k, s)$ as in [notation.md](notation.md).
+- Step 1 picks the most relevant column. Each later step picks the column with the largest score over the picked
+  set $S$. Ties go to the more relevant column, then the smaller column index.
+- The search is exact and lazy: $\mathrm{red} \ge 0$, so the score is at most $\mathrm{rel}(k)$. A step scans the
+  columns in relevance order and stops at the first one with $\mathrm{rel}(k)$ at or below the best score so far.
+  Redundancies are updated only for the scanned columns.
+- With max redundancy, a column's score can only fall as picks are added, so a score computed against the first
+  picks is an upper bound. Each step updates only the columns with the highest bounds until the best one is up to
+  date (lazy greedy, Minoux 1978). Mean-redundancy scores have no such bound, so every scanned column is updated at
+  each step. Same picks as the eager search (tested); 2.7× faster on WallenZD_2022 Identity.
+- With max redundancy, a near-copy of a picked column scores about $\mathrm{rel}(k) - 1$, so it is not picked while
+  any less redundant column remains. With mean redundancy its penalty is diluted by $1 / \lvert S \rvert$, so
+  near-copies can return at large $K$ (*derived here*, sketch).
+- Tested against a brute-force greedy that rescores every column at every step.
+
+**L1 ordering.** The class-balanced L1 logistic (liblinear, intercept penalized as in the L2 model) on the scaled
+columns, at 20 values of $C$ log-spaced from $C_{\min}$, the smallest $C$ that selects any column, to
+$1000 \, C_{\min}$.
+- In $\lambda = 1 / C$, an inactive column satisfies the KKT condition
+  $\lvert \sum_i w_i (y_i - p_i) z_{ik} \rvert \le \lambda$, where $w_i$ is the balanced class weight. So
+  $\lambda_{\max} = \max_k \lvert \sum_i w_i (y_i - 1/2) z_{ik} \rvert$; the intercept's gradient is 0 under
+  balanced weights.
+- At each $\lambda$, only a working set is fitted: the columns active earlier on the path and the columns violating
+  the KKT condition at the previous solution (ever-active set with KKT checks, Tibshirani et al. 2012). Then the
+  KKT condition is checked on all columns, and violators are added until none remain. The path therefore equals
+  fits on all columns (tested), with no screen.
+- liblinear stops by a relative criterion, which a large working set never meets closely. The sequential strong
+  rule (fit the columns with gradient at least $2 \lambda - \lambda_{\mathrm{prev}}$; about $10^5$ of $5 \times 10^5$
+  columns on JoS_2022 Identity) left KKT residuals of 16% of $\lambda$, and a refit on its own support lowered the
+  objective. The working set (a few hundred columns) at tolerance $10^{-10}$ leaves residuals near $10^{-5}$ of
+  $\lambda$, and is faster (Identity, one inner fold: 14 → 2 s on JoS_2022, 69 → 16 s on WallenZD_2022; *empirical*,
+  E18 profiling, 2026-12-08).
+- Columns are ordered by the smallest $C$ at which they enter (ties: larger $\lvert w_k \rvert$, then column
+  index). $K$ is capped at the path length, the number of columns that ever entered. At any single $C$, there is a
+  solution with at most $\min(n, m)$ non-zero coefficients, and it is unique for columns in general position
+  (Rosset, Zhu & Hastie 2004; Tibshirani 2013). The path length can still exceed $n$, since columns also leave.
+
+**K curve** (secondary). For each ordering and each $K$, $C$ is tuned at that $K$ and refit on the outer training
+rows: the outer AUROC as a function of model size.
+
+**Decision rule.** Per comparison: the per-cohort AUROC difference to Identity (mean over the outer folds), with a
+two-sided Wilcoxon signed-rank test over cohorts. The primary family is the 2 clusterings × 6 pipelines = 12 tests.
+Their p-values are adjusted by the Westfall-Young step-down max-T (Westfall & Young 1993).
+- The null flips the sign of each cohort's whole row of 12 differences, which keeps the dependence between the
+  tests. All $2^{15}$ patterns are enumerated, so there is no Monte Carlo error. Under the null, each cohort's row
+  of differences is symmetric around 0, the joint form of the Wilcoxon test's own assumption. Strong FWER control
+  rests on Westfall & Young's subset pivotality condition.
+- All 12 statistics share one null distribution, so max-T equals min-P here, and the adjusted p-values are never
+  larger than Holm's.
+- With one test it equals the exact Wilcoxon p-value (tested).
+- The collapse baselines are reported with raw p only.

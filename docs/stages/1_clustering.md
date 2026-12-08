@@ -26,6 +26,11 @@ A **clustering method** is a **partition** procedure (which features form a clus
 **Bernoulli-join - bacteria.** The Bernoulli-join at $t = 0.7$, using only the edges with
 $b(j) = b(l)$. Its clusters are gene modules that are co-detected within one bacterium.
 
+**Signed Bernoulli-join - bacteria (E18).** Bernoulli-join - bacteria on the positive edges only,
+$\phi(\delta_j, \delta_l) \ge t$. Genes that replace each other (anti-co-detected, $\phi \le -t$) are never joined,
+so the mean of a cluster does not mix opposite detection patterns. The unsigned version is justified only for data
+where such edges are rare; the signed version needs no such assumption. Its labels are cached under their own key.
+
 **Block co-clustering.** A cluster is a (bacteria group, gene group) block.
 - **Bacteria groups.** Average-linkage clustering of the bacteria with distance
   $1 - \rho$. Each bacterium is represented by the mean of its features. The tree is cut

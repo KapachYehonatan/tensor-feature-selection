@@ -5,13 +5,14 @@ import pandas as pd
 from scipy import sparse, stats
 from scipy.special import kolmogorov, xlogy
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import f1_score, precision_score, recall_score, roc_auc_score
+from sklearn.metrics import f1_score, log_loss, precision_score, recall_score, roc_auc_score
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from methods.clustering.aggregation import standardized_ranks
-from methods.selection import scaled_ranks
-from methods.statistical_tests import WORKERS, log_likelihood_ratio, pooled_ranks, run_chunks, value_bins
+from methods.selection import l1_entry_order, mrmr_order, pooled_t_order, scaled_ranks
+from methods.statistical_tests import (WORKERS, log_likelihood_ratio, mann_whitney, mann_whitney_p_values,
+                                      pooled_ranks, run_chunks, value_bins)
 
 MODEL_SEED = 42
 MAX_REDUNDANCY_FEATURES = 10_000
@@ -23,10 +24,10 @@ CONCENTRATION_Q = (.001, .01, .1)
 STOREY_LAMBDA = .5
 
 
-def new_model():
-    """Scaled, class-balanced L2 logistic regression (C = 1), fitted on training rows only."""
+def new_model(C=1.0):
+    """Scaled, class-balanced L2 logistic regression (C = 1 unless tuned), fitted on training rows only."""
     return make_pipeline(StandardScaler(with_mean=False),
-                         LogisticRegression(C=1.0, class_weight="balanced", max_iter=2000,
+                         LogisticRegression(C=C, class_weight="balanced", max_iter=2000,
                                             random_state=MODEL_SEED, solver="liblinear"))
 
 
@@ -762,3 +763,374 @@ def calibration_slope(y, probability):
     logit = np.log(p / (1 - p))[:, None]
     model = LogisticRegression(C=1e6, class_weight="balanced", max_iter=1000).fit(logit, y)
     return float(model.coef_[0, 0])
+
+
+
+C_GRID = (1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1., 10.)  # L2 penalty values tuned in E17, strongest penalty first
+K_GRID = (2, 5, 10, 20, 50, 100)
+PIPELINE_K_GRID = K_GRID + (200, 500, 1000)  # E18
+ORDERINGS = ("Top-K Mann-Whitney", "Top-K pooled t", "mRMR, max redundancy", "mRMR, mean redundancy", "L1 ordering")
+
+
+def column_scale(Z_train):
+    """Training SD of each column, as StandardScaler(with_mean=False); a constant column keeps scale 1.
+
+    Args:
+        Z_train: Training rows × columns matrix.
+
+    Returns:
+        Scale per column.
+    """
+    Z_train = sparse.csr_matrix(Z_train, dtype=np.float64)
+    mean = np.asarray(Z_train.mean(axis=0)).ravel()
+    mean_square = np.asarray(Z_train.multiply(Z_train).mean(axis=0)).ravel()
+    scale = np.sqrt(np.maximum(mean_square - mean ** 2, 0))
+    scale[scale == 0] = 1
+    return scale
+
+
+def scaled_gram(Z, train, block=5000):
+    """Kernel of new_model on all rows: Z D^2 Z' + 1 1', D = 1 / training SD per column (column_scale). The 1 1' is
+    liblinear's penalized intercept (a constant feature). Built from dense column blocks with BLAS, which is about 8×
+    faster than the sparse product.
+
+    Args:
+        Z: Samples × columns matrix (all rows).
+        train: Training rows (the scaling is fitted on them only).
+        block: Columns per dense block.
+
+    Returns:
+        n × n array.
+    """
+    Z = sparse.csc_matrix(Z, dtype=np.float64)
+    scale = column_scale(Z[train])
+    gram = np.ones((Z.shape[0], Z.shape[0]))
+    for start in range(0, Z.shape[1], block):
+        part = Z[:, start:start + block].toarray() / scale[start:start + block]
+        gram += part @ part.T
+    return gram
+
+
+def kernel_basis(gram_train):
+    """Eigendecomposition of a training kernel, computed once and reused for every C.
+
+    Args:
+        gram_train: Training × training kernel.
+
+    Returns:
+        features U sqrt(lambda) and projection U / sqrt(lambda) (training rows × kept eigenvectors).
+    """
+    values, vectors = np.linalg.eigh(gram_train)
+    keep = values > values.max() * 1e-10
+    root = np.sqrt(values[keep])
+    return vectors[:, keep] * root, vectors[:, keep] / root
+
+
+def basis_logistic(basis, y, C):
+    """The L2 logistic of new_model solved through its kernel: by the representer theorem the solution lies in the span
+    of the training rows, so a fit on the features U sqrt(lambda) of the kernel's eigendecomposition (no intercept: the
+    constant is in the kernel) has the same predictions as the fit on all columns.
+
+    Args:
+        basis: Output of kernel_basis.
+        y: Training labels.
+        C: Inverse penalty (as in LogisticRegression).
+
+    Returns:
+        Dict with the projection (training rows × kept eigenvectors) and the coefficients.
+    """
+    features, projection = basis
+    model = LogisticRegression(C=C, fit_intercept=False, class_weight="balanced", tol=1e-10,
+                               max_iter=10000).fit(features, y)
+    return dict(projection=projection, coef=model.coef_[0])
+
+
+def dual_logistic(gram_train, y, C):
+    """basis_logistic on a new eigendecomposition of gram_train (the E17 form).
+
+    Args:
+        gram_train: Training × training block of scaled_gram.
+        y: Training labels.
+        C: Inverse penalty.
+
+    Returns:
+        Dict with the projection and the coefficients.
+    """
+    return basis_logistic(kernel_basis(gram_train), y, C)
+
+
+def dual_predict(fitted, gram_rows_train):
+    """Probabilities of label 1 for rows given their kernel block against the training rows.
+
+    Args:
+        fitted: Output of dual_logistic.
+        gram_rows_train: Rows × training block of scaled_gram.
+
+    Returns:
+        Probabilities.
+    """
+    return 1 / (1 + np.exp(-(gram_rows_train @ fitted["projection"] @ fitted["coef"])))
+
+
+def balanced_log_loss(y, probability):
+    """Log-loss with cases and controls weighted equally (nats).
+
+    Args:
+        y: Binary labels.
+        probability: Predicted probabilities of label 1.
+
+    Returns:
+        The loss.
+    """
+    weights = np.where(y == 1, .5 / np.mean(y == 1), .5 / np.mean(y == 0))
+    return log_loss(y, np.clip(probability, 1e-12, 1 - 1e-12), sample_weight=weights, labels=[0, 1])
+
+
+def best_setting(losses):
+    """The setting with the smallest pooled inner loss; ties go to the earliest (strongest penalty, smallest K).
+
+    Args:
+        losses: Dict setting -> loss, in preference order.
+
+    Returns:
+        The chosen setting.
+    """
+    settings = list(losses)
+    values = np.array([losses[setting] for setting in settings])
+    return settings[int(np.flatnonzero(values <= values.min() + 1e-12)[0])]
+
+
+def mann_whitney_order(Z, y, workers, limit):
+    """Columns by increasing Mann-Whitney p on the given rows (ties by column index), the first limit of them.
+
+    Args:
+        Z: Rows × columns sparse matrix.
+        y: Labels of the rows.
+        workers: Threads.
+        limit: Number of columns returned.
+
+    Returns:
+        Column positions.
+    """
+    with np.errstate(divide="ignore", invalid="ignore"):
+        p = mann_whitney(Z, workers=workers)(y)[0]
+    return np.lexsort((np.arange(len(p)), np.where(np.isnan(p), 2., p)))[:limit]
+
+
+def nested_fold(Z, y, train, test, inner_splits, workers, c_grid=C_GRID, k_grid=K_GRID):
+    """Nested tuning on one outer fold for both pipelines, and the outer test predictions.
+
+    Whole set: C chosen by the pooled inner out-of-fold balanced log-loss of the kernel model (the outer scaling and
+    the label-free feature set are reused in the inner folds). Top-K: K and C chosen the same way, with the
+    Mann-Whitney ranking recomputed on each inner training set. The chosen setting is refit on the outer training rows.
+
+    Args:
+        Z: All rows × columns of one feature set (label-free, fitted on the outer training rows).
+        y: All labels.
+        train, test: Outer training and test rows.
+        inner_splits: (inner training, inner validation) positions within train.
+        workers: Threads for the rankings.
+        c_grid, k_grid: Candidate settings.
+
+    Returns:
+        Dict pipeline -> dict(setting, inner_loss, probability on the outer test rows); plus the fixed C = 1 whole-set
+        model under "whole set, C = 1".
+    """
+    Z = sparse.csr_matrix(Z, dtype=np.float64)
+    gram = scaled_gram(Z, train)
+    whole = {C: np.empty(len(train)) for C in c_grid}
+    top = {(C, k): np.empty(len(train)) for C in c_grid for k in k_grid}
+    for inner_train, inner_valid in inner_splits:
+        rows, valid = train[inner_train], train[inner_valid]
+        for C in c_grid:
+            fitted = dual_logistic(gram[np.ix_(rows, rows)], y[rows], C)
+            whole[C][inner_valid] = dual_predict(fitted, gram[np.ix_(valid, rows)])
+        order = mann_whitney_order(Z[rows], y[rows], workers, max(k_grid))
+        for k in k_grid:
+            columns = order[:k]
+            for C in c_grid:
+                model = new_model(C).fit(Z[rows][:, columns], y[rows])
+                top[C, k][inner_valid] = model.predict_proba(Z[valid][:, columns])[:, 1]
+    whole_losses = {C: balanced_log_loss(y[train], probability) for C, probability in whole.items()}
+    top_losses = {setting: balanced_log_loss(y[train], probability) for setting, probability in top.items()}
+    chosen_c = best_setting(whole_losses)
+    chosen_top = best_setting(top_losses)
+
+    # Refit the chosen settings on the outer training rows
+    result = {}
+    fitted = dual_logistic(gram[np.ix_(train, train)], y[train], chosen_c)
+    result["whole set"] = dict(C=chosen_c, K=np.nan, inner_loss=whole_losses[chosen_c],
+                               probability=dual_predict(fitted, gram[np.ix_(test, train)]))
+    fixed = dual_logistic(gram[np.ix_(train, train)], y[train], 1.)
+    result["whole set, C = 1"] = dict(C=1., K=np.nan, inner_loss=np.nan,
+                                      probability=dual_predict(fixed, gram[np.ix_(test, train)]))
+    columns = mann_whitney_order(Z[train], y[train], workers, chosen_top[1])
+    model = new_model(chosen_top[0]).fit(Z[train][:, columns], y[train])
+    result["Top-K"] = dict(C=chosen_top[0], K=chosen_top[1], inner_loss=top_losses[chosen_top],
+                           probability=model.predict_proba(Z[test][:, columns])[:, 1])
+    return result
+
+
+def column_orderings(Z_rows, y, scale, limit, workers):
+    """The five label-based orderings of ORDERINGS on the given training rows, each cut at limit.
+
+    Args:
+        Z_rows: Training rows × columns sparse matrix.
+        y: Their labels.
+        scale: Column scale of the outer training rows (the L1 path runs on scaled columns).
+        limit: Longest prefix kept.
+        workers: Threads for the ranks.
+
+    Returns:
+        Dict ordering -> column positions; the L1 path length.
+    """
+    Z_rows = sparse.csc_matrix(Z_rows, dtype=np.float64)
+    ranked = pooled_ranks(Z_rows, workers)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        p = mann_whitney_p_values(*ranked, y, workers=workers)[0]
+    l1_order, path_length = l1_entry_order(Z_rows @ sparse.diags(1 / scale), y)
+    orders = {"Top-K Mann-Whitney": np.lexsort((np.arange(len(p)), np.where(np.isnan(p), 2., p)))[:limit],
+              "Top-K pooled t": pooled_t_order(Z_rows, y, limit),
+              "mRMR, max redundancy": mrmr_order(ranked, y, limit, "max"),
+              "mRMR, mean redundancy": mrmr_order(ranked, y, limit, "mean"),
+              "L1 ordering": l1_order[:limit]}
+    return orders, path_length
+
+
+def top_k_kernels(Z, columns, scale, ks):
+    """Kernels Z_K D_K^2 Z_K' + 1 1' of the first K columns of an ordering, built incrementally along it.
+
+    Args:
+        Z: Rows × columns sparse matrix (CSC is fastest).
+        columns: Column ordering.
+        scale: Scale per column (column_scale of the outer training rows).
+        ks: K values; K beyond the ordering's length uses the whole ordering.
+
+    Returns:
+        Dict capped K -> rows × rows kernel.
+    """
+    sizes = sorted({min(k, len(columns)) for k in ks})
+    block = Z[:, columns[:sizes[-1]]].toarray() / scale[columns[:sizes[-1]]]
+    kernels, gram, done = {}, np.ones((Z.shape[0], Z.shape[0])), 0
+    for size in sizes:
+        part = block[:, done:size]
+        gram = gram + part @ part.T
+        kernels[size], done = gram, size
+    return kernels
+
+
+def kernel_probabilities(gram, y, fit_rows, predict_rows, c_grid):
+    """Kernel L2 logistic fitted on fit_rows for every C (one eigendecomposition), probabilities on predict_rows.
+
+    Args:
+        gram: Kernel over a set of rows.
+        y: Labels of those rows.
+        fit_rows, predict_rows: Positions within those rows.
+        c_grid: C values.
+
+    Returns:
+        Dict C -> probabilities.
+    """
+    basis = kernel_basis(gram[np.ix_(fit_rows, fit_rows)])
+    cross = gram[np.ix_(predict_rows, fit_rows)]
+    return {C: dual_predict(basis_logistic(basis, y[fit_rows], C), cross) for C in c_grid}
+
+
+def nested_pipelines_fold(Z, y, train, test, inner_splits, workers, c_grid=C_GRID, k_grid=PIPELINE_K_GRID):
+    """Nested tuning on one outer fold for the six E18 pipelines, and their outer test predictions.
+
+    Every pipeline uses the kernel L2 logistic. The whole set tunes C. Each ordering (ORDERINGS) is recomputed on
+    every inner and outer training set, cut at K (capped at its length), and tunes K and C together. Settings are
+    chosen by the pooled inner balanced log-loss (ties: stronger penalty, then smaller K) and refit on the outer
+    training rows. The label-free column scale is fitted on the outer training rows and reused in the inner folds.
+
+    Args:
+        Z: All rows × columns of one feature set (label-free, fitted on the outer training rows).
+        y: All labels.
+        train, test: Outer training and test rows.
+        inner_splits: (inner training, inner validation) positions within train.
+        workers: Threads for the rankings.
+        c_grid, k_grid: Candidate settings.
+
+    Returns:
+        results: dict pipeline -> dict(C, K, inner_loss, probability on the outer test rows);
+        curve: rows (pipeline, K, C, inner_loss, probability) for every ordering and K, with C tuned per K;
+        path_length: number of columns that ever entered the outer L1 path.
+    """
+    # Rows sliced once, outer training rows first; every ordering and kernel cuts its columns from these
+    Z = sparse.csc_matrix(Z, dtype=np.float64)[np.r_[train, test]]
+    y_rows = y[np.r_[train, test]]
+    fit, outer_test = np.arange(len(train)), np.arange(len(train), len(train) + len(test))
+    Z_train, y_train = Z[:len(train)], y_rows[fit]
+    scale = column_scale(Z_train)
+    gram = scaled_gram(Z, fit)
+    whole = {C: np.empty(len(train)) for C in c_grid}
+    top = {(name, C, k): np.empty(len(train)) for name in ORDERINGS for C in c_grid for k in k_grid}
+
+    # Inner folds: out-of-fold probabilities of every setting
+    for inner_train, inner_valid in inner_splits:
+        for C, probability in kernel_probabilities(gram, y_train, inner_train, inner_valid, c_grid).items():
+            whole[C][inner_valid] = probability
+        orders, _ = column_orderings(Z_train[inner_train], y_train[inner_train], scale, max(k_grid), workers)
+        for name, order in orders.items():
+            for size, kernel in top_k_kernels(Z_train, order, scale, k_grid).items():
+                probabilities = kernel_probabilities(kernel, y_train, inner_train, inner_valid, c_grid)
+                for C in c_grid:
+                    for k in k_grid:
+                        if min(k, len(order)) == size:
+                            top[name, C, k][inner_valid] = probabilities[C]
+
+    # Choose and refit on the outer training rows
+    whole_losses = {C: balanced_log_loss(y_train, probability) for C, probability in whole.items()}
+    chosen_c = best_setting(whole_losses)
+    outer = kernel_probabilities(gram, y_rows, fit, outer_test, (chosen_c,))
+    results = {"Whole set": dict(C=chosen_c, K=np.nan, inner_loss=whole_losses[chosen_c], probability=outer[chosen_c])}
+    orders, path_length = column_orderings(Z_train, y_train, scale, max(k_grid), workers)
+    curve = []
+    for name, order in orders.items():
+        losses = {(C, k): balanced_log_loss(y_train, top[name, C, k]) for C in c_grid for k in k_grid}
+        per_k = {k: best_setting({C: losses[C, k] for C in c_grid}) for k in k_grid}
+        chosen = best_setting(losses)
+        # Refit only the settings needed: the best C at each K and the overall choice
+        needed = {}
+        for C, k in [(C, k) for k, C in per_k.items()] + [chosen]:
+            needed.setdefault(min(k, len(order)), set()).add(C)
+        kernels = top_k_kernels(Z, order, scale, k_grid)
+        outer = {size: kernel_probabilities(kernels[size], y_rows, fit, outer_test, sorted(cs))
+                 for size, cs in needed.items()}
+        for k, C in per_k.items():
+            curve.append(dict(pipeline=name, K=k, C=C, inner_loss=losses[C, k],
+                              probability=outer[min(k, len(order))][C]))
+        C, k = chosen
+        results[name] = dict(C=C, K=k, inner_loss=losses[C, k], probability=outer[min(k, len(order))][C])
+    return results, curve, path_length
+
+
+def westfall_young(differences):
+    """Two-sided Wilcoxon signed-rank tests that share their units, with Westfall-Young step-down max-T adjusted
+    p-values (FWER; Westfall & Young 1993). The null flips the sign of each unit's whole row (all 2^units patterns,
+    enumerated), which keeps the dependence between the tests. Zeros are left out of the ranks, as in scipy's
+    default zero_method="wilcox".
+
+    Args:
+        differences: Units (cohorts) × tests array of paired differences.
+
+    Returns:
+        raw (exact two-sided p per test), adjusted p-values.
+    """
+    differences = np.asarray(differences, dtype=np.float64)
+    n_units = differences.shape[0]
+    # Signed ranks of |d| among the non-zero differences of each test; |sum| is the statistic |W+ - W-|
+    n_zeros = (differences == 0).sum(axis=0)
+    signed = np.sign(differences) * (stats.rankdata(np.abs(differences), axis=0) - n_zeros)
+    patterns = 1 - 2 * ((np.arange(2 ** n_units)[:, None] >> np.arange(n_units)) & 1)
+    null = np.abs(patterns @ signed)
+    observed = np.abs(signed.sum(axis=0))
+    raw = np.mean(null >= observed - 1e-9, axis=0)
+    # Step-down: compare each statistic with the null maximum over itself and the less significant tests
+    order = np.argsort(-observed, kind="stable")
+    successive = np.maximum.accumulate(null[:, order[::-1]], axis=1)[:, ::-1]
+    adjusted = np.maximum.accumulate(np.mean(successive >= observed[order] - 1e-9, axis=0))
+    result = np.empty(len(order))
+    result[order] = adjusted
+    return raw, result
