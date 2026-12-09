@@ -8,7 +8,7 @@ one-sided held-out p-values of the discoveries on the outer test rows, pooled pe
 
 Spec and decision rules: docs/research_log.md, E18; protocol: docs/stages/2_selection.md and docs/stages/3_test.md.
 """
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import replace
 import argparse
 import resource
@@ -81,12 +81,14 @@ def fold_task(dataset, repeat, fold, experiment):
     key = dict(dataset=dataset, repeat=repeat, fold=fold)
     tables = {name: [] for name in ("folds", "curve", "discoveries", "predictions", "held_out")}
     n_samples = len(data.y)
+    set_seconds = {}  # nested CV seconds per feature set, for the log line
     for name, (clustering, column) in METHODS.items():
         method_start = time.time()
         labels = fit_clusters(data, scope, train, kept, clustering, context, experiment)[0][:, column]
         Z, ids = represent(X, labels, train, mean)
         results, curve, path_length = nested_pipelines_fold(Z, data.y, train, test, splits, experiment.workers)
         seconds = time.time() - method_start
+        set_seconds[name] = seconds
         for pipeline, result in results.items():
             tables["folds"].append(dict(key, n_samples=n_samples, method=name, pipeline=pipeline,
                                         n_columns=Z.shape[1], C=result["C"],
@@ -114,7 +116,8 @@ def fold_task(dataset, repeat, fold, experiment):
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
     for row in tables["folds"]:
         row["peak_gb"] = peak
-    print(f"{dataset} r{repeat} f{fold}: {time.time() - start:.0f} s, peak {peak:.1f} GB", flush=True)
+    per_set = ", ".join(f"{name} {seconds:.0f}" for name, seconds in set_seconds.items())
+    print(f"{dataset} r{repeat} f{fold}: {time.time() - start:.0f} s ({per_set}), peak {peak:.1f} GB", flush=True)
     return {name: pd.concat(rows, ignore_index=True) if name in ("predictions", "held_out") else pd.DataFrame(rows)
             for name, rows in tables.items()}
 
@@ -286,9 +289,10 @@ def main():
         tasks = [task for task in tasks if not (parts / "{}_r{}_f{}.csv".format(*task)).exists()]
         print(f"{len(tasks)} outer folds to run", flush=True)
         with ProcessPoolExecutor(args.processes, max_tasks_per_child=1) as pool:
-            futures = [(task, pool.submit(fold_task, *task, worker)) for task in tasks]
-            for (dataset, repeat, fold), future in futures:
-                stem = f"{dataset}_r{repeat}_f{fold}"
+            futures = {pool.submit(fold_task, *task, worker): task for task in tasks}
+            # Write each fold as soon as it finishes, so a stopped run keeps every finished fold
+            for future in as_completed(futures):
+                stem = "{}_r{}_f{}".format(*futures[future])
                 result = future.result()
                 result["predictions"].to_csv(parts / f"{stem}_predictions.csv.gz", index=False)
                 result["held_out"].to_csv(parts / f"{stem}_held_out.csv.gz", index=False)

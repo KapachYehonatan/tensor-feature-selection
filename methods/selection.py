@@ -233,8 +233,8 @@ def mrmr_order(ranked, y, limit, redundancy="max", block=2000, batch=256):
     the relevance order only down to that point. A column's score is updated only when it could win: with "max" its
     score can only fall as picks are added, so a score from fewer picks is an upper bound and only the `batch` columns
     with the highest bounds are updated until the best one is current (lazy greedy, Minoux 1978); "mean" scores have no
-    such bound, so every scanned column is updated at each step. Ties go to the more relevant column, then the smaller
-    column index.
+    such bound, so every scanned column is updated with each new pick (eager). Ties go to the more relevant column, then
+    the smaller column index.
 
     Args:
         ranked: pooled_ranks(Z) of the training rows (methods/statistical_tests.py).
@@ -293,31 +293,28 @@ def mrmr_order(ranked, y, limit, redundancy="max", block=2000, batch=256):
                     scanned = np.concatenate((scanned, np.empty((n, max(scanned.shape[1], end - depth)))), axis=1)
                 scanned[:, depth:end] = standardized(by_relevance[depth:end])
                 score[depth:end] = relevance_sorted[depth:end]
+                if redundancy == "mean" and step:
+                    update(slice(depth, end), 0, step)  # eager: the new block sees every pick at once
                 depth = end
                 continue
             if seen[best] == step:
                 break
-            # "max": update only the highest outdated bounds, from the earliest pick among them (folding a pick in
-            # twice leaves the max unchanged)
-            if redundancy == "max":
-                stale = np.flatnonzero((seen[:depth] < step) & available[:depth])
-                if len(stale) > batch:
-                    stale = stale[np.argpartition(-score[stale], batch - 1)[:batch]]
-                update(stale, seen[stale].min(), step)
-                continue
-            # "mean": update every scanned column; blocks are scanned in order and updated together, so the columns
-            # that have seen the same picks form one contiguous run
-            for first in np.unique(seen[:depth][seen[:depth] < step]):
-                run = np.flatnonzero(seen[:depth] == first)
-                update(slice(run[0], run[-1] + 1), first, step)
+            # "max" only ("mean" scores are always current): update the highest outdated bounds, from the earliest
+            # pick among them (folding a pick in twice leaves the max unchanged)
+            stale = np.flatnonzero((seen[:depth] < step) & available[:depth])
+            if len(stale) > batch:
+                stale = stale[np.argpartition(-score[stale], batch - 1)[:batch]]
+            update(stale, seen[stale].min(), step)
         picked[step] = by_relevance[best]
         picked_ranks[:, step] = scanned[:, best]
         available[best] = False
         score[best] = -np.inf
+        if redundancy == "mean":
+            update(slice(0, depth), step, step + 1)  # eager: every scanned column against the new pick
     return picked
 
 
-def l1_entry_order(Z, y, n_c=20, ratio=1e3, tol=1e-10):
+def l1_entry_order(Z, y, n_c=20, ratio=1e3, tol=1e-8):
     """Columns in the order they enter the class-balanced L1 logistic path (liblinear, intercept penalized as in
     new_model), over n_c values of C log-spaced from the smallest C that selects any column up to ratio times it.
 
@@ -333,7 +330,8 @@ def l1_entry_order(Z, y, n_c=20, ratio=1e3, tol=1e-10):
         y: Binary labels.
         n_c: Number of C values.
         ratio: Largest over smallest C.
-        tol: liblinear tolerance (1e-10 gives KKT residuals near 1e-5 of lambda).
+        tol: liblinear tolerance. 1e-8 leaves KKT residuals near 1e-3 of lambda (JoS_2022, Identity); 1e-10
+            (1e-5 of lambda) hits max_iter on the few hundred dense, collinear columns of Bacteria collapse (E18).
 
     Returns:
         Entered columns in entry order (ties: larger |coefficient| at entry, then column index), path length (the

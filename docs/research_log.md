@@ -1532,8 +1532,8 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   - Six pipelines: the whole set (C tuned) and five orderings recomputed on every training set, cut at
     K ∈ {2, 5, 10, 20, 50, 100, 200, 500, 1000} (K and C tuned): Top-K Mann-Whitney (as E17), Top-K pooled t, mRMR
     with max and with mean redundancy (Spearman), and the L1 path entry order (exact path: ever-active working set with
-    KKT checks on all columns, liblinear tolerance 10⁻¹⁰, 20 C values over three decades, no screen; changed from the
-    strong rule before the run, see below). The fixed C = 1 whole set of E17 is dropped. Top-K now uses the kernel fit with the
+    KKT checks on all columns, liblinear tolerance 10⁻⁸, 20 C values over three decades, no screen; changed from the
+    strong rule before the run and from tolerance 10⁻¹⁰ after run 1, see below). The fixed C = 1 whole set of E17 is dropped. Top-K now uses the kernel fit with the
     outer scale (E17: liblinear with the scale refit on each inner training set).
   - Stages 3–4 per outer fold: Mann-Whitney + BY (q = 0.10) on the outer training rows; one-sided held-out
     Mann-Whitney p-values of the discoveries on the outer test rows, in the training direction; per cohort
@@ -1586,6 +1586,30 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
     expected; the E16 rule was set for abundance-based linkage.)
   - Smoke with the new code (JoS fold 0, 4 threads): runs end to end, L1 paths of 96–127 columns, discoveries as
     before. Lazy mRMR equals the eager search in both forms on JoS Identity and SAL (1000 picks).
+- Run 1 (2026-12-08 to 09), stopped:
+  - Phase 1 (`--member-check`, 6 × 8 threads): 6.4 h, all 375 SBJ partitions fitted, cached and checked. 6 079 of
+    1.98 × 10⁸ clustered members (3 × 10⁻⁵) correlate negatively with their cluster mean. Every fold of JoS, LiJ,
+    QinN, WirbelJ and ZhuF has some; the smallest are −0.56 (ZhuF), −0.38 (WirbelJ), −0.29 (LiJ), −0.28 (JoS),
+    −0.18 (NishiwakiH), −0.15 (QinN), the rest ≥ −0.12; none in BoktorJC or either MetaCardis set, one in WallenZD.
+    Reported as a caveat (decision above).
+  - Phase 2 (folds, 12 × 4 threads) was stopped after 10.2 h with 77 of 375 folds done (estimate for the phase: 7 h).
+    Median fold time over the model: 1.1–2.0 for the nine smaller cohorts, JieZ 2.4, QinJ 4.7, MetaCardis IHD 6.0,
+    YachidaS 9.7, WallenZD 14.8, MetaCardis 24.8 (34 000 s against 1 362 s).
+  - Cause: the L1 path at tolerance 10⁻¹⁰. The log has 7 681 liblinear warnings of reaching max_iter = 10 000, and
+    py-spy found the folds in liblinear on Bacteria collapse, whose few hundred dense, collinear columns converge
+    slowly; the cost grows with n. Why the estimate missed it: the L1 path was profiled on Identity and SAL only;
+    a convergence warning in the toy test was dismissed; the smoke fold was a small cohort (JoS); and the cost
+    model (power laws in n·m between two cohorts) cannot predict an iterative solver hitting its iteration limit.
+  - Fix: tolerance 10⁻⁸ (KKT residuals near 10⁻³ of λ on JoS Identity). One-fold check (4 threads): QinJ
+    fold 0 1 310 s (run 1: 4 100–6 100 s; model 1 053 s), JoS 545 s (model 425 s). The new estimate is the model
+    × 1.3, about 10 h for the fold phase; the largest cohorts are not yet checked (checkpoint below).
+  - Engineering: run 1 wrote folds in submission order, so finished folds waited in memory behind slower ones (77
+    done, 26 written at the stop). Folds are now written as they finish, and the log line gives seconds per feature
+    set. The 26 written folds (tolerance 10⁻¹⁰) were deleted; the fold phase was relaunched with the cached partitions.
+  - Kernel-fit warnings (run 1 printed about 205 lbfgs line-search failures, E17 four): on JoS fold 0 (all pipelines,
+    one thread) 5 of 17 415 fits warned, all at C ≤ 10⁻⁴. Their probabilities are within 1.3 × 10⁻⁹ of a Newton solve
+    of the same objective (clean fits: within 2 × 10⁻⁷), so the fits are at the optimum and the 10⁻¹⁰ gradient
+    tolerance is below rounding there. Harmless (*empirical*).
 
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.

@@ -234,6 +234,10 @@ $1000 \, C_{\min}$.
   objective. The working set (a few hundred columns) at tolerance $10^{-10}$ leaves residuals near $10^{-5}$ of
   $\lambda$, and is faster (Identity, one inner fold: 14 → 2 s on JoS_2022, 69 → 16 s on WallenZD_2022; *empirical*,
   E18 profiling, 2026-12-08).
+- The tolerance is $10^{-8}$ (residuals near $10^{-3}$ of $\lambda$ on JoS_2022 Identity). At $10^{-10}$, liblinear
+  reaches its iteration limit (10,000) on Bacteria collapse, whose few hundred dense, collinear columns make the
+  coordinate descent slow. That limit made the folds 3–5 times slower than planned (*empirical*, E18 run 1,
+  2026-12-09).
 - Columns are ordered by the smallest $C$ at which they enter (ties: larger $\lvert w_k \rvert$, then column
   index). $K$ is capped at the path length, the number of columns that ever entered. At any single $C$, there is a
   solution with at most $\min(n, m)$ non-zero coefficients, and it is unique for columns in general position
