@@ -995,7 +995,7 @@ def plot_nested_pipelines(experiment, summary, folds, k_curve, replication, deci
     two clusterings above their columns). auroc_by_cohort.png: per pipeline, the outer AUROC of every set per cohort,
     with Identity's fold AUROCs behind. pipelines_by_set.png: per set, the AUROC per cohort across pipelines.
     k_profiles.png: per clustering and ordering, the difference to Identity against K, one line per cohort.
-    replication.png: pi1, discoveries per fold and resolution per cohort and set.
+    replication.png: pi1 per cohort and set.
 
     Args:
         experiment: The Experiment.
@@ -1017,8 +1017,6 @@ def plot_nested_pipelines(experiment, summary, folds, k_curve, replication, deci
         cohort_dots(ax, part.pivot(index="dataset", columns="method", values="difference")[others], colors[1:],
                     markers[1:])
         ax.axhline(0, color="#191919", lw=.8)
-        for level in (-.01, .01):
-            ax.axhline(level, color="#666666", lw=.8, ls="--")
         if decision is not None:
             rows = decision[decision.rule.eq("prediction") & decision.pipeline.eq(pipeline)].set_index("method")
             for position, method in enumerate(others):
@@ -1028,8 +1026,7 @@ def plot_nested_pipelines(experiment, summary, folds, k_curve, replication, deci
         ax.set_title(pipeline, pad=14)
     for ax in axes[:, 0]:
         ax.set_ylabel("Outer AUROC minus Identity")
-    fig.suptitle("AUROC difference to Identity per cohort (dashed: the ±0.01 margins of the decision rule;\n"
-                 "adjusted p: Westfall-Young over the 12 clustering tests)")
+    fig.suptitle("AUROC difference to Identity per cohort\n(adjusted p: Westfall-Young over the 12 clustering tests)")
     fig.tight_layout()
     save_figure(fig, experiment, "difference_to_identity.png")
 
@@ -1098,14 +1095,11 @@ def plot_nested_pipelines(experiment, summary, folds, k_curve, replication, deci
     fig.suptitle("AUROC difference to Identity at each K (C tuned per K), one line per cohort")
     save_figure(fig, experiment, "k_profiles.png")
 
-    # Replication of discoveries
-    panels = (("pi1", "π̂1 of held-out p-values", "linear"), ("discoveries_per_fold", "Discoveries per fold", "symlog"),
-              ("resolution", "Raw features per discovered column", "log"))
-    fig, axes = plt.subplots(len(panels), 1, figsize=(7.5, 10), sharex=True)
-    for ax, (column, label, scale) in zip(axes, panels):
-        cohort_dots(ax, replication.pivot(index="dataset", columns="method", values=column)[methods], colors, markers)
-        ax.set_yscale(scale, **({"linthresh": 1} if scale == "symlog" else {}))
-        ax.set_ylabel(label)
-    fig.suptitle("Discoveries (Mann-Whitney + BY on the outer training rows) and their held-out replication")
+    # Held-out replication of discoveries
+    fig, ax = plt.subplots(figsize=(7.5, 4))
+    cohort_dots(ax, replication.pivot(index="dataset", columns="method", values="pi1")[methods], colors, markers)
+    ax.set_xlabel("Feature set")
+    ax.set_ylabel("π̂1 of held-out p-values")
+    ax.set_title("Held-out replication of discoveries (Mann-Whitney + BY on the outer training rows)", fontsize=10)
     fig.tight_layout()
     save_figure(fig, experiment, "replication.png")
