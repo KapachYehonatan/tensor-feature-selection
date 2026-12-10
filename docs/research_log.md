@@ -1610,6 +1610,33 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
     one thread) 5 of 17 415 fits warned, all at C ≤ 10⁻⁴. Their probabilities are within 1.3 × 10⁻⁹ of a Newton solve
     of the same objective (clean fits: within 2 × 10⁻⁷), so the fits are at the optimum and the 10⁻¹⁰ gradient
     tolerance is below rounding there. Harmless (*empirical*).
+- Run 2 (2026-12-09, fold phase, code 0f1db8f): 375 folds in 12.2 h (12 × 4 threads), no errors. First-fold
+  checkpoint (stop above 1.5 × the expected time): all cohorts within, except JieZ 2 430 s against 2 371 s; the
+  user kept the run (a uniform slowdown of about 1.6 × the model from 12 processes sharing memory bandwidth, not a
+  solver failure). Liblinear warnings fell from 7 681 to a few dozen.
+- Checks: the whole set equals E17 in all 1 500 set × fold cells (same C, same AUROC). Top-K Mann-Whitney is higher
+  than E17's by 0.003–0.015 (mean over cohorts per set; same K in 34% of folds; kernel fit and outer scale, see spec).
+- Results (`outputs/2_selection/E18_nested_pipelines/`; *empirical*):
+  - Prediction rule: no clear difference in 11 of 12 comparisons (medians −0.006 to +0.033, smallest adjusted p 0.16,
+    SAL with Top-K pooled t). One is worse: SBJ with max-redundancy mRMR, median −0.010, 2 of 15 cohorts above,
+    adjusted p 0.009 (Parkinson's merged: 0.04). Baselines (raw p): Bacteria and Gene collapse within ±0.01 of
+    Identity, except Bacteria collapse with mean mRMR (−0.027, p 0.12).
+  - Replication rule ($\hat\pi_1$, 13 cohorts): no clear difference (median difference 0.000 for SAL, +0.001 for
+    SBJ, adjusted p 0.96 for both). In cohorts with signal, $\hat\pi_1$ is 0.8–0.9 for every set; the clusterings
+    give 5–50 times fewer discovered columns covering a similar number of raw features. LiJ, BoktorJC, YachidaS and
+    ZhuF have almost no discoveries in any set.
+  - Pipelines (descriptive): mean outer AUROC over cohorts is highest for the whole set (SAL 0.783, SBJ 0.780,
+    Identity 0.769) or mean-redundancy mRMR (Identity 0.776, Gene collapse 0.772). No ordering beats the whole set on
+    average: mean mRMR −0.006 to +0.007, Top-K −0.002 to −0.026, max mRMR and L1 −0.003 to −0.034 (largest losses on
+    the clustered sets). The chosen K is often at the top of the grid (median 500–1000 on SAL and SBJ, 1000 for max
+    mRMR on most sets); L1 paths are short (median about 190 entered columns, 114 on Bacteria collapse), capping K.
+    The best set × pipeline varies by cohort (whole set in 7 of 15).
+  - Caveats: SBJ members with negative correlation to their cluster mean (3 × 10⁻⁵, see run 1); $\hat\pi_1$ is a
+    lower bound favouring sets with strong columns; the pipeline comparison against the whole set is not tested.
+- Conclusion: with honest tuning, neither clustering predicts better than raw features under any of the six
+  pipelines, and their discoveries replicate as well as raw ones, not better; their gain is compression (fewer,
+  larger discovered units). Selection does not help the kernel L2 logistic here: the inner CV prefers many columns.
+- Decision: (pending, user)
 
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
