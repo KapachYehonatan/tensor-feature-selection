@@ -1107,10 +1107,13 @@ def nested_pipelines_fold(Z, y, train, test, inner_splits, workers, c_grid=C_GRI
 
 
 def westfall_young(differences):
-    """Two-sided Wilcoxon signed-rank tests that share their units, with Westfall-Young step-down max-T adjusted
-    p-values (FWER; Westfall & Young 1993). The null flips the sign of each unit's whole row (all 2^units patterns,
-    enumerated), which keeps the dependence between the tests. Zeros are left out of the ranks, as in scipy's
-    default zero_method="wilcox".
+    """Two-sided sign-flip tests of the mean paired difference (Fisher 1935; Pitman 1937) that share their units, with
+    Westfall-Young step-down max-T adjusted p-values (FWER; Westfall & Young 1993). The null flips the sign of each
+    unit's whole row (all 2^units patterns, enumerated), which keeps the dependence between the tests.
+
+    The statistic |sum d| / sqrt(sum d^2) is a monotone function of the paired |t| under every sign pattern (sum d^2
+    does not change), so a single test gives the exact permutation p-value of the paired t-test, and tests on
+    different scales share one max.
 
     Args:
         differences: Units (cohorts) × tests array of paired differences.
@@ -1120,12 +1123,11 @@ def westfall_young(differences):
     """
     differences = np.asarray(differences, dtype=np.float64)
     n_units = differences.shape[0]
-    # Signed ranks of |d| among the non-zero differences of each test; |sum| is the statistic |W+ - W-|
-    n_zeros = (differences == 0).sum(axis=0)
-    signed = np.sign(differences) * (stats.rankdata(np.abs(differences), axis=0) - n_zeros)
+    # Scale each test by its root sum of squares, which every sign pattern keeps
+    scaled = differences / np.sqrt((differences ** 2).sum(axis=0))
     patterns = 1 - 2 * ((np.arange(2 ** n_units)[:, None] >> np.arange(n_units)) & 1)
-    null = np.abs(patterns @ signed)
-    observed = np.abs(signed.sum(axis=0))
+    null = np.abs(patterns @ scaled)
+    observed = np.abs(scaled.sum(axis=0))
     raw = np.mean(null >= observed - 1e-9, axis=0)
     # Step-down: compare each statistic with the null maximum over itself and the less significant tests
     order = np.argsort(-observed, kind="stable")

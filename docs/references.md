@@ -312,6 +312,21 @@ not re-read from the full texts.
   Wiley. The step-down max-T procedure: it estimates the dependence between the test statistics by resampling and is
   never less powerful than Holm. Strong FWER control rests on their subset pivotality condition. Used for the E18
   decision family, with joint sign flips of whole cohorts.
+- **Fisher (1935), Pitman (1937).** Fisher, *The Design of Experiments*, Oliver & Boyd; Pitman, Significance tests
+  which may be applied to samples from any populations, *Suppl. JRSS* 4(1), 119–130. The paired permutation
+  (sign-flip) test of the mean difference: exact under symmetry of the differences around 0, with no normality
+  assumption. The decision test since 2026-12-10, replacing the Wilcoxon signed-rank so that the size of the
+  differences counts, not only their ranks. Cited from memory (not re-checked).
 - **Storey (2002).** A direct approach to false discovery rates. *JRSS-B* 64(3), 479–498. The estimate
   $\hat\pi_0 = \#\{p > \lambda\} / ((1 - \lambda) m)$ is conservative (biased upward). E18 uses $1 - \hat\pi_0$ on
   held-out p-values as a lower bound on the share of discoveries that replicate.
+- **Nica et al. (2011).** The architecture of gene regulatory variation across multiple human tissues: the MuTHER
+  study. *PLoS Genet.* 7(2), e1002003. The "π1 replication" statistic of eQTL genetics: associations discovered in one
+  co-twin set, $\hat\pi_1 = 1 - \hat\pi_0$ (Storey) of their p-values in the reciprocal set; argued to be less hit by
+  the winner's curse than counting significant overlaps. Later used by GTEx for cross-tissue sharing. Closest
+  precedent of E18's held-out $\hat\pi_1$, which differs in using repeated outer folds and pooling them. Checked
+  2026-12-10 (web search; article number and the paper's estimator settings not verified).
+- **Wasserman & Roeder (2009).** High-dimensional variable selection. *Ann. Statist.* 37(5A), 2178–2201. Screen and
+  clean: select on one part of the sample, test the selected variables on the other, so the p-values are valid
+  given the selection. Multi-split extension: Meinshausen, Meier & Bühlmann (2009), *JASA* 104, 1671–1681. The
+  sample-splitting basis of E18's held-out p-values. Checked 2026-12-10 (web search).

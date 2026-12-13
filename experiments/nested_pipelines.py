@@ -198,13 +198,13 @@ def merge_parkinson(differences):
 
 
 def family_rows(differences, rule, margin, labels=("better", "worse")):
-    """Paired Wilcoxon signed-rank tests over cohorts with Westfall-Young adjusted p-values over the family, the verdict,
-    and the same adjustment with the Parkinson's cohorts merged.
+    """Paired sign-flip tests of the mean difference over cohorts with Westfall-Young adjusted p-values over the family,
+    the verdict, and the same adjustment with the Parkinson's cohorts merged.
 
     Args:
         differences: Cohorts × tests table of differences to Identity; columns are (method, pipeline).
         rule: Name of the rule.
-        margin: Smallest median difference that counts.
+        margin: Smallest mean difference that counts.
         labels: Verdicts for a positive and a negative difference.
 
     Returns:
@@ -213,13 +213,13 @@ def family_rows(differences, rule, margin, labels=("better", "worse")):
     raw, adjusted = westfall_young(differences.to_numpy())
     merged = merge_parkinson(differences)
     _, merged_adjusted = westfall_young(merged.to_numpy())
-    median = differences.median().to_numpy()
+    mean = differences.mean().to_numpy()
     rows = pd.DataFrame(dict(rule=rule, method=differences.columns.get_level_values(0),
                              pipeline=differences.columns.get_level_values(1), n_cohorts=len(differences),
-                             median_difference=median, cohorts_above=(differences > 0).sum().to_numpy(), raw_p=raw,
-                             adjusted_p=adjusted, parkinson_merged_median=merged.median().to_numpy(),
+                             mean_difference=mean, cohorts_above=(differences > 0).sum().to_numpy(), raw_p=raw,
+                             adjusted_p=adjusted, parkinson_merged_mean=merged.mean().to_numpy(),
                              parkinson_merged_adjusted_p=merged_adjusted))
-    rows["verdict"] = np.select([(adjusted < .05) & (median >= margin), (adjusted < .05) & (median <= -margin)],
+    rows["verdict"] = np.select([(adjusted < .05) & (mean >= margin), (adjusted < .05) & (mean <= -margin)],
                                 labels, "no clear difference")
     return rows
 
@@ -242,7 +242,7 @@ def decision_table(summary, replication):
     collapses = differences[[(method, pipeline) for method in COLLAPSES for pipeline in PIPELINES]]
     baselines = pd.DataFrame(dict(rule="prediction baseline", method=collapses.columns.get_level_values(0),
                                   pipeline=collapses.columns.get_level_values(1), n_cohorts=len(collapses),
-                                  median_difference=collapses.median().to_numpy(),
+                                  mean_difference=collapses.mean().to_numpy(),
                                   cohorts_above=(collapses > 0).sum().to_numpy(),
                                   raw_p=westfall_young(collapses.to_numpy())[0], verdict="raw p only"))
     pi1 = replication.pivot(index="dataset", columns="method", values="pi1")[["Identity", *CLUSTERINGS]].dropna()

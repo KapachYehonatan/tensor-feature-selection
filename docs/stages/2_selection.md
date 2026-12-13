@@ -246,14 +246,24 @@ $1000 \, C_{\min}$.
 **K curve** (secondary). For each ordering and each $K$, $C$ is tuned at that $K$ and refit on the outer training
 rows: the outer AUROC as a function of model size.
 
-**Decision rule.** Per comparison: the per-cohort AUROC difference to Identity (mean over the outer folds), with a
-two-sided Wilcoxon signed-rank test over cohorts. The primary family is the 2 clusterings × 6 pipelines = 12 tests.
-Their p-values are adjusted by the Westfall-Young step-down max-T (Westfall & Young 1993).
+**Decision rule** (since 2026-12-10; E18 was pre-registered with the Wilcoxon signed-rank test, see the research
+log). Per comparison: the per-cohort AUROC difference to Identity $D_c$ (mean over the outer folds), with a
+two-sided paired sign-flip test of the mean difference over cohorts (Fisher 1935; Pitman 1937). The primary family
+is the 2 clusterings × 6 pipelines = 12 tests. Their p-values are adjusted by the Westfall-Young step-down max-T
+(Westfall & Young 1993). Better: adjusted $p < 0.05$ and mean $D_c \geq +0.01$; worse: adjusted $p < 0.05$ and mean
+$D_c \leq -0.01$.
+- The statistic of a test is
+
+$$
+T = \frac{\lvert \sum_c D_c \rvert}{\sqrt{\sum_c D_c^2}} .
+$$
+
+- $\sum_c D_c^2$ is the same under every sign pattern, so $T$ is a monotone function of the paired $\lvert t \rvert$, and
+  with one test the p-value is the exact permutation p-value of the paired t-test (*derived here*, tested). The size
+  of each $D_c$ enters the statistic, not only its rank, and the scaling lets tests of different spread share one max.
 - The null flips the sign of each cohort's whole row of 12 differences, which keeps the dependence between the
   tests. All $2^{15}$ patterns are enumerated, so there is no Monte Carlo error. Under the null, each cohort's row
-  of differences is symmetric around 0, the joint form of the Wilcoxon test's own assumption. Strong FWER control
-  rests on Westfall & Young's subset pivotality condition.
-- All 12 statistics share one null distribution, so max-T equals min-P here, and the adjusted p-values are never
-  larger than Holm's.
-- With one test it equals the exact Wilcoxon p-value (tested).
+  of differences is symmetric around 0; no normality is assumed. Strong FWER control rests on Westfall & Young's
+  subset pivotality condition.
+- One cohort with a large difference can dominate the mean, which the rank test was robust to.
 - The collapse baselines are reported with raw p only.

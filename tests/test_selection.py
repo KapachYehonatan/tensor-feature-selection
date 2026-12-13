@@ -581,17 +581,18 @@ class NestedPredictionTests(unittest.TestCase):
             self.assertEqual(len(result["probability"]), len(self.test))
 
 
-def brute_signed_rank_statistic(d):
-    """|W+ - n(n+1)/4| from an explicit loop (no zeros or ties)."""
-    ranks = stats.rankdata(np.abs(d))
-    return abs(sum(rank for rank, value in zip(ranks, d) if value > 0) - len(d) * (len(d) + 1) / 4)
+def brute_t_statistic(d):
+    """The paired |t| statistic: |mean| / (SD / sqrt(n))."""
+    return abs(d.mean()) / (d.std(ddof=1) / np.sqrt(len(d)))
 
 
 class WestfallYoungTests(unittest.TestCase):
-    def test_single_test_equals_exact_wilcoxon(self):
+    def test_single_test_equals_permutation_t_test(self):
         d = np.random.default_rng(30).normal(.4, 1, size=(12, 1))
         raw, adjusted = westfall_young(d)
-        expected = stats.wilcoxon(d[:, 0], method="exact").pvalue
+        patterns = np.array(list(itertools.product((1, -1), repeat=12)))
+        null = np.array([brute_t_statistic(signs * d[:, 0]) for signs in patterns])
+        expected = np.mean(null >= brute_t_statistic(d[:, 0]) - 1e-9)
         self.assertAlmostEqual(raw[0], expected)
         self.assertAlmostEqual(adjusted[0], expected)
 
@@ -602,8 +603,8 @@ class WestfallYoungTests(unittest.TestCase):
         raw, adjusted = westfall_young(d)
         self.assertTrue(np.all(adjusted >= raw - 1e-12))
         patterns = np.array(list(itertools.product((1, -1), repeat=10)))
-        null = np.array([[brute_signed_rank_statistic(signs * d[:, j]) for j in range(3)] for signs in patterns])
-        observed = np.array([brute_signed_rank_statistic(d[:, j]) for j in range(3)])
+        null = np.array([[brute_t_statistic(signs * d[:, j]) for j in range(3)] for signs in patterns])
+        observed = np.array([brute_t_statistic(d[:, j]) for j in range(3)])
         order = np.argsort(-observed)
         expected, running = np.empty(3), 0.
         for position, test in enumerate(order):

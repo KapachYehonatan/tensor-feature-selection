@@ -1636,6 +1636,16 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
 - Conclusion: with honest tuning, neither clustering predicts better than raw features under any of the six
   pipelines, and their discoveries replicate as well as raw ones, not better; their gain is compression (fewer,
   larger discovered units). Selection does not help the kernel L2 logistic here: the inner CV prefers many columns.
+- Test change (user, 2026-12-10, after the results): the decision test becomes the paired sign-flip test of the mean
+  difference (Fisher–Pitman; studentized, so one test equals the exact permutation paired t-test), with the
+  Westfall–Young adjustment and the ±0.01 margin on the mean instead of the median. Reason: the size of the
+  differences should count, not only their ranks. The pre-registered Wilcoxon result above stays the E18 verdict
+  (`tables/decision_wilcoxon_preregistered.csv`); the re-analysis below is post hoc. Tests pass, including the
+  brute-force check of the new statistic.
+  - Re-analysis (*empirical*): no comparison is better or worse. Adjusted p falls in 11 of 12 comparisons (smallest
+    for prediction: SAL with Top-K pooled t, mean +0.023, adjusted p 0.14). SBJ with max-redundancy mRMR has adjusted
+    p 0.006 but mean −0.0098, just inside the −0.01 margin, so its verdict changes from worse to no clear difference
+    (the median was −0.010). Replication: means +0.024 (SAL) and +0.016 (SBJ), adjusted p 0.87.
 - Decision: (pending, user)
 
 ## Open questions (ranked)
