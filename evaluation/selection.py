@@ -1136,3 +1136,117 @@ def westfall_young(differences):
     result = np.empty(len(order))
     result[order] = adjusted
     return raw, result
+
+
+# ---------------------------------------------------------------- Held-out Top-K metrics (E19)
+
+HELD_OUT_METRICS = {"auroc": "AUROC deviation", "correlation": "Pearson correlation",
+                    "information": "Balanced information (centred)"}
+SIGNED_METRICS = ("auroc", "correlation")  # scored on the test rows in the training direction
+
+
+def expected_bin_information(n, n1):
+    """Expected balanced-information term of one zero / low / high bin under label permutations, per bin size.
+
+    The balanced information is a sum of one term per bin, and each term depends only on the bin's number of cases x
+    given its size c: g(x, c) = p log p / 2 + q log q / 2 - m log m, with p = x / n1, q = (c - x) / n0, m = (p + q) / 2.
+    Under label permutations x is hypergeometric, so the expectation is exact (docs/stages/2_selection.md, E19).
+
+    Args:
+        n: Number of rows.
+        n1: Number of cases.
+
+    Returns:
+        h: Array of length n + 1; h[c] is the expected term of a bin with c rows.
+    """
+    n0 = n - n1
+    size, cases = np.meshgrid(np.arange(n + 1), np.arange(n1 + 1), indexing="ij")
+    probability = stats.hypergeom.pmf(cases, n, n1, size)
+    with np.errstate(invalid="ignore"):
+        p, q = cases / n1, (size - cases) / n0
+        m = (p + q) / 2
+        term = .5 * xlogy(p, p) + .5 * xlogy(q, q) - xlogy(m, m)
+    # Impossible cells (more cases than rows, or than cases in total) have probability 0
+    return np.where(probability > 0, probability * term, 0.).sum(axis=1)
+
+
+def column_metrics(Z, Y, thresholds, workers=WORKERS):
+    """Signed AUROC deviation, Pearson correlation and balanced information of every column against each label row
+    (E19). The information is returned as plug-in and centred on its exact expectation over label permutations.
+
+    Args:
+        Z: Rows × columns nonnegative sparse matrix.
+        Y: Label rows, batch × rows (0/1), all with the same number of cases.
+        thresholds: Cut between the low and high bins per column (the training rows' nonzero medians).
+        workers: Threads over column chunks.
+
+    Returns:
+        Dict auroc, correlation, information, information_plugin -> batch × columns arrays. A column constant on
+        these rows scores 0 on all four.
+    """
+    Z = sparse.csc_matrix(Z, dtype=np.float64)
+    Y = np.atleast_2d(Y).astype(np.float64)
+    n = Z.shape[0]
+    n1 = Y[0].sum()
+    n0 = n - n1
+
+    # AUROC deviation from pooled ranks (zeros share one rank, ties count 1/2)
+    ranks, zero_ranks, _ = pooled_ranks(Z, workers)
+    u = np.asarray(Y @ ranks) + n1 * zero_ranks - n1 * (n1 + 1) / 2
+    auroc = u / (n1 * n0) - .5
+
+    # Pearson correlation from column sums; the label sum of squares n1 n0 / n is the same for every label row
+    column_sum = np.asarray(Z.sum(axis=0)).ravel()
+    sum_squares = np.asarray(Z.multiply(Z).sum(axis=0)).ravel()
+    spread = sum_squares - column_sum ** 2 / n
+    cross = np.asarray(Y @ Z) - n1 / n * column_sum
+    varies = spread > 1e-12 * sum_squares
+    correlation = np.where(varies, cross / np.sqrt(np.where(varies, spread, 1.) * n1 * n0 / n), 0.)
+
+    # Balanced information of the zero / low / high bins, minus its permutation expectation
+    presence, high, bin_sizes = value_bins(Z, thresholds)
+    cases_detected = np.asarray(Y @ presence, dtype=np.float64)
+    cases_high = np.asarray(Y @ high, dtype=np.float64)
+    cases_bins = np.stack((n1 - cases_detected, cases_detected - cases_high, cases_high), axis=-1)
+    case_freq, control_freq = cases_bins / n1, (bin_sizes[None] - cases_bins) / n0
+    mixture = (case_freq + control_freq) / 2
+    plugin = (.5 * xlogy(case_freq, case_freq) + .5 * xlogy(control_freq, control_freq)
+              - xlogy(mixture, mixture)).sum(axis=-1)
+    expected = expected_bin_information(n, int(n1))[bin_sizes].sum(axis=1)
+    return dict(auroc=auroc, correlation=correlation, information=plugin - expected, information_plugin=plugin)
+
+
+def top_k_order(values, limit, signed):
+    """Columns ranked by a metric's training value, strongest first (absolute value for a signed metric; ties by
+    column index).
+
+    Args:
+        values: Metric per column.
+        limit: Number of columns returned (at most all).
+        signed: Whether the metric has a direction.
+
+    Returns:
+        Column positions.
+    """
+    strength = np.abs(values) if signed else values
+    return np.lexsort((np.arange(len(values)), -strength))[:limit]
+
+
+def top_k_means(train_values, test_values, ks, signed):
+    """Training and held-out means of the first K ranked columns, for each K (capped at the number of ranked columns).
+
+    A signed metric enters in the training direction: sign(training value) × value, on both row sets.
+
+    Args:
+        train_values, test_values: Metric of the ranked columns (strongest first) on the training and test rows.
+        ks: Requested Top-K sizes.
+        signed: Whether the metric has a direction.
+
+    Returns:
+        k_used, train_mean, test_mean (arrays over ks).
+    """
+    direction = np.sign(train_values) if signed else np.ones(len(train_values))
+    k_used = np.minimum(np.asarray(ks), len(train_values))
+    train_mean = np.cumsum(direction * train_values)[k_used - 1] / k_used
+    test_mean = np.cumsum(direction * test_values)[k_used - 1] / k_used
+    return k_used, train_mean, test_mean

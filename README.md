@@ -62,7 +62,7 @@ datasets/      loading.py, catalog.py; acquisition/ (one-off cohort download and
 methods/       the four stages (see above) and method.py
 evaluation/    one module per evaluated stage
 experiments/   runner.py, cache.py, run_limited.py and one short file per experiment
-reporting/     plots.py: figures from saved tables only
+reporting/     plots.py: figures from saved tables only; METHOD_COLORS: one fixed colour per method
 scripts/       one-off utilities (extract_old_partitions.py)
 tests/         one test file per stage, plus datasets and an end-to-end toy run
 outputs/       <stage>/<step>/{tables,figures,logs}, <stage>/looks/<date>_<topic> (git-ignored; FOLDERS in runner.py)
@@ -118,6 +118,18 @@ setsid nohup .venv/bin/python -m experiments.run_limited experiments.nested_pipe
 ```
 ```bash
 setsid nohup .venv/bin/python -m experiments.run_limited experiments.nested_pipelines --cpus 48 > /dev/null 2>&1 < /dev/null &
+```
+
+`experiments.heldout_top_k` (E19, descriptive) reuses E18's outer folds and cached partitions. For each feature set
+it ranks the columns on the training rows by three metrics (AUROC deviation, Pearson correlation, balanced
+information centred on its exact permutation mean). It then scores each Top-K with the same metric on the test rows
+(`docs/stages/2_selection.md`, "Held-out Top-K metrics"), for the real labels and one permutation (the null check).
+It runs 12 folds at once with 4 threads each, about 40 min, and finished folds are kept in `tables/parts/`. Then it
+runs an all-samples pass (no CV: partition, Top-K and metric on all samples, as in E15), 4 cohorts at once
+(`--fit-processes`; a partition fitted on all samples can need tens of GB), kept in `tables/all_samples_parts/`.
+`--pilot` writes to `pilot/` and `--plot-only` redraws:
+```bash
+setsid nohup .venv/bin/python -m experiments.run_limited experiments.heldout_top_k --cpus 48 > /dev/null 2>&1 < /dev/null &
 ```
 
 An experiment writes all its tables after each dataset:

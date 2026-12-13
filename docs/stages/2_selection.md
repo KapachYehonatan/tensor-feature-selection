@@ -267,3 +267,95 @@ $$
   subset pivotality condition.
 - One cohort with a large difference can dominate the mean, which the rank test was robust to.
 - The collapse baselines are reported with raw p only.
+
+## Held-out Top-K metrics (E19)
+E15's Top-K metrics chose and measured the columns on the same labels, which flatters every Top-K, and a larger
+feature set more (the largest of $m$ null statistics grows like $\sqrt{2 \log m}$). E19 chooses on the training rows
+and measures on the held-out rows of the E18 outer folds (5 repeats × 5 folds).
+
+**Procedure.** For a feature set, a metric $\mu$ and an outer fold $f$ with training rows $T_f$ and test rows $V_f$:
+1. Compute $\mu_k(T_f)$ for every column.
+2. Rank the columns by $\lvert \mu_k(T_f) \rvert$ for a signed metric, or by $\mu_k(T_f)$ for the information.
+   Ties go by column index.
+3. Take the first $K$ columns, $S_{f,K}$, and score the fold:
+
+$$
+H_{f,K} = \frac{1}{K} \sum_{k \in S_{f,K}} \mathrm{sign}\left( \mu_k(T_f) \right) \mu_k(V_f)
+$$
+
+The sign is 1 for the information. The CV score $\bar H_K$ is the mean of $H_{f,K}$ over the 25 folds. Its estimand
+is the expected true strength of the columns that this selection picks from $0.8 n$ samples; it is 0 when no column
+is associated with $y$. $K \in \{2, 5, 10, 20, 50, 100, 200, 500, 1000\}$ is capped at the set's number of columns in
+the fold, so Bacteria collapse (163–288 columns per fold in E18) is its whole set at $K \ge 500$.
+
+**Metrics.** One per family of the standard feature–outcome metrics:
+
+| Metric | $\mu_k$ | Family (other members) |
+|---|---|---|
+| AUROC deviation | $\hat d_k = \hat A_k - 1/2$, ties count 1/2 | rank discrimination (Mann-Whitney U, Cliff's δ $= 2 \hat d_k$, rank-biserial r) |
+| Pearson correlation | $\mathrm{cor}(z_k, y)$, 0 for a constant column | standardized mean difference (Cohen's d, t, F, Fisher score, signal-to-noise) |
+| Balanced information | $\tilde I_k$ (below) | any difference between the class distributions (MI, G-test, KS, Cramér–von Mises, distance correlation) |
+
+- Cohen's d orders the columns exactly as the correlation does: $d = r \sqrt{n (n - 2) / (n_1 n_0)} / \sqrt{1 - r^2}$.
+- Left out:
+  - Log fold change and the variance ratio are undefined when a class mean or SD is 0. That happens often for sparse
+    raw columns on a 25-row test fold and rarely for cluster means.
+  - Presence and dispersion followed the AUROC effect in E13–E15.
+  - Knockoffs and the conditional randomization test need the whole conditional law of a column. A Gaussian
+    knockoff of a zero-inflated column breaks the null symmetry, and more so for sparse raw columns.
+
+**Training direction.** Signed metrics enter as $\mathrm{sign}(\mu_k(T_f)) \, \mu_k(V_f)$, never as
+$\lvert \mu_k(V_f) \rvert$. The absolute value adds a positive bias about the size of the test SD, and that SD is
+larger for dense columns (ties shrink the SD of $\hat A$).
+
+**Bias on small test folds** (25–154 rows). Under permutations of the test labels, $\hat d_k$ and the correlation
+have mean exactly 0 for every column:
+- $U$ is an unbiased U-statistic (*known*).
+- The correlation is linear in the labels given the column, and its denominator does not change (*derived here*).
+
+The plug-in $\hat I_k$ is biased upward, and the bias depends on the bin counts. At $n = 25$ with 12 cases, a null
+column with bins (23, 1, 1) has expectation 0.057 nats, (8, 8, 9) 0.044 and (0, 12, 13) 0.021. The centred
+information subtracts the exact permutation expectation given the bin counts:
+
+$$
+\tilde I_k = \hat I_k - \sum_{b=1}^{3} h(c_{kb})
+$$
+
+with $c_{kb}$ the number of rows in bin $b$ and
+
+$$
+h(c) = \sum_x \mathrm{P}(X = x) \, g(x, c)
+$$
+
+where $X$ is hypergeometric (the number of cases among $c$ rows drawn from $n$ rows with $n_1$ cases), and
+$g(x, c) = \frac{1}{2} p \log p + \frac{1}{2} q \log q - m \log m$ with $p = x / n_1$, $q = (c - x) / n_0$,
+$m = (p + q) / 2$. This is exact because the balanced information is a sum of one term per bin, and each term
+depends only on that bin's case count (*derived here*). It is the expected mutual information of adjusted MI (Vinh,
+Epps & Bailey 2010), here with class weights 1/2. The training ranking uses $\tilde I_k$ too, so rare columns are not
+preferred there.
+
+The bin thresholds (the median of the non-zero training values) are fixed on the training rows and applied to the
+test rows. A column constant on the test rows scores 0 on all three metrics.
+
+**Caveat of the bins** (*derived here*, checked numerically). A dense column is seen through a median split. For a
+normal shift with AUROC 0.60, the balanced information is 0.0159 nats but the bins give 0.0102. A presence shift with
+the same AUROC loses nothing (0.0203). So the binned information understates dense cluster means against sparse raw
+columns.
+
+**All-samples score (no CV).** The same Top-K mean with everything on all $n$ samples of a cohort: the prevalence
+filter and the partition (scope `full`), the bin thresholds, the ranking and the measurement. For a signed metric it is
+the mean of $\lvert \mu_k \rvert$ over the Top-K. This is how E15 scored its Top-K metrics. Its value under no signal is
+not 0 but the mean of the K largest null statistics, so it is read next to $\bar H_K$ (figures with shared axes), not
+alone.
+
+**Secondary quantities**
+- *Inflation:* the training mean of the same Top-K minus $\bar H_K$. It is the bias of an in-sample evaluation.
+- *Null check:* the same computation with the labels permuted within the training rows and within the test rows (one
+  permutation per fold). $\bar H_K$ should be within 2 SE of 0 for every set.
+- *Agreement:* the E15 rule. Per cohort, take the Spearman correlation over the sets between two metrics, then the
+  median over cohorts; at least 0.8 means interchangeable.
+
+Code: `evaluation/selection.py` (`column_metrics`, `expected_bin_information`, `top_k_order`, `top_k_means`),
+`methods/statistical_tests.py` (`nonzero_median`, `value_bins` with given thresholds), `experiments/heldout_top_k.py`.
+Tested by brute force: sklearn and numpy for the AUROC and the correlation, counted bins for the information, all
+126 label vectors for the exact null means.

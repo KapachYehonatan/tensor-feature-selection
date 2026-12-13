@@ -7,12 +7,27 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.ticker
 from matplotlib.lines import Line2D
-from matplotlib.colors import to_rgba
+from matplotlib.colors import to_hex, to_rgba
 from matplotlib.patches import Ellipse
 import numpy as np
 import pandas as pd
 
 from evaluation.selection import held_out_k_auroc
+
+# Project palette: one fixed colour per method, by name, in every figure (the E12 colours; decided 2026-12-13, see
+# docs/research_log.md). A signed variant takes the colour of the unsigned procedure it replaced (E16, E18). A new
+# method gets a new entry here, never a colour chosen inside a plot function.
+METHOD_COLORS = {
+    "Identity": "#7f7f7f",  # tab:gray
+    "Bacteria collapse": "#ff7f0e",  # tab:orange
+    "Gene collapse": "#2ca02c",  # tab:green
+    "Bernoulli-join - bacteria": "#8c564b",  # tab:brown
+    "Signed Bernoulli-join - bacteria": "#8c564b",
+    "Ward ρ² - bacteria, fitted-fixed": "#b6b6d8",  # Purples at 0.4
+    "Average ρ² - bacteria, r = 0.7": "#17becf",  # tab:cyan
+    "Signed average ρ² - bacteria, r = 0.7": "#17becf",
+    "Signed average ρ² r = 0.7": "#17becf",
+}
 
 PALETTE = {"Bacteria-collapsed": "tab:orange", "Gene-collapsed": "tab:green", "Bernoulli-join": "tab:blue"}
 
@@ -23,8 +38,8 @@ OTHER_COLORS = ("tab:gray", "tab:orange", "tab:green", "tab:brown", "tab:cyan", 
 
 
 def method_colors(experiment):
-    """Color of each method: fixed for the E3 baselines, shades of one hue for the rules of one procedure
-    ("<procedure>, <rule>"), distinct colors for the others.
+    """Color of each method: METHOD_COLORS for the project's methods, fixed for the E3 baselines, shades of one hue
+    for the rules of one procedure ("<procedure>, <rule>"), distinct colors for the others.
 
     Args:
         experiment: The Experiment.
@@ -34,15 +49,19 @@ def method_colors(experiment):
     """
     colors = {}
     for method in experiment.methods:
-        if method.name in PALETTE:
+        if method.name in METHOD_COLORS:
+            colors[method.name] = METHOD_COLORS[method.name]
+        elif method.name in PALETTE:
             colors[method.name] = PALETTE[method.name]
         elif family(method.name) in RULE_SHADES and ", " in method.name:
             hue = RULE_SHADES[family(method.name)]
             shade = sum(", " in name and RULE_SHADES.get(family(name)) == hue for name in colors)
             colors[method.name] = plt.get_cmap(hue)(.4 + .18 * shade)
         else:
-            colors[method.name] = OTHER_COLORS[sum(color in OTHER_COLORS for color in colors.values())
-                                               % len(OTHER_COLORS)]
+            # The first color not yet taken in this figure (compared as hex, so fixed colors count)
+            used = {to_hex(color) for color in colors.values()}
+            unused = [color for color in OTHER_COLORS if to_hex(color) not in used]
+            colors[method.name] = (unused or OTHER_COLORS)[0]
     return colors
 
 
@@ -805,6 +824,49 @@ def plot_representation_gain(experiment, gains, suffix=""):
     finish(fig, f"gain_by_size{suffix}.png", f"Representation gain{suffix.replace('_', ' ')} by cluster size (one point per cohort)")
 
 
+def cohort_boxes(ax, values, positions, colors, width, jitter, rng):
+    """The project's boxplot (E15 style): a Tukey box per method (median in black, whiskers to the furthest cohort
+    within 1.5 IQR) filled in the method's colour, with every cohort as a jittered dot instead of fliers.
+
+    Args:
+        ax: Axes.
+        values: One array of cohort values per box.
+        positions: x position of each box.
+        colors: Colour of each box.
+        width: Box width.
+        jitter: Largest horizontal offset of a dot from its box's centre.
+        rng: Random generator of the jitter.
+    """
+    boxes = ax.boxplot(values, positions=positions, widths=width, showfliers=False, patch_artist=True,
+                       medianprops=dict(color="black"))
+    for patch, color in zip(boxes["boxes"], colors):
+        patch.set(facecolor=to_rgba(color, .25), edgecolor=color)
+    for x, points, color in zip(positions, values, colors):
+        ax.scatter(x + rng.uniform(-jitter, jitter, len(points)), points, s=10, color=color, zorder=3)
+
+
+def cohort_ranges(ax, values, positions, colors, jitter, rng):
+    """Point-range per method: every cohort as a small jittered dot, the median as a larger dot with a black edge and
+    the interquartile range as a thin bar (E19; lighter than cohort_boxes).
+
+    Args:
+        ax: Axes.
+        values: One array of cohort values per method.
+        positions: x position of each method.
+        colors: Colour of each method.
+        jitter: Largest horizontal offset of a dot from its position.
+        rng: Random generator of the jitter.
+    """
+    for x, points, color in zip(positions, values, colors):
+        if len(points) == 0:
+            continue
+        ax.scatter(x + rng.uniform(-jitter, jitter, len(points)), points, s=9, color=color, alpha=.75, linewidth=0,
+                   zorder=2)
+        low, median, high = np.percentile(points, [25, 50, 75])
+        ax.vlines(x, low, high, color=color, linewidth=2.5, zorder=3)
+        ax.scatter(x, median, s=30, color=color, edgecolor="black", linewidth=.8, zorder=4)
+
+
 def plot_feature_target_measures(experiment, measures, agreement, metrics, groups, reference_lines):
     """E15 figures: one boxplot panel per metric (methods on x, cohorts as points), the same as paired differences to
     Identity, and the metric agreement heatmap.
@@ -831,13 +893,7 @@ def plot_feature_target_measures(experiment, measures, agreement, metrics, group
             for ax in axes[row, len(columns):]:
                 ax.set_visible(False)
             for ax, metric in zip(axes[row], columns):
-                values = values_of(metric)
-                boxes = ax.boxplot(values, positions=range(len(methods)), widths=.55, showfliers=False,
-                                   patch_artist=True, medianprops=dict(color="black"))
-                for patch, color in zip(boxes["boxes"], colors.values()):
-                    patch.set(facecolor=to_rgba(color, .25), edgecolor=color)
-                for x, (points, color) in enumerate(zip(values, colors.values())):
-                    ax.scatter(x + rng.uniform(-.15, .15, len(points)), points, s=10, color=color, zorder=3)
+                cohort_boxes(ax, values_of(metric), range(len(methods)), list(colors.values()), .55, .15, rng)
                 if line_of(metric) is not None:
                     ax.axhline(line_of(metric), color="gray", lw=.8, ls="--")
                 ax.set_title(f"{group}: {metrics[metric]}", fontsize=9)
@@ -896,9 +952,7 @@ def plot_nested_prediction(experiment, summary, folds, methods):
     for ax, pipeline in zip(axes[0], pipelines):
         part = summary[summary.pipeline.eq(pipeline)]
         values = [part.loc[part.method.eq(name), "difference"].dropna().to_numpy() for name in others]
-        ax.boxplot(values, positions=range(len(others)), widths=.5, showfliers=False)
-        for x, points in enumerate(values):
-            ax.scatter(x + rng.uniform(-.12, .12, len(points)), points, s=14, zorder=3)
+        cohort_boxes(ax, values, range(len(others)), [METHOD_COLORS[name] for name in others], .5, .12, rng)
         ax.axhline(0, color="gray", ls="--", lw=.8)
         ax.set(title=pipeline, xticks=range(len(others)), ylabel="Outer AUROC minus Identity (per cohort)")
         ax.set_xticklabels(others, rotation=20, ha="right", fontsize=8)
@@ -922,9 +976,8 @@ def plot_nested_prediction(experiment, summary, folds, methods):
     plt.close(fig)
 
 
-# E18 feature sets in display order: colour only for the two clusterings (the decision family), neutral inks and
-# marker shapes for Identity and the collapses (at most three hues side by side; dataviz reference palette)
-SET_STYLES = (("#191919", "o"), ("#8c8c8c", "^"), ("#8c8c8c", "s"), ("#257de0", "o"), ("#f47230", "D"))
+# E18 feature sets in display order: colours from METHOD_COLORS, and a marker shape per set as a second cue
+SET_MARKERS = ("o", "^", "s", "o", "D")
 COHORT_LINE = "#c8c8c8"
 
 
@@ -971,8 +1024,8 @@ def style_handles(methods):
     Returns:
         List of Line2D handles.
     """
-    return [Line2D([], [], ls="", marker=marker, color=color, markeredgecolor="white", markersize=7, label=name)
-            for name, (color, marker) in zip(methods, SET_STYLES)]
+    return [Line2D([], [], ls="", marker=marker, color=METHOD_COLORS[name], markeredgecolor="white", markersize=7,
+                   label=name) for name, marker in zip(methods, SET_MARKERS)]
 
 
 def save_figure(fig, experiment, filename):
@@ -1007,7 +1060,7 @@ def plot_nested_pipelines(experiment, summary, folds, k_curve, replication, deci
         methods: Set names in display order (Identity first, then the collapses, then the two clusterings).
         pipelines: Pipeline names in display order.
     """
-    colors, markers = [style[0] for style in SET_STYLES], [style[1] for style in SET_STYLES]
+    colors, markers = [METHOD_COLORS[name] for name in methods], list(SET_MARKERS)
     others = methods[1:]
 
     # Difference to Identity, one panel per pipeline
@@ -1103,3 +1156,57 @@ def plot_nested_pipelines(experiment, summary, folds, k_curve, replication, deci
     ax.set_title("Held-out replication of discoveries (Mann-Whitney + BY on the outer training rows)", fontsize=10)
     fig.tight_layout()
     save_figure(fig, experiment, "replication.png")
+
+
+def plot_metric_boxes(experiment, summary, column, ylabel, metrics, methods, ks, filename, title, limits=None,
+                      null=None):
+    """One panel per metric with the cohorts' values at a few K: per feature set a point-range (cohort_ranges)
+    in the set's METHOD_COLORS colour, the sets side by side within each K group.
+
+    Args:
+        experiment: The Experiment.
+        summary: One row per cohort, set, metric and K, with the plotted column.
+        column: Column drawn on the y-axis (e.g. cv_score or inflation).
+        ylabel: What the column is, shown under each metric's name.
+        metrics: Metric key -> display name.
+        methods: Set names in display order.
+        ks: K values shown, one group each.
+        filename: Figure file name.
+        title: Figure title.
+        limits: Optional metric -> (low, high) y-limits, to share the axes with another figure.
+        null: Optional rows like summary with permuted labels; their mean over cohorts is marked with a black bar
+            on each box (the value under no signal, when it is not 0).
+    """
+    slot = .8 / len(methods)  # width of one set inside a K group
+    offsets = (np.arange(len(methods)) - (len(methods) - 1) / 2) * slot
+    colors = [METHOD_COLORS[method] for method in methods]
+    rng = np.random.default_rng(0)  # jitter of the cohort dots
+    fig, axes = plt.subplots(1, len(metrics), figsize=(5.2 * len(metrics), 5))
+    for ax, (metric, name) in zip(axes, metrics.items()):
+        part = summary[summary.metric.eq(metric)]
+        for group, k in enumerate(ks):
+            values = [part.loc[part.method.eq(method) & part.K.eq(k), column].dropna().to_numpy()
+                      for method in methods]
+            cohort_ranges(ax, values, group + offsets, colors, .25 * slot, rng)
+            if null is not None:
+                means = [null.loc[null.metric.eq(metric) & null.method.eq(method) & null.K.eq(k), column].mean()
+                         for method in methods]
+                ax.scatter(group + offsets, means, marker="_", s=150, color="black", linewidths=2, zorder=4)
+        # Zero line and light separators between the K groups
+        ax.axhline(0, color="gray", lw=.8, ls="--")
+        for boundary in np.arange(.5, len(ks) - .5):
+            ax.axvline(boundary, color="#e0e0e0", lw=.8, zorder=0)
+        ax.set_xticks(range(len(ks)))
+        ax.set_xticklabels([f"K = {k}" for k in ks])
+        ax.set_xlim(-.5, len(ks) - .5)
+        if limits is not None:
+            ax.set_ylim(limits[metric])
+        ax.set(title=name, xlabel="Top-K size", ylabel=f"{name}\n{ylabel}")
+        ax.grid(axis="y", alpha=.2)
+    handles = [Line2D([], [], ls="", marker="o", markersize=6, color=color, markeredgecolor="black",
+                      markeredgewidth=.8, label=method) for method, color in zip(methods, colors)]
+    fig.legend(handles=handles, loc="lower center", ncol=len(methods), frameon=False, bbox_to_anchor=(.5, 0))
+    reference = "; black bar: mean with permuted labels" if null is not None else ""
+    fig.suptitle(f"{title}\nsmall dots: cohorts; large dot and bar: median and quartiles{reference}", fontsize=11)
+    fig.tight_layout(rect=(0, .06, 1, 1))
+    save_figure(fig, experiment, filename)

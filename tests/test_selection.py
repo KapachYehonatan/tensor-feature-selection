@@ -17,11 +17,12 @@ from evaluation.selection import (ORDERINGS, balanced_log_loss, balanced_pair_in
                                   factor_adjusted_chunk, fligner_chunk, held_out_k_auroc, interaction_information,
                                   marginal_statistics, nonlinear_gcm, pid_synergy, rank_gram, relieff_weights,
                                   representation_gain, set_redundancy, set_summaries, storey_pi0, top_factors,
-                                  top_k_kernels, unique_signal, westfall_young)
+                                  top_k_kernels, unique_signal, westfall_young, column_metrics,
+                                  expected_bin_information, top_k_means, top_k_order)
 from methods.correction import by
 from methods.selection import (azadkia_chatterjee, correlation_filter, flat, foci, greedy_correlation_filter,
                                l1_entry_order, mrmr_order, pooled_t, pooled_t_order, rank_features)
-from methods.statistical_tests import pooled_ranks
+from methods.statistical_tests import nonzero_median, pooled_ranks, value_bins
 
 
 class SelectionTests(unittest.TestCase):
@@ -613,6 +614,83 @@ class WestfallYoungTests(unittest.TestCase):
             expected[test] = running
         np.testing.assert_allclose(adjusted, expected)
         np.testing.assert_allclose(raw, np.mean(null >= observed - 1e-9, axis=0))
+
+
+def brute_balanced_information(x, y, threshold):
+    """Jensen-Shannon divergence of the zero / low / high bin frequencies of cases and controls, from counts."""
+    bins = np.where(x == 0, 0, np.where(x <= threshold, 1, 2))
+    p = np.bincount(bins[y == 1], minlength=3) / np.sum(y == 1)
+    q = np.bincount(bins[y == 0], minlength=3) / np.sum(y == 0)
+    m = (p + q) / 2
+    kl = lambda a: sum(a_i * np.log(a_i / m_i) for a_i, m_i in zip(a, m) if a_i > 0)
+    return (kl(p) + kl(q)) / 2
+
+
+class HeldOutTopKTests(unittest.TestCase):
+    def setUp(self):
+        rng = np.random.default_rng(40)
+        values = rng.exponential(size=(9, 5)) * (rng.random((9, 5)) < .6)
+        values[:, 3] = np.round(2 * values[:, 3])  # ties among the non-zero values
+        values[[0, 4], 2] = 0
+        self.values = np.column_stack((values, np.zeros(9)))  # last column constant
+        self.Z = sparse.csc_matrix(self.values)
+        self.y = np.array([1, 0, 1, 1, 0, 0, 1, 0, 0])
+        self.thresholds = np.array([.3, .8, 1., 1., .5, .5])  # as if from other (training) rows
+
+    def test_auroc_and_correlation_match_sklearn_and_numpy(self):
+        values = column_metrics(self.Z, self.y, self.thresholds, workers=1)
+        for k in range(5):
+            self.assertAlmostEqual(values["auroc"][0, k], roc_auc_score(self.y, self.values[:, k]) - .5)
+            self.assertAlmostEqual(values["correlation"][0, k], np.corrcoef(self.values[:, k], self.y)[0, 1])
+        for name in ("auroc", "correlation", "information", "information_plugin"):
+            self.assertAlmostEqual(values[name][0, -1], 0.)
+
+    def test_information_matches_counted_bins(self):
+        plugin = column_metrics(self.Z, self.y, self.thresholds, workers=1)["information_plugin"][0]
+        expected = [brute_balanced_information(self.values[:, k], self.y, self.thresholds[k]) for k in range(6)]
+        np.testing.assert_allclose(plugin, expected, atol=1e-12)
+
+    def test_batch_rows_equal_single_rows(self):
+        Y = np.vstack((self.y, self.y[::-1]))
+        batch = column_metrics(self.Z, Y, self.thresholds, workers=1)
+        for row in range(2):
+            single = column_metrics(self.Z, Y[row], self.thresholds, workers=1)
+            for name in batch:
+                np.testing.assert_allclose(batch[name][row], single[name][0])
+
+    def test_null_means_are_exactly_zero(self):
+        # Mean over all 126 label vectors with 4 cases: 0 for the two signed metrics and the centred information
+        Y = np.array([np.isin(np.arange(9), cases) for cases in itertools.combinations(range(9), 4)], dtype=float)
+        values = column_metrics(self.Z, Y, self.thresholds, workers=1)
+        for name in ("auroc", "correlation", "information"):
+            np.testing.assert_allclose(values[name].mean(axis=0), 0, atol=1e-12)
+        self.assertGreater(values["information_plugin"].mean(axis=0)[:5].min(), 0)
+        np.testing.assert_allclose(expected_bin_information(9, 4)[[0, 9]], 0, atol=1e-15)
+
+    def test_nonzero_median_and_default_bins(self):
+        medians = nonzero_median(self.Z)
+        for k in range(5):
+            self.assertAlmostEqual(medians[k], np.median(self.values[self.values[:, k] > 0, k]))
+        self.assertEqual(medians[-1], 0)
+        for default, given in zip(value_bins(self.Z), value_bins(self.Z, medians)):
+            np.testing.assert_array_equal(default.toarray() if sparse.issparse(default) else default,
+                                          given.toarray() if sparse.issparse(given) else given)
+
+    def test_top_k_by_brute_force(self):
+        train = np.array([.2, -.5, .5, 0., -.1, .3, -.3])
+        test = np.array([.1, -.2, .4, .3, .2, -.1, .05])
+        ks = (1, 2, 3, 5, 100)
+        for signed in (True, False):
+            strength = np.abs(train) if signed else train
+            order = sorted(range(len(train)), key=lambda k: (-strength[k], k))
+            np.testing.assert_array_equal(top_k_order(train, 100, signed), order)
+            k_used, train_mean, test_mean = top_k_means(train[order], test[order], ks, signed)
+            for position, k in enumerate(ks):
+                chosen = order[:min(k, len(train))]
+                sign = np.sign(train[chosen]) if signed else 1.
+                self.assertEqual(k_used[position], min(k, len(train)))
+                self.assertAlmostEqual(train_mean[position], np.mean(sign * train[chosen]))
+                self.assertAlmostEqual(test_mean[position], np.mean(sign * test[chosen]))
 
 
 if __name__ == "__main__":

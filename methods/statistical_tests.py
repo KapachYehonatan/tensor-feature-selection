@@ -159,15 +159,41 @@ def bins_evalue(Z):
     return test
 
 
-def value_bins(Z):
-    """Assign every sample to the zero, low or high bin of each feature.
+def nonzero_median(Z):
+    """Median of each column's nonzero values (0 for a column without any).
 
     Args:
         Z: Samples × features nonnegative sparse matrix.
 
     Returns:
+        Medians, one per feature.
+    """
+    values = sparse.csc_matrix(Z, dtype=float, copy=True)
+    values.sum_duplicates()
+    values.eliminate_zeros()
+    support = np.diff(values.indptr)
+    # Middle of each column's sorted nonzero values
+    column = np.repeat(np.arange(values.shape[1]), support)
+    sorted_values = values.data[np.lexsort((values.data, column))]
+    low_middle = values.indptr[:-1] + (support - 1) // 2
+    high_middle = values.indptr[:-1] + support // 2
+    median = np.zeros(values.shape[1])
+    nonempty = support > 0
+    median[nonempty] = (sorted_values[low_middle[nonempty]] + sorted_values[high_middle[nonempty]]) / 2
+    return median
+
+
+def value_bins(Z, thresholds=None):
+    """Assign every sample to the zero, low or high bin of each feature.
+
+    Args:
+        Z: Samples × features nonnegative sparse matrix.
+        thresholds: Cut between the low and high bins per feature (default: the median of the feature's nonzero
+            values on these rows; E19 passes the training rows' medians to bin the test rows).
+
+    Returns:
         presence: samples × features indicator of nonzero values.
-        high: samples × features indicator of values above the feature's nonzero median.
+        high: samples × features indicator of values above the threshold.
         bin_sizes: features × 3 counts of samples in the zero, low and high bins.
     """
     values = sparse.csc_matrix(Z, dtype=float, copy=True)
@@ -175,18 +201,12 @@ def value_bins(Z):
     values.eliminate_zeros()
     n, n_features = values.shape
     support = np.diff(values.indptr)
-
-    # Median of each column's nonzero values: middle of its sorted values
-    column = np.repeat(np.arange(n_features), support)
-    sorted_values = values.data[np.lexsort((values.data, column))]
-    low_middle = values.indptr[:-1] + (support - 1) // 2
-    high_middle = values.indptr[:-1] + support // 2
-    median = np.zeros(n_features)
-    nonempty = support > 0
-    median[nonempty] = (sorted_values[low_middle[nonempty]] + sorted_values[high_middle[nonempty]]) / 2
+    if thresholds is None:
+        thresholds = nonzero_median(values)
 
     # Indicator matrices on the same sparsity pattern as the values
-    is_high = (values.data > median[column]).astype(np.int8)
+    column = np.repeat(np.arange(n_features), support)
+    is_high = (values.data > thresholds[column]).astype(np.int8)
     high = sparse.csc_matrix((is_high, values.indices.copy(), values.indptr.copy()), shape=values.shape)
     high.eliminate_zeros()
     presence = sparse.csc_matrix((np.ones(values.nnz, np.int8), values.indices, values.indptr), shape=values.shape)

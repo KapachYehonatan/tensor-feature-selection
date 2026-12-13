@@ -52,6 +52,13 @@
   relevance and redundancy in mRMR (stage 2 doc, E18).
 - $\hat\pi_1 = 1 - \hat\pi_0$ of held-out p-values: the replication rate of a set of discoveries
   (`docs/stages/3_test.md`).
+- $T_f$, $V_f$: the training and test rows of outer fold $f$ (E19). $\mu_k(T)$: a per-column metric of $z_k$
+  against $y$ on the rows $T$.
+- $\hat d_k = \hat A_k - 1/2$: the signed AUROC deviation. $\hat I_k$: the balanced information of the zero / low /
+  high bins (plug-in); $\tilde I_k = \hat I_k - \sum_b h(c_{kb})$ its centred version, with $c_{kb}$ the rows in bin
+  $b$ and $h(c)$ the expected term of a bin with $c$ rows under label permutations (stage 2 doc, E19).
+- $S_{f,K}$: the training Top-K of a metric in fold $f$. $H_{f,K}$: the mean held-out value of its columns;
+  $\bar H_K$: the mean of $H_{f,K}$ over the outer folds (the CV score).
 
 ## Fitting rule
 Stages 1 and 2 never use $y$, except where a stage doc says so. Everything is fitted on the

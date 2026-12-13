@@ -85,6 +85,11 @@ case).
   `scripts/` for one-off studies. Exploratory looks stay in the scratchpad.
 - Every method and metric has a brute-force unit test on tiny data in `tests/test_<stage>.py`.
 - Stage docs and code agree: the same formulas and the same display names.
+- Figures: every method keeps one colour across the whole project, taken from `METHOD_COLORS` in
+  `reporting/plots.py` (the E12 colours; a signed variant has the colour of the procedure it replaced). Never pick
+  method colours inside a plot function: add a new method to `METHOD_COLORS` first. Cohort distributions are drawn
+  with `cohort_boxes` (the E15 boxplot) or, in busy figures, `cohort_ranges` (point-range: cohort dots, median
+  and quartiles; E19), not a fitted-normal interval.
 - At the end of each logged step, suggest a commit so the entry can cite it. Commit only
   when I say so.
 

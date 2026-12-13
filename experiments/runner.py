@@ -49,6 +49,8 @@ FOLDERS = {
     "signed_average_linkage": "1_clustering/E16_signed_average_linkage",
     "nested_prediction": "2_selection/E17_nested_prediction",
     "nested_pipelines": "2_selection/E18_nested_pipelines",
+    "heldout_top_k": "2_selection/E19_heldout_top_k",
+    "heldout_top_k_pilot": "2_selection/E19_heldout_top_k/pilot",
 }
 
 

@@ -330,3 +330,28 @@ not re-read from the full texts.
   clean: select on one part of the sample, test the selected variables on the other, so the p-values are valid
   given the selection. Multi-split extension: Meinshausen, Meier & Bühlmann (2009), *JASA* 104, 1671–1681. The
   sample-splitting basis of E18's held-out p-values. Checked 2026-12-10 (web search).
+
+## Held-out marginal and conditional metrics for E19 (literature search 2026-12-13)
+Three web searches (MX(2), decorrelated score, group knockoffs); the rest from memory, marked.
+- **Katsevich & Ramdas (2022).** On the power of conditional independence testing under model-X. *Electron. J.
+  Statist.* 16(2), 6348–6394 (arXiv 2005.05506). The MX(2) assumption: only the conditional mean and variance of
+  $X_j$ given the other variables are known, not the whole conditional law; the MX(2) F-test is valid under it
+  without resampling. Closest precedent of the conditional correlation considered for E19 (only a conditional-mean
+  model of $z_k$: OLS on its nearest selected columns, fitted without labels; no model of $y$). Considered for a
+  conditional metric, not used (user, 2026-12-13). Checked 2026-12-13 (web search; the test statistic not re-read).
+- **Ning & Liu (2017).** A general theory of hypothesis tests and confidence regions for sparse high dimensional
+  models. *Ann. Statist.* 45(1), 158–195. The decorrelated score: project the other covariates out of the tested one
+  before scoring. Same projection idea as the conditional correlation. Considered for a conditional metric, not used
+  (user, 2026-12-13). Checked 2026-12-13 (web search).
+- **Dai & Barber (2016).** The knockoff filter for FDR control in group-sparse and multitask regression. *ICML*
+  (arXiv 1602.03574). Group knockoffs: correlated features are grouped and swapped as a whole, since single-feature
+  knockoffs lose power when a non-null feature is strongly correlated with a null one. **Spector & Janson (2022)**
+  (arXiv 2011.14625): minimum-reconstructability knockoffs for the same power loss. A stage 3–4 candidate on our
+  clusters, not an E19 metric. Checked 2026-12-13 (web search, secondary sources).
+- **Vinh, Epps & Bailey (2010).** Information theoretic measures for clusterings comparison. *JMLR* 11, 2837–2854. The
+  expected mutual information under the hypergeometric (fixed-margins) permutation model, used for adjusted MI; E19's
+  exact centring of the balanced information is the same construction with class weights 1/2. From memory.
+- **Cui, Li & Zhong (2015)**, *JASA* 110, 630–641 (MV-SIS), and **Li, Zhong & Zhu (2012)**, *JASA* 107, 1129–1139
+  (DC-SIS): model-free screening indices for ultrahigh dimensions; for a binary $y$ both measure a distance between
+  the class distribution functions, the same family as KS and the binned information. Considered, not used. From
+  memory.

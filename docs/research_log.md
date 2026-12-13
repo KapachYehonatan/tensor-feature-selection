@@ -1648,6 +1648,137 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
     (the median was −0.010). Replication: means +0.024 (SAL) and +0.016 (SBJ), adjusted p 0.87.
 - Decision: (pending, user)
 
+## 2026-12-13 E19: held-out Top-K feature–target metrics across feature sets  [experiment, descriptive]
+- Question: when the Top-K columns of a feature set are chosen on training rows, how strong are they on held-out
+  rows, and how does this compare across the five E18 feature sets? E15 chose and measured the Top-K on the same
+  labels, which inflates every Top-K and a larger set more. Claim type: descriptive (user, 2026-12-13): no decision
+  rule and no tests.
+- Spec (`experiments/heldout_top_k.py`; definitions in `docs/stages/2_selection.md`, "Held-out Top-K metrics (E19)"):
+  - Cohorts, feature sets and folds of E18: the 15 `COHORTS`; Identity, Bacteria collapse, Gene collapse, signed
+    average linkage r = 0.7 and signed Bernoulli-join - bacteria (mean aggregation); the outer folds (5 repeats ×
+    5 folds, seeds 42–46) with their cached partitions, so there are no new clustering fits.
+  - Three metrics, one per family of standard feature–outcome metrics: AUROC deviation $\hat d_k$ (signed), Pearson
+    correlation (signed), and the balanced information of the zero / low / high bins centred on its exact
+    permutation expectation, $\tilde I_k$. The bin thresholds come from the training rows.
+  - Per fold: rank the columns on the training rows, take the Top-K for
+    K ∈ {2, 5, 10, 20, 50, 100, 200, 500, 1000} capped at the set's column count (every set; user), and average the
+    same metric over those columns on the test rows, signed metrics in the training direction. CV score: the mean of
+    the 25 folds, per cohort × set × metric × K.
+  - Reported: per set, metric and K, the mean CV score over cohorts, the mean difference to Identity and the cohorts
+    above Identity. Secondary: inflation (training minus held-out mean of the same Top-K), a null check (labels
+    permuted within the training and within the test rows, one permutation per fold; expected within 2 SE of 0),
+    the uncentred information on the same columns, and metric agreement by the E15 rule.
+  - Figures: `heldout_by_k.png` and `inflation_by_k.png`, one panel per metric with the cohorts at K = 5, 20, 100,
+    1000, per set in the project colours (entry below). After the full run the E15 boxplot was replaced by a
+    point-range (cohort dots, median dot, interquartile bar; user: the boxplots were too busy), and
+    `heldout_diff_by_k.png` was added: the per-cohort difference to Identity, which removes the spread between
+    cohorts shared by all sets.
+  - Added after the run (user, 2026-12-13): an all-samples pass with no CV. The prevalence filter, the partition
+    (scope `full`; 15 signed Bernoulli-join and 4 signed average linkage partitions fitted new), the Top-K and the
+    metric are all on all samples of a cohort, as in E15. Tables `all_samples.csv` and
+    `all_samples_set_summary.csv`; figure `all_samples_by_k.png`, with the same y-axes as `heldout_by_k.png`.
+- Design history (2026-12-13):
+  - The sign-flip / Westfall–Young decision rule of 2026-12-10 was proposed and removed: observatory step (user).
+  - Cohen's d orders the columns exactly as the correlation (*derived here*), so it is not a separate metric.
+  - Left out: log fold change and variance ratio (undefined when a class mean or SD is 0 on a test fold, which
+    happens often for sparse raw columns); presence and dispersion (followed the AUROC effect in E13–E15).
+  - A conditional metric $u_k$ (the correlation of $y$ with $z_k$ given its 5 nearest Top-K columns) was considered.
+    Ledoit–Wolf and CV-ridge conditioning on all K − 1 columns leaked marginal signal at large K in toy checks
+    (proxy 0.27 and 0.36–0.42 under a conditional null); nearest-5 OLS conditioning did not. Dropped (user).
+  - Knockoffs and the conditional randomization test were not used: a Gaussian knockoff of a zero-inflated column
+    breaks the null symmetry, and differently for sparse and dense columns. Group knockoffs (Dai & Barber) stay a
+    candidate for stages 3–4.
+  - Small test folds (25–154 rows): $\hat d_k$ and the correlation have mean exactly 0 under label permutations; the
+    plug-in information does not, and its bias depends on the bin counts (n = 25, 12 cases: 0.057 nats for bins
+    (23, 1, 1), 0.021 for (0, 12, 13); *derived here*, computed). The exact centring removes it (*derived here*,
+    tested on all label vectors of a toy).
+  - Caveat: the median split loses resolution on dense columns (normal shift with AUROC 0.60: 0.0159 nats in full,
+    0.0102 binned; a presence shift with the same AUROC loses nothing). The information therefore understates dense
+    cluster means against sparse raw columns.
+  - K capped at each set's column count for every set (user), rather than dropping K > 100 for Bacteria collapse.
+  - Figure: after the pilot, the planned "blob" (mean ± 1.96 SD of a normal fitted to the cohorts, the 1-D form of the
+    E12 trade-off ellipse) was replaced by the E15 boxplot (user). Reason (*empirical*, simulation of 15 cohorts): the
+    blob reaches past every cohort on both sides in 48% of normal samples. Under skew (lognormal, σ = 0.6) it is
+    symmetric and misplaced: on average (−0.25, 2.65) against the true 2.5–97.5% range (0.31, 3.24), and below 0 in 72%
+    of samples although every value is positive.
+- Pre-checks: tests pass (98; new: AUROC and correlation equal sklearn and numpy, the information equals counted bins,
+  exact zero null means over all 126 label vectors, `nonzero_median`, Top-K means against a loop). One JoS_2022 fold
+  runs in 24 s at a peak of 2.1 GB, with no partition fitted.
+- Pilot (JoS_2022, WallenZD_2022, 50 folds, 8.6 min): null within 2 SE in 129 of 135 cells (largest |z| 2.3),
+  inflation ≥ 0 except for Bacteria collapse as its whole set (−0.0002), no partition fitted, fold times as
+  estimated, peak 9.9 GB.
+- Run: 375 folds in 39 min (12 processes × 4 threads, `--cpus 48`), 26,400 process-seconds, peak 9.9 GB per
+  process, no partition fitted.
+- Checks (*empirical*): with permuted labels, 133 of 135 set × metric × K cells lie within 2 SE of 0 (z from −2.37
+  to 1.44). The plug-in information of the permuted Top-K is 0.025–0.026 nats in every set; centring brings it to
+  between −0.0004 and 0.0002. Inflation is negative in 13 of 2025 cohort cells, all small (at most 0.012), mostly
+  Bacteria collapse used as its whole set.
+- Results (`outputs/2_selection/E19_heldout_top_k/`; *empirical*; mean over cohorts, difference to Identity,
+  cohorts above Identity of 15):
+  - The training Top-K replicates: held-out AUROC deviation 0.13–0.20 for Identity (AUROC about 0.63–0.70),
+    falling slowly with K.
+  - Gene collapse is at or above Identity: AUROC +0.006 to +0.015 (10–13 cohorts above), correlation +0.003 to
+    +0.024 (10–12), information −0.003 to +0.008 (7–10).
+  - Signed average linkage is below Identity at almost every K: AUROC −0.010 (K = 2) to −0.031 (K = 1000), 2–5
+    cohorts above; correlation −0.010 to −0.048; information −0.021 to +0.005 (the only positive cell: K = 2,
+    10 cohorts above). The gap widens with K.
+  - Signed Bernoulli-join - bacteria is below Identity at every K: AUROC −0.022 to −0.035 (1–5 cohorts above),
+    correlation −0.010 to −0.052, information −0.017 to −0.032.
+  - Bacteria collapse is far below at every K (AUROC −0.05 to −0.11; at most 6 cohorts above at K = 2; none from
+    K = 200 on AUROC and correlation).
+  - Inflation is large: at K = 20 the in-sample mean overstates the held-out mean by a factor of 1.36–1.51 (AUROC),
+    1.46–1.69 (correlation) and 1.53–2.04 (information). In absolute terms it is similar for the four large sets (AUROC
+    0.05–0.08), and smaller for Bacteria collapse (163–288 columns; 0.015–0.05). This matches the slow growth of the
+    largest of m null statistics, about $\sqrt{2 \log m}$: from $10^5$ to $5 \cdot 10^5$ columns it grows by about 7%
+    (*heuristic*: independent Gaussian statistics).
+  - Per cohort, the in-sample ranking of the five sets agrees with the held-out ranking from K = 10 on (median
+    Spearman 0.7–1.0), less at K ≤ 5 (0.3–0.7). So E15-style in-sample Top-K comparisons are inflated in level but
+    mostly keep the order of the sets.
+  - Metric agreement (E15 rule): median Spearman ≥ 0.7 for every pair from K = 50 on (mostly 0.9–1.0);
+    interchangeable there. At K ≤ 20 they agree less (0.4–0.9).
+- Reading (*empirical*, with assumptions): per column, the strongest raw genes replicate at least as strongly as the
+  strongest cluster means, so the mean over a cluster does not make stronger single columns on average. Only Gene
+  collapse (one column per gene across bacteria) is slightly stronger. Two limits: (1) the Top-K mean scores each
+  column alone and does not reward a Top-K that covers more distinct signals, which is what prediction (E18) can
+  reward; (2) the binned information understates dense columns (median split), so its gap to Identity is a lower
+  bound for the cluster sets. AUROC and correlation have no such resolution loss and show the same order.
+- All-samples pass (no CV; run 2026-12-13): 15 cohorts in 32 min plus BoktorJC_2023 as a check (169 s), 4 at once
+  with 12 threads; 19 partitions fitted on all samples (signed Bernoulli-join 2–11 min each), peak 37 GB
+  (JieZ_2017). The refactored per-set step reproduces a saved CV fold exactly.
+- All-samples results (`all_samples.csv`, `all_samples_set_summary.csv`, `all_samples_by_k.png`; *empirical*):
+  - In-sample scores are 1.24–1.54 times the held-out ones for AUROC, 1.34–1.73 for correlation and up to 2.05 for
+    information (ratio of the means over cohorts).
+  - With permuted labels the in-sample Top-K is far from 0: AUROC deviation 0.09–0.15 for the four large sets and
+    0.02–0.09 for Bacteria collapse (black bars in the figure). For Identity this is about half of the real
+    in-sample score at K = 20 (0.13 of 0.24) and K = 1000 (0.10 of 0.19). An in-sample Top-K score therefore mixes
+    signal and selection, and the null level depends on the set size.
+  - Order of the sets: the same as held-out. Per cohort, the all-samples ranking agrees with the held-out ranking
+    with median Spearman 0.8–1.0 for AUROC at every K, and 0.9 for correlation and information from K = 20 (0.6–0.9
+    at K ≤ 5).
+  - Difference to Identity on all samples: Gene collapse AUROC +0.000 to +0.006 (7–12 cohorts above), correlation
+    −0.002 to +0.008, information −0.003 to +0.003; signed average linkage AUROC −0.009 to −0.042 (0–3 cohorts
+    above); signed Bernoulli-join AUROC −0.016 to −0.042 (0–1); Bacteria collapse −0.07 to −0.14 (none).
+  - Compared with held-out, the all-samples comparison is harsher on the two clustered sets (AUROC: 0–3 cohorts
+    above Identity against 1–5 held-out) and shrinks Gene collapse's lead (AUROC +0.000 to +0.006 against +0.006
+    to +0.015).
+- Decision: (pending, user)
+
+## 2026-12-13 One colour per method and one boxplot style across the project  [decision]
+- Problem: method colours were chosen per figure. `method_colors` assigned them in method order, so a set's colour
+  depended on which methods a figure showed; E17 used matplotlib's default cycle, and E18 and the E19 draft each
+  had their own scheme. Identity was grey in E12 and E15, black in E18 and blue in the E19 draft; orange meant Bacteria
+  collapse in E12 and E15 but SBJ in E18.
+- Decision (user): the E12 colours are the project palette, fixed by method name in `METHOD_COLORS`
+  (`reporting/plots.py`): Identity grey, Bacteria collapse orange, Gene collapse green, Bernoulli-join - bacteria
+  brown, Ward ρ² - bacteria fitted-fixed lavender, Average ρ² - bacteria r = 0.7 cyan. A signed variant takes the
+  colour of the procedure it replaced: signed average linkage cyan, signed Bernoulli-join - bacteria brown. A new
+  method gets its own entry before it is plotted. Cohort distributions use the E15 boxplot (`cohort_boxes`: Tukey
+  box, black median, fill in the method colour, every cohort as a dot). The rule is in `CLAUDE.md` (Code).
+- Done: `method_colors` looks up `METHOD_COLORS` first (any other method takes the first colour not yet used in the
+  figure); E15 uses `cohort_boxes` (its figure is unchanged, pixel for pixel); the E17 and E18 figures were redrawn
+  from their saved tables (no table rewritten); E18 keeps its marker shapes as a second cue. Figures of E3–E14 are
+  not redrawn.
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real
