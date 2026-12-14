@@ -1779,19 +1779,189 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   from their saved tables (no table rewritten); E18 keeps its marker shapes as a second cue. Figures of E3–E14 are
   not redrawn.
 
+## 2026-12-14 E20a: FDR and size of false rejections of 28 pipelines under the global null  [experiment]
+- Question: under random labels on the real X, does each pipeline (feature set × test × correction) keep
+  P(R ≥ 1) at or below q = 0.10, and (amendment) do the clustered feature sets reduce the size of false rejections?
+  First step of E20 (FDR and power with ground truth); answers open question 2.
+- Spec (`experiments/global_null.py`; definitions in `docs/stages/3_test.md`, "Global null (E20a)"):
+  - Feature sets: Identity, Bacteria collapse, Gene collapse, signed average linkage r = 0.7, signed
+    Bernoulli-join - bacteria (mean aggregation, cached all-samples partitions). Tests: asymptotic Mann-Whitney;
+    pooled t with n − 2 df (new as a test). Corrections at q = 0.10: BH, BY, hierarchical BH (Yekutieli 2008) on
+    four trees (bacterium → raw; bacterium → cluster → raw for each clustering; gene → raw). 28 pipelines.
+  - 15 `COHORTS`, all samples, 999 class-preserving permutations (the cached protocol, seed 42).
+  - Primary: $\hat P_c$ = share of permutations with R ≥ 1. Rule: holds if mean over cohorts ≤ q + 2 SE and at most
+    1 of 15 cohorts above 0.119. Secondary: tail calibration κ(t) by prevalence stratum; R given R ≥ 1.
+  - Amendment after the first pilot, before the full run (user, 2026-12-14): false rejections per hypothesis,
+    V / m (columns; trees: nodes) and V_raw / p (raw features inside the rejected columns, finest rejected nodes for
+    trees, over the cohort's raw features); P(R ≥ 10); survival curves; JER bound (Blanchard, Neuvial & Roquain
+    2020, Simes template, calibrated on the permutation bank) on every discovery set, failure = V̄(D) < R, same
+    rule; claim test: each set against Identity on mean V_raw / p, paired sign-flip over cohorts with
+    Westfall–Young per test × correction, "fewer" = adjusted p < 0.05 and lower mean. JER-FDX as a correction
+    was considered and left out (user: one role for JER, the bound).
+- Ran: 15 cohorts, about 25 min at 48 cores (12 processes), peak 20 GB per process. Deviations: none. Checks: Identity
+  MW + BY equals the cached counts in all 999 permutations on the 11 cached cohorts; the H-FDR root identity holds in
+  every permutation (131 checks, 0 mismatches).
+- Result (`outputs/3_test/E20a_global_null/`, tables `validity.csv`, `null_rates.csv`, `false_rejections.csv`,
+  `claim_test.csv`, `tail_calibration.csv`):
+  - **Validity.** All BY pipelines hold (mean 0.002–0.015, no cohort above 0.07). BH holds for Bacteria collapse
+    (both tests), Gene collapse and Identity with pooled t, and the bacterium trees of H-FDR (= Bacteria collapse + BH
+    at the root). BH **fails** for Identity + MW (mean 0.047, 2 cohorts above 0.119, max 0.177), Gene collapse + MW
+    (and its gene tree), and both clusterings with either test (MW: mean 0.073–0.074, 3 cohorts, max 0.27). The
+    excess sits in LiJ_2017, MetaCardis_2020_a_IHD and NielsenHB_2014_unique, the three most unbalanced cohorts
+    (case shares 0.79, 0.25, 0.26); MetaCardis_2020_a (0.70) is near 0.10. The 11 near-balanced cohorts have BH
+    rates 0.000–0.046 except WallenZD (0.06–0.10). In the failing cohorts κ > 1 in the tail (LiJ, MW: κ(10⁻⁵) 2.4–3.3,
+    κ(10⁻⁴) 1.35–2.1) and the JER λ / α falls below 1 (0.19–0.99): the asymptotic p-values are too small there, so
+    the cause is miscalibration, not dependence (*empirical*). Elsewhere κ < 1 (JoS κ(10⁻⁵) 0.2–0.4).
+  - **Size of false rejections** (mean V_raw / p over cohorts, per million raw features, MW + BH): Identity 92,
+    signed average linkage 48, signed Bernoulli-join 58, Gene collapse 111, Bacteria collapse 792; medians 81, 18,
+    21, 96, 776. H-FDR trees on bacteria: 516–518, and P(R ≥ 10) = 0.077 (Identity + BH 0.019): once a bacterium
+    root is falsely rejected, its children follow.
+  - **Claim test** (BH): both clusterings have fewer raw false rejections than Identity with both tests (MW: signed
+    average linkage −44 per million, 13 / 15 cohorts lower, adjusted p 0.0035; Bernoulli-join −34, 13 / 15, 0.033;
+    pooled t: −35, 14 / 15, 0.0001 and −24, 13 / 15, 0.001). Gene collapse and Bacteria collapse have more
+    (adjusted p ≤ 0.039). BY: only signed average linkage + MW is lower (adjusted p 0.039). H-FDR: the gene tree is
+    lower than the bacterium → raw tree; the clustering trees do not differ from it.
+  - **JER.** The bound's failure rate holds everywhere (mean ≤ 0.08); for BH it equals P(R ≥ 1) whenever λ ≥ q
+    (*derived here*: a non-empty BH set then breaks the template), and with the evaluated permutation in the bank it is
+    ≤ α by construction, so it checks the code. When it fails, the bound is far off (mean FDP bound given R ≥ 1:
+    0.23–0.26 for BH, true value 1). **Correction (2026-12-14, found in a smoke run before the re-run):** $\lambda_b$
+    was capped at 0.5 to save sorting, and the cap was binding (the λ / α values near 5 were the cap), so λ was too
+    small and the bound looser than it should be (still valid). λ / α is also not a pure dependence index:
+    conservative discrete p-values raise it as well. The cap was removed ($\lambda_b \le 1$ always, so a cap of 1 is
+    exact) and the run repeated; see the re-run note below.
+- Conclusion: BY holds its level for every pipeline. BH exceeds it in the three most unbalanced cohorts, through
+  miscalibrated asymptotic p-values rather than dependence. Under the global null, both clusterings falsely
+  implicate fewer raw features than Identity with BH, while the collapses and the hierarchical trees implicate more.
+- Limitations: the global null says nothing about power or FDR with signal (E20b). Fewer null false rejections may go
+  with lower power. The class-imbalance explanation is an association over 15 cohorts; the mechanism (skewed
+  permutation distribution of the rank statistic with ties when n₁ ≠ n₀) is a *conjecture*. The JER validity check is
+  mechanical here. The claim test uses mean V_raw / p, dominated by rare large clumps (medians also reported).
+  Partitions are fixed (label-free), as in real use.
+- Re-run (2026-12-14, user: per-test figures, a QQ-plot of the null p-values, JER on the real labels). Same code
+  path plus three changes: the null p-value CDF at 241 log-spaced thresholds (`qq.csv.gz`, `qq_<test>.png`); the
+  real labels as one more row, which joins the JER calibration bank (1000 vectors) and gives each pipeline's real
+  discovery set and its JER FDP bound (`real_data_jer.csv`, the diamonds of `null_rate_by_pipeline_<test>.png`); the
+  uncapped λ_b. Reproduction: R and V_raw equal run 1 in all 419,580 rows and the κ counts are identical; only the
+  JER bounds changed (663 rows). The cap had been binding only where λ reached 0.5 (e.g. BoktorJC_2023, and most
+  cohorts with pooled t, whose median λ / α is now 6.4–7.9); the Mann-Whitney medians of λ / α are unchanged. The
+  JER failure rate still holds everywhere (max 0.099). Real labels, Mann-Whitney, median JER FDP bound over cohorts
+  with discoveries: BH 0.28–0.43, BY 0.02–0.10, H-FDR 0.38–0.55. The H-FDR value is not comparable: H-FDR accepts
+  p-values up to about 0.05 inside a rejected bacterium (BoktorJC_2023: 4,448 of a bacterium's 8,152 genes), which a
+  family-wide Simes template cannot certify (BoktorJC: bound 4,085 of 4,449; flat BH on all nodes finds 36).
+- Decision: (pending)
+
+## 2026-12-14 Why the E20a QQ-plots drift: invalid Mann-Whitney tails for sparse columns  [exploratory]
+- Pooled QQ-plot cannot show dependence (*derived here*: its expectation at t is the mean of P(p_k ≤ t), which is t
+  for marginally uniform p-values under any dependence; toy with equicorrelated nulls: pooled share / t ≈ 1 while the
+  variance of the per-dataset count is 292× (ρ = 0.5) and 1335× (ρ = 0.9) the independent value). Its drift is
+  marginal miscalibration. Verdict: keep the pooled QQ for calibration; dependence needs per-permutation views.
+- Where the miscalibration sits (`tail_calibration.csv`, Identity, MW): sparse columns (< 10% non-zero) of the
+  unbalanced cohorts, κ(10⁻⁵) = 4.07 (LiJ_2017), 3.11 (NielsenHB_2014_unique), 1.92 (MetaCardis_2020_a_IHD); in
+  balanced cohorts the same stratum is conservative (JoS_2022 0.00, QinJ_2012 0.21). Below the diagonal is valid
+  (P(p ≤ t) ≤ t), only conservative.
+- Mechanism (exact enumeration of the permutation null, scratchpad): a column non-zero in s samples, all in the
+  minority class, n = 196 with 155 cases: exact p 2.0e-6 vs our asymptotic 2.2e-8 (s = 8, 93× too small), 1.7e-9
+  vs 4.3e-12 (s = 12, 382×). The same columns with 98 cases: ratio 1.7 and 0.9. The split of the non-zeros between
+  the classes is hypergeometric, skewed when n₁ ≠ n₀; the normal approximation is symmetric. Verdict: needs an
+  experiment (exact or saddlepoint p-values for the Mann-Whitney statistic, then re-check E20a).
+
+## 2026-12-14 Exact permutation tests for sparse columns, and E20a run 3  [experiment]
+- Question: do exact permutation p-values fix the miscalibration found in E20a, and with valid p-values, do the
+  clustered feature sets still reduce false rejections and the dependence among the tests?
+- Method proposal (approved by the user, 2026-12-14; definitions in `docs/stages/3_test.md`, "Exact permutation
+  tests for sparse columns"): exact Mann-Whitney and an exact two-part test (Fisher on presence, conditional
+  Wilcoxon on abundance among the non-zeros, combined by $-2 \log p_1 p_2$ and referred to its exact null), both from
+  one table per cohort of the joint null of (cases among the non-zeros, their rank sum) for columns with at most
+  $\nu_{\max} = 200$ non-zero samples; denser columns: asymptotic Mann-Whitney, and for the two-part test exact Fisher,
+  normal $p_2$ and $\chi^2_4$. Ties among the non-zeros (0.1–2% of columns) are broken by sample order.
+- Pre-checks: 110 tests pass. New: both tests equal enumeration of all 330 label vectors on a 11-sample toy with ties
+  (relative error ≤ 10⁻¹⁰), $P(p \le t) \le t$ at every attained t, the dense fallbacks equal the asymptotic test and
+  the $\chi^2_4$ formula; deliberately broken versions (reversed tie order, table × 0.9) fail. Cost: tables 7 s and
+  about 1 GB per cohort; a batch of 100 label vectors 6 s on WallenZD Identity (asymptotic 3 s).
+- Pilot (LiJ_2017, WallenZD_2022): the LiJ BH failures disappear (e.g. signed average linkage 0.271 → 0.070 exact,
+  0.100 two-part). Finding: even exact p-values deviate from the QQ diagonal by permutation noise, which dependence
+  makes large, so "QQ on or below the diagonal" cannot be judged as written.
+- Amendment before the full run (user, 2026-12-14): per-permutation null counts $N_b(t)$ at the four κ thresholds
+  (`tail_dispersion.csv`): SE of κ, and a dispersion index (dropped after the run, below). New success rule for the tails
+  (`tail_validity.csv`): a cohort exceeds if κ(t) > 1 + 2 SE (where $B m t \ge 100$); a test passes on a set if at
+  most 1 cohort exceeds at every threshold. The H-FDR JER diamond is dropped from the figure (flat template).
+- Ran: 15 cohorts, 4 tests, 56 pipelines, 55 min at 48 cores, peak 20.5 GB. Checks: 251, 0 mismatches. Asymptotic MW
+  and pooled t reproduce run 2 exactly (R and V_raw in 419,580 rows, κ counts in 1,800 rows).
+- Result (`outputs/3_test/E20a_global_null/`; run-2 parts in `tables/parts_run2`):
+  - **FDR validity.** All 28 exact-test pipelines hold (max cohort rate: exact MW + BH 0.094, two-part + BH 0.104,
+    H-FDR 0.110 = Bacteria collapse + BH at the root; BY ≤ 0.026). The run-2 failures are unchanged for the
+    asymptotic tests (MW + BH: Identity, Gene collapse and its tree, both clusterings; pooled t + BH: both
+    clusterings).
+  - **Tail rule.** Both exact tests pass on all 5 feature sets (at most 1 of 15 cohorts above 1 + 2 SE at any
+    threshold). Asymptotic MW and pooled t fail on 4 of 5 sets (they pass only on Bacteria collapse; MW: up to 4 of
+    15 cohorts at 10⁻⁵ on the clusterings). This meets the success test of the proposal.
+  - **How often × how large** (`how_often_how_large.csv`; descriptive, added after the run as the reading of the
+    claim test; the user dropped the dispersion-index framing as too indirect). The mean false-rejection share splits
+    exactly into the share of permutations with any false rejection and their mean size given one,
+    $\hat P_c \, L_c$ (identity checked: max error 10⁻¹⁶). Exact MW + BH, median over cohorts, raw features per
+    million:
+
+    | Feature set | How often | How large | Mean |
+    |---|---|---|---|
+    | Identity | 0.035 | 2,200 | 91 |
+    | Gene collapse | 0.043 | 2,500 | 111 |
+    | Signed average linkage | 0.070 | 240 | 18 |
+    | Signed Bernoulli-join - bacteria | 0.071 | 290 | 23 |
+    | Bacteria collapse | 0.094 | 9,600 | 827 |
+
+    Per cohort, the clusterings reject falsely about twice as often as Identity (median ratio 1.9, higher in 15 of
+    15), but each event is about 8× smaller (0.14 SAL, 0.12 SBJ, smaller in 15 of 15), so the mean is about 4× lower
+    (0.23, 0.25). Two-part + BH: the same pattern (1.5× as often, 0.18 and 0.23 the size, 15 of 15 each). BY: the
+    same direction (size 0.07 and 0.03) but on 3–6 null rejections per cohort. H-FDR: the bacterium trees equal the
+    Identity tree (a false root rejection implicates a whole bacterium); the gene tree is smaller (mean 0.18×).
+    Survival curves (figure update below): between 10⁻⁴ and 10⁻³ of the raw features the clusterings' curves are 3–5×
+    lower than Identity's; at 3% of the raw features or more (about 10 events per set) they do not differ.
+  - **Claim test** (pre-specified; mean V_raw / p against Identity): exact MW + BH: both clusterings fewer (13 of 15
+    cohorts, adjusted p 0.002 and 0.005; median ratio to Identity 0.23 and 0.25); + BY: Bernoulli-join fewer
+    (adjusted p 0.018), average linkage not (0.117). Two-part: both clusterings fewer with BH (15 and 14 of 15,
+    adjusted p ≤ 0.0005) and BY (≤ 0.007). Gene collapse and Bacteria collapse are never fewer; the gene tree is fewer
+    than the bacterium tree under H-FDR (15 of 15).
+  - **Real labels** (BY): exact / asymptotic MW discoveries, Identity: median 1.07, higher in 12 of 14 cohorts with
+    discoveries (WirbelJ 4,482 → 8,767, YachidaS 509 → 1,173, ZhuF 71 → 174), lower in the unbalanced ones
+    (MetaCardis_2020_a_IHD 8,547 → 7,746, LiJ 1 → 0). BH, LiJ_2017 Identity: 491 → 60. The two-part test finds fewer
+    than exact MW on Identity in most cohorts (median 8,443 against 8,767) but more on signed average linkage in some
+    (WirbelJ 2,125 against 1,450). Power is E20b's question.
+- Conclusion: exact p-values make every pipeline valid under the global null, including BH, and pass the tail rule on
+  every feature set. With valid p-values the claim holds in the form "smaller, not rarer": the clustered sets reject
+  falsely about twice as often as Identity (both below q), but each false-rejection event implicates about 8× fewer
+  raw features, so under BH they falsely implicate about a quarter of Identity's raw features. The asymptotic Mann-Whitney was anti-conservative in the three unbalanced cohorts and
+  conservative elsewhere (it lost up to half of the BY discoveries in balanced cohorts).
+- Limitations: global null only (no power, no FDR with signal); the how-often × how-large split was added after the
+  run, so it is descriptive (the pre-specified test is on the mean); columns above $\nu_{\max}$ keep approximate p-values (the tail rule passes nonetheless);
+  ties among non-zeros are broken by sample order, so for those columns the statistic is not the midrank one.
+- Impact on earlier experiments (*empirical* where measured, else *conjecture*):
+  - BH with asymptotic MW (E20a runs 1–2): the 7 failing pipelines were p-value failures; superseded by run 3.
+  - BY discovery counts (E3, E4, E9, E11b, E18 folds): the asymptotic counts were mostly too low in balanced cohorts
+    (up to 2.4×) and slightly too high in the unbalanced ones; the BY level held throughout. Comparisons between
+    feature sets within a cohort used the same test, so their direction is likely unchanged (*conjecture*).
+  - Top-K Mann-Whitney orderings (E9, E12, E17, E18): real-label Top-100 overlap between asymptotic and exact order
+    0.78 (LiJ), 0.73 (NielsenHB), 0.98 (JoS); the asymptotic order favours sparser columns in unbalanced cohorts. The
+    AUROCs are honest out-of-fold estimates, so the prediction claims stand.
+  - E18 replication $\hat\pi_1$: probably little (Storey at λ = 0.5 uses the bulk of the held-out p-values; LiJ had
+    almost no discoveries); not re-checked.
+  - Unaffected: permutation-calibrated quantities (shuffle p-values, the null rate of ≥ 1 discovery, JER λ) and the
+    effect metrics of E13–E15 and E19 (no p-values).
+- Figure update (user, 2026-12-14): the false-rejection survival curves now span 0 < x ≤ 1, are extended flat at
+  P(R ≥ 1) to the left and dropped to 0 after the largest value, and are drawn left-continuous (they were drawn
+  right-continuous, shifting each step by one value). Dashed: the exact law for independent columns (Finner & Roters
+  2002, `bh_null_count`), a cliff right after 1/m. Exact MW: every set's curve extends 2–4 decades past its cliff
+  except Bacteria collapse (about 5×, near independence).
+- Decision: (pending, user)
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real
      sparsity and dependence are preserved, and plants a label signal on chosen features or
      clusters, so the truth is known.
    - This is the prerequisite for any "valid" or "more powerful" claim.
-2. **Is MW/BY close to its level under this dependence?** Under the global null the FDR
-   equals P(≥1 discovery).
-   - Per-shuffle discovery counts are cached (`cache/stages/<dataset>/full/shuffles/<key>/counts.npy`; the refactored pipeline
-     reports this rate as `null_any_discovery_rate` in `discoveries.csv`),
-     so the fraction of shuffles with ≥1 discovery can be checked against 0.10 per method and
-     cohort without recomputation.
-   - This is cheap and should come first.
+2. **Is MW/BY close to its level under this dependence?** Answered by E20a: BY holds for every pipeline; BH exceeds
+   q in the three most unbalanced cohorts (asymptotic p-values too small in the tail, κ > 1). Closed by E20a run 3:
+   with exact permutation p-values (exact MW, two-part) every pipeline holds, BH included, and the tails pass.
 3. **Normal reference p-value** disagrees badly with the permutation p. Treat it as
    unreliable unless explained.
 4. **Cross-cohort comparisons** need a paired test over cohorts (e.g. Wilcoxon signed-rank

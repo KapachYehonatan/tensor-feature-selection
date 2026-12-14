@@ -1,11 +1,12 @@
-"""Stage 3: Mann-Whitney equals SciPy; Bins e-values have null expectation one."""
+"""Stage 3: Mann-Whitney and pooled t equal SciPy; the exact tests equal enumeration; Bins e-values have mean one."""
 import itertools
 import unittest
 
 import numpy as np
 from scipy import sparse, stats
 
-from methods.statistical_tests import bins_evalue, mann_whitney, value_bins
+from methods.statistical_tests import (bins_evalue, mann_whitney, mann_whitney_exact, pooled_t_test, two_part_exact,
+                                       value_bins)
 
 
 class MannWhitneyTests(unittest.TestCase):
@@ -18,6 +19,111 @@ class MannWhitneyTests(unittest.TestCase):
         for workers in (1, 24):
             p = mann_whitney(sparse.csr_matrix(values), workers=workers)(labels)
             np.testing.assert_array_equal(p, expected)
+
+
+class PooledTTests(unittest.TestCase):
+    def test_matches_scipy_for_many_label_vectors(self):
+        rng = np.random.default_rng(30)
+        values = np.round(np.maximum(rng.normal(size=(12, 7)), 0), 1)  # zeros and ties
+        labels = np.array([np.isin(np.arange(12), group).astype(int)
+                           for group in itertools.combinations(range(12), 5)])[::7]
+        expected = np.array([stats.ttest_ind(values[y == 1], values[y == 0], equal_var=True).pvalue for y in labels])
+        for workers in (1, 4):
+            p = pooled_t_test(sparse.csr_matrix(values), workers=workers)(labels)
+            np.testing.assert_allclose(p, expected, rtol=1e-9)
+
+    def test_zero_pooled_variance_gives_p_one(self):
+        values = np.array([[0, 1], [0, 2], [3, 0], [3, 5.]])  # column 0 is constant within each class
+        p = pooled_t_test(sparse.csr_matrix(values), workers=1)(np.array([0, 0, 1, 1]))
+        self.assertEqual(p[0, 0], 1.)
+        self.assertLess(p[0, 1], 1.)
+
+
+def tie_broken_ranks(column):
+    """Ranks 1..s of a column's non-zero entries, ties broken by sample order; 0 for zeros."""
+    nonzero = np.flatnonzero(column)
+    ranks = np.zeros(len(column))
+    ranks[nonzero[np.lexsort((nonzero, column[nonzero]))]] = np.arange(1, len(nonzero) + 1)
+    return ranks
+
+
+def two_part_parts(column, y):
+    """Fisher p1 on presence and exact Wilcoxon p2 among the non-zeros, from SciPy."""
+    ranks, present = tie_broken_ranks(column), column > 0
+    n, n1, s, j = len(y), y.sum(), present.sum(), (y * present).sum()
+    p1 = stats.fisher_exact([[j, n1 - j], [s - j, n - n1 - s + j]]).pvalue
+    cases, controls = ranks[present & (y == 1)], ranks[present & (y == 0)]
+    if len(cases) == 0 or len(controls) == 0:
+        return p1, 1.
+    return p1, stats.mannwhitneyu(cases, controls, alternative="two-sided", method="exact").pvalue
+
+
+class ExactPermutationTests(unittest.TestCase):
+    """Exact Mann-Whitney and two-part tests against enumeration of every label vector."""
+
+    @classmethod
+    def setUpClass(cls):
+        # 11 samples, 4 cases; 1 to 11 non-zero samples per column, with ties among the non-zeros
+        values = np.zeros((11, 7))
+        values[3, 0] = 2
+        values[[2, 6], 1] = 1
+        values[[0, 5, 9], 2] = [1, 1, 4]
+        values[[1, 2, 4, 7, 8], 3] = [5, 3, 3, 3, 1]
+        values[:8, 4] = np.arange(8, 0, -1)
+        values[1:, 5] = [2, 7, 1, 8, 2, 8, 1, 8, 2, 8]
+        values[:, 6] = np.arange(11, 0, -1)
+        cls.values = values
+        cls.labels = np.array([np.isin(np.arange(11), group).astype(int)
+                               for group in itertools.combinations(range(11), 4)])
+
+    def test_mann_whitney_matches_enumeration(self):
+        n, n1 = 11, 4
+        expected = np.empty((len(self.labels), self.values.shape[1]))
+        for k, column in enumerate(self.values.T):
+            # Scores: zeros at their midrank, non-zeros above them in tie-broken order
+            s = (column > 0).sum()
+            scores = np.where(column > 0, n - s + tie_broken_ranks(column), (n - s + 1) / 2)
+            distance = np.abs(2 * self.labels @ scores - n1 * (n + 1))
+            expected[:, k] = (distance[None, :] >= distance[:, None] - 1e-9).mean(axis=1)
+        for workers in (1, 4):
+            p = mann_whitney_exact(sparse.csr_matrix(self.values), workers=workers)(self.labels)
+            np.testing.assert_allclose(p, expected, rtol=1e-10)
+
+    def test_two_part_matches_enumeration(self):
+        expected = np.empty((len(self.labels), self.values.shape[1]))
+        for k, column in enumerate(self.values.T):
+            parts = np.array([two_part_parts(column, y) for y in self.labels])
+            statistic = -2 * np.log(parts).sum(axis=1)
+            expected[:, k] = (statistic[None, :] >= statistic[:, None] - 1e-9).mean(axis=1)
+        for workers in (1, 4):
+            p = two_part_exact(sparse.csr_matrix(self.values), workers=workers)(self.labels)
+            np.testing.assert_allclose(p, expected, rtol=1e-10)
+
+    def test_p_values_are_valid_at_every_attained_level(self):
+        for test in (mann_whitney_exact, two_part_exact):
+            p = test(sparse.csr_matrix(self.values), workers=1)(self.labels)
+            for column in p.T:
+                levels = np.unique(column)
+                share = (column[:, None] <= levels[None, :] + 1e-12).mean(axis=0)
+                self.assertTrue(np.all(share <= levels + 1e-12))
+
+    def test_dense_columns_use_the_approximations(self):
+        # With S = 3, columns with more non-zeros fall back to the asymptotic tests
+        matrix = sparse.csr_matrix(self.values)
+        dense = (self.values > 0).sum(axis=0) > 3
+        p = mann_whitney_exact(matrix, max_nonzero=3, workers=1)(self.labels)
+        np.testing.assert_array_equal(p[:, dense], mann_whitney(matrix[:, dense], workers=1)(self.labels))
+        np.testing.assert_allclose(p[:, ~dense], mann_whitney_exact(matrix, workers=1)(self.labels)[:, ~dense])
+        p = two_part_exact(matrix, max_nonzero=3, workers=1)(self.labels)
+        for k in np.flatnonzero(dense):
+            column, present = self.values[:, k], self.values[:, k] > 0
+            ranks = tie_broken_ranks(column)
+            for b, y in enumerate(self.labels):
+                cases, controls = ranks[present & (y == 1)], ranks[present & (y == 0)]
+                p2 = 1. if len(cases) == 0 or len(controls) == 0 else stats.mannwhitneyu(
+                    cases, controls, alternative="two-sided", method="asymptotic").pvalue
+                p1 = two_part_parts(column, y)[0]
+                self.assertAlmostEqual(p[b, k], stats.chi2.sf(-2 * np.log(p1 * p2), 4), places=12)
 
 
 class BinsEValueTests(unittest.TestCase):

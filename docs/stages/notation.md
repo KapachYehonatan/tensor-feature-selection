@@ -59,6 +59,23 @@
   $b$ and $h(c)$ the expected term of a bin with $c$ rows under label permutations (stage 2 doc, E19).
 - $S_{f,K}$: the training Top-K of a metric in fold $f$. $H_{f,K}$: the mean held-out value of its columns;
   $\bar H_K$: the mean of $H_{f,K}$ over the outer folds (the CV score).
+- $R_b$: the number of discoveries of a pipeline on label permutation $b$; $\hat P_c$: the share of the $B$
+  permutations of cohort $c$ with $R_b \ge 1$ (the FDR under the global null, E20a).
+- $\kappa(t)$: the tail calibration of null p-values, observed over expected counts at or below $t$
+  (`docs/stages/3_test.md`, E20a). $H_m = \sum_{i=1}^{m} 1/i$: the BY factor.
+- $N_b(t)$: the null p-values at or below $t$ on permutation $b$ (`docs/stages/3_test.md`, E20a).
+- $V_b$: false discoveries on permutation $b$ ($= R_b$ under the global null); $V^{\mathrm{raw}}_b$: the raw features
+  inside them; $p$: raw features after the prevalence filter.
+- $L_c$: the mean of $V^{\mathrm{raw}}_b / p$ over the permutations of cohort $c$ with $R_b \ge 1$ (how large false
+  rejections are when they happen); the mean false-rejection share is $\hat P_c \, L_c$ (E20a).
+- JER bound (Blanchard, Neuvial & Roquain 2020): template $t_k(\lambda) = \lambda k / m$, permutation statistic
+  $\lambda_b$, calibrated $\lambda$, bound $\bar V(S)$ on the false discoveries in a set $S$
+  (`docs/stages/3_test.md`, E20a).
+- Exact tests (`docs/stages/3_test.md`): $\nu_k$, the number of non-zero samples of $z_k$ (`s` in code);
+  $\nu_{\max} = 200$, the largest $\nu_k$ with an exact p-value; $J_k$, the cases among the non-zero samples;
+  $Q_k$, the sum of their ranks within the non-zeros; $\eta_\nu(a)$, the hypergeometric law of $J_k$;
+  $N_\nu(a, v)$, the number of $a$-subsets of $\{1, \dots, \nu\}$ with sum $v$; $W_k$, the Mann-Whitney case rank
+  sum; $p_{1k}$, $p_{2k}$, $G_k$: presence and abundance p-values of the two-part test and their combination.
 
 ## Fitting rule
 Stages 1 and 2 never use $y$, except where a stage doc says so. Everything is fitted on the

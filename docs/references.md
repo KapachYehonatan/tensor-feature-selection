@@ -355,3 +355,126 @@ Three web searches (MX(2), decorrelated score, group knockoffs); the rest from m
   (DC-SIS): model-free screening indices for ultrahigh dimensions; for a binary $y$ both measure a distance between
   the class distribution functions, the same family as KS and the binned information. Considered, not used. From
   memory.
+
+## FDR and power estimation, for E20 (literature search 2026-12-13)
+Deep research in four parts: ground-truth designs, FDR estimation without truth, power, group-level FDR. Notes in
+`research_notes/FDR and power estimation methods/`, report in `reports/FDR and power estimation methods.md`. "Checked"
+means the citation (and, where said, the text) was confirmed in that search; the rest come from memory or secondary
+sources and must be checked before they are cited in the thesis.
+- **Wirbel, Essex, Forslund & Zeller (2024).** A realistic benchmark for differential abundance testing and
+  confounder adjustment in human microbiome studies. *Genome Biol.* (doi 10.1186/s13059-024-03390-9). Signal
+  implantation into real samples with random groups: abundance scaling or prevalence shift on chosen features. A
+  classifier separated real from parametric-simulated samples almost perfectly, but not from implanted ones.
+  Implanting in one group only gave spurious signal in untouched features after closure. The basis of the E20
+  simulator. Checked (full text).
+- **Gadbury et al. (2008).** Evaluating statistical methods using plasmode data sets in the age of massive public
+  databases. *PLoS Genet.* (doi 10.1371/journal.pgen.1000098). Plasmodes (real data with planted truth) to compare
+  π0, FDR and local-fdr estimators. Checked.
+- **Li, Ge, Peng, Li & Li (2022).** Exaggerated false positives by popular differential expression methods when
+  analyzing human population samples. *Genome Biol.* (doi 10.1186/s13059-022-02648-4). Permutes each null gene
+  separately (exact nulls, dependence removed): the design of the proposed E20 dependence ablation. Checked (full
+  text).
+- **Weiss et al. (2017).** Normalization and microbial differential abundance strategies depend upon data
+  characteristics. *Microbiome* (doi 10.1186/s40168-017-0237-y). Simulators favour the methods that match them;
+  closure makes untouched features non-null. Checked (full text).
+- **Hemerik & Goeman (2018).** False discovery proportion estimation by permutations: confidence for significance
+  analysis of microarrays. *JRSS-B* 80(1), 137–155 (doi 10.1111/rssb.12238). Permutation $(1-\alpha)$ bounds on the
+  FDP of SAM-type sets (R package confSAM). Candidate E20 bound. Checked.
+- **Blanchard, Neuvial & Roquain (2020).** Post hoc confidence bounds on false positives using reference families.
+  *Ann. Statist.* 48(3), 1281–1303 (doi 10.1214/19-AOS1847). JER-calibrated bounds valid for data-chosen sets, with
+  permutation calibration (R package sanssouci). Candidate E20 bound, also for the raw-feature FDP of cluster
+  discoveries. Checked.
+- **Katsevich & Ramdas (2020).** Simultaneous high-probability bounds on the false discovery proportion in
+  structured, regression, and online settings. *Ann. Statist.* 48(6), 3465–3487 (doi 10.1214/19-AOS1938). Checked.
+- **Goeman & Solari (2011).** Multiple testing for exploratory research. *Statist. Sci.* 26(4), 584–597. Closed
+  testing: simultaneous bounds on true discoveries in any post hoc set. Not re-checked.
+- **Rosenblatt, Finos, Weeda, Solari & Goeman (2018).** All-Resolutions Inference for brain imaging. *NeuroImage* 181,
+  786–796. Lower bounds on the true discovery proportion of data-chosen clusters: the precedent for a member-level
+  bound on cluster discoveries. Checked (abstract).
+- **Storey (2002)**, *JRSS-B* 64, 479–498; **Storey & Tibshirani (2003)**, *PNAS* 100, 9440–9445; **Tusher, Tibshirani &
+  Chu (2001)**, *PNAS* 98, 5116–5121 (SAM). Plug-in FDR estimates. For a BH set the Storey estimate is $\hat\pi_0 q$
+  exactly (*derived here*, report). Not re-checked.
+- **Efron (2007).** Correlation and large-scale simultaneous significance testing. *JASA* 102, 93–103. **Fan, Han & Gu
+  (2012).** Estimating false discovery proportion under arbitrary covariance dependence. *JASA* 107, 1019–1035
+  (arXiv 1010.6056; checked, abstract). Estimators of the realized FDP; Gaussian statistics assumed, so not used for
+  E20.
+- **Owen (2005)**, *JRSS-B* 67(3), 411–426, and **Schwartzman & Lin (2011)**, *Biometrika* 98(1), 199–214 (doi
+  10.1093/biomet/asq075; checked). Dependence inflates the variance of the false-discovery count; the FDR estimator is
+  not consistent under exchangeable correlation. Why E20 sizes its replicates from a pilot.
+- **Liang (2016).** False discovery rate estimation for large-scale homogeneous discrete p-values. *Biometrics* 72(2),
+  639–648 (doi 10.1111/biom.12429). Discrete p-values bias $\hat\pi_0$ upward, as for sparse Mann-Whitney columns.
+  Checked.
+- **Katsevich & Sabatti (2019).** Multilayer knockoff filter. *Ann. Appl. Stat.* 13(1), 1–33 (doi
+  10.1214/18-AOAS1185). A group is null iff all its members are null; feature FDP 0.21 became group FDP 0.58 in their
+  example. Checked (full text).
+- **Sesia, Katsevich, Bates, Candès & Sabatti (2020).** Multi-resolution localization of causal variants across the
+  genome. *Nat. Commun.* 11, 1093 (doi 10.1038/s41467-020-14791-2). A discovery is true iff it contains a causal
+  variant; power as the share of causal loci detected: the model for E20's planted-unit power. Checked.
+- **Mandozzi & Bühlmann (2016).** Hierarchical testing in the high-dimensional setting with correlated variables.
+  *JASA* 111(513), 331–343 (doi 10.1080/01621459.2015.1007209). A significant cluster only says "at least one active
+  variable"; power weighted by $1/\lvert C \rvert$. Checked (full text). **Spector & Janson (2025)**, *JASA* 120,
+  460–471 (arXiv 2203.17208): resolution-adjusted power. **Gablenz & Sabatti** (arXiv 2306.09976): coverage power
+  paired with precision. Checked.
+- **Benjamini & Heller (2007).** False discovery rates for spatial signals. *JASA* 102(480), 1272–1281. Cluster FDR,
+  size-weighted. Checked through secondary sources only.
+
+## Tail accuracy of rank-sum p-values for sparse features and unbalanced classes (search 2026-12-14)
+Searched: saddlepoint / SPA for unbalanced case-control; Wilcoxon with zero-inflation in microbiome; Robinson's
+saddlepoint for permutation tests; scipy `mannwhitneyu` methods. Finding: the closest documented case is rare variants
+in unbalanced case-control GWAS, where the normal approximation of a linear score statistic misses the skewness and
+inflates type I error; the standard fix there is a saddlepoint approximation. The same structure as ours: a statistic
+linear in the labels with sparse fixed scores (here midranks, mostly one tied zero rank). No microbiome paper found
+that quantifies this failure of the Wilcoxon normal approximation.
+- **Dey, Schmidt, Abecasis & Lee (2017).** A fast and accurate algorithm to test for binary phenotypes and its
+  application to PheWAS. *Am. J. Hum. Genet.* 101(1), 37–49 (PMID 28602423). Score test with a saddlepoint
+  approximation of the null; normal approximation fails for rare variants with unbalanced case-control ratios because
+  it ignores skewness. Checked (abstract and PMC summary).
+- **Robinson (1982).** Saddlepoint approximations for permutation tests and confidence intervals. *JRSS-B* 44(1),
+  91–101 (doi 10.1111/j.2517-6161.1982.tb01191.x). Saddlepoint for the permutation distribution of linear two-sample
+  statistics: the candidate for exact-tail Mann-Whitney p-values. Checked (bibliographic record only).
+- **arXiv 2110.04025 (2021).** Reads the SPA test as an approximation to the conditional distribution of the score
+  statistic, i.e. the permutation-type null. Not read in full.
+- **Wang, Chen & Li (2023).** Truncated rank-based tests for two-part models with excessive zeros, applications to
+  microbiome data. *Ann. Appl. Stat.* 17(2) (doi 10.1214/22-AOAS1688; arXiv 2110.05368). Hallstrom's truncated Wilcoxon
+  for unequal group sizes, referred to a normal; about power under zero-inflation, not tail validity. Checked
+  (abstract).
+- **scipy `mannwhitneyu`** (docs, 1.18): `method="auto"` uses the exact null only without ties and with a sample of
+  at most 8, otherwise the tie-corrected normal approximation; `method="exact"` ignores ties. Our `mann_whitney`
+  reproduces `method="asymptotic"` exactly (tests). Checked.
+
+## Two-sample tests for sparse, zero-inflated features (search 2026-12-14)
+Searched: two-part tests; ZINQ; accurate small permutation p-values (moments, GPD, saddlepoint); microbiome
+differential-abundance benchmarks; FDR procedures for discrete tests; structured zeros. Finding: the zero-inflation
+tests (two-part, truncated Wilcoxon, ZINQ) improve power for mixed presence / abundance effects but refer their
+statistics to asymptotic normal, χ² or Cauchy laws, so they inherit our far-tail problem; the methods built for
+small p-values are permutation-tail approximations (moments, saddlepoint, GPD). Discreteness of the null is handled
+on the multiplicity side (Tarone, Heyse, discrete BH).
+- **Lachenbruch (2001), two-part test;** used for microbiome by **Wagner, Robertson & Harris (2011)**. Presence test
+  plus Wilcoxon on the non-zeros, combined as χ² with 2 df; assumes the two parts independent. Checked (secondary).
+- **Hallstrom (2010)** truncated Wilcoxon (equal sizes); **Wang, Chen & Li (2023)** (entry above) for unequal sizes.
+- **Ling et al. (2021).** ZINQ: zero-inflated quantile test. *Microbiome* 9, 181 (doi 10.1186/s40168-021-01129-3).
+  Logistic test for presence plus quantile rank-score tests on the non-zero part, combined by MinP or Cauchy;
+  better type I error than parametric DA methods. Checked (abstract).
+- **Zhou & Wright (2015).** Hypothesis testing at the extremes: fast and robust association for high-throughput data.
+  *Biostatistics* (PMC4804120; arXiv 1405.2350). Moment-corrected correlation: the first four exact permutation moments
+  of a linear statistic give accurate p-values near 10⁻⁷ for skewed data; the closest published fit to our problem.
+  Checked (abstract and summary).
+- **Knijnenburg et al. (2009).** Fewer permutations, more accurate P-values. *Bioinformatics* 25, i161 (GPD tail fit);
+  **Peschel et al. (2026, arXiv 2602.22975)** permApprox fixes zero p-values. Needs permutations per column. Checked
+  (abstracts).
+- **Kolassa & Robinson (2011).** Saddlepoint approximations for likelihood ratio like statistics with applications to
+  permutation tests. *Ann. Statist.* 39(6), 3357–3368: relative error O(1/n) in the tail. Checked (abstract).
+- **Hawinkel, Mattiello, Bijnens & Thas (2019).** A broken promise: microbiome differential abundance methods do not
+  control the FDR. *Brief. Bioinform.* 20(1), 210–221. Checked (abstract).
+- **Wirbel et al. (2024)** (entry above): only linear models, Wilcoxon, t-test, limma and fastANCOM controlled false
+  discoveries at good sensitivity in their implantation benchmark. Checked (abstract).
+- **Döhler, Durand & Roquain (2018).** New FDR bounds for discrete and heterogeneous tests. *Electron. J. Stat.* 12
+  (doi 10.1214/18-EJS1441); R package DiscreteFDR. FDR control under independence for discrete p-values with
+  known supports, less conservative than BH. **Tarone (1990)**, **Gilbert (2005)**, **Heyse (2011)**: excluding or
+  re-weighting hypotheses by their minimum attainable p-value. Checked (abstract) / from memory.
+- **Abegaz et al. (2024).** Group-wise structured zeros (taxa absent from a whole group) cause separation in
+  likelihood methods. *Sci. Rep.* 14, 12433. Checked (abstract).
+- **Finner & Roters (2002).** Multiple hypotheses testing and expected number of type I errors. *Ann. Statist.*
+  30(1), 220–238. The exact law of the number of BH rejections under the global null with independent p-values,
+  used as the independence reference of the E20a false-rejection survival curves (`bh_null_count`). From memory;
+  the formula was checked here by simulation (m = 20, 300) and by hand (m = 2).

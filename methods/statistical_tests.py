@@ -107,6 +107,74 @@ def mann_whitney_p_values(ranks, zero_ranks, tie_terms, Y, workers=WORKERS):
     return p_values
 
 
+# ---------------------------------------------------------------- Pooled t
+
+def pooled_t_test(Z, workers=WORKERS):
+    """Two-sided Student two-sample t-test with pooled variance (as scipy.stats.ttest_ind, equal_var=True).
+
+    A column with zero pooled variance gets t = 0, so p = 1.
+
+    Args:
+        Z: Samples × features matrix (dense or sparse).
+        workers: Threads over feature chunks.
+
+    Returns:
+        test(Y) -> p-values, batch × features.
+    """
+    Z = sparse.csc_matrix(Z, dtype=np.float64)
+    return partial(pooled_t_p_values, Z, Z.multiply(Z).tocsc(), workers=workers)
+
+
+def pooled_t_p_values(Z, squares, Y, workers=WORKERS):
+    """Two-sided p-values of the pooled t statistic (t distribution with n - 2 df) for each label vector.
+
+    Args:
+        Z: Samples × features CSC matrix.
+        squares: Z squared element-wise (CSC).
+        Y: Label vectors, batch × samples (or one vector).
+        workers: Threads over feature chunks.
+
+    Returns:
+        P-values, batch × features.
+    """
+    groups = np.atleast_2d(Y).astype(np.float64)
+    n_features = Z.shape[1]
+    p_values = np.empty((len(groups), n_features))
+
+    def p_value_chunk(start, end):
+        """Fill p_values for columns start:end."""
+        t = pooled_t_statistics(Z[:, start:end], squares[:, start:end], groups)
+        p_values[:, start:end] = 2 * stats.t.sf(np.abs(t), Z.shape[0] - 2)
+
+    run_chunks(p_value_chunk, n_features, max(CHUNK, -(-n_features // workers)), workers)
+    return p_values
+
+
+def pooled_t_statistics(Z, squares, groups):
+    """Student t of each column (cases minus controls, pooled variance) for each label vector; 0 where the pooled
+    variance is 0.
+
+    Args:
+        Z: Samples × features sparse matrix.
+        squares: Z squared element-wise.
+        groups: Label vectors as floats (1 = case), batch × samples.
+
+    Returns:
+        t, batch × features.
+    """
+    n = Z.shape[0]
+    n1 = groups.sum(axis=1)[:, None]
+    n0 = n - n1
+    # Class sums and sums of squares from sparse products; controls are the total minus the cases
+    total, total_squares = np.asarray(Z.sum(axis=0)), np.asarray(squares.sum(axis=0))
+    sum1, squares1 = np.asarray(groups @ Z), np.asarray(groups @ squares)
+    mean1, mean0 = sum1 / n1, (total - sum1) / n0
+    deviations = (np.maximum(squares1 - n1 * mean1 ** 2, 0)
+                  + np.maximum(total_squares - squares1 - n0 * mean0 ** 2, 0))
+    standard_error = np.sqrt(deviations / (n - 2) * (1 / n1 + 1 / n0))
+    return np.divide(mean1 - mean0, standard_error, out=np.zeros_like(standard_error), where=standard_error > 0)
+
+
 def run_chunks(function, size, chunk, workers):
     """Call function(start, end) over consecutive column chunks, in threads if workers > 1.
 
@@ -123,6 +191,250 @@ def run_chunks(function, size, chunk, workers):
         return
     with ThreadPoolExecutor(max_workers=workers) as pool:
         list(pool.map(lambda bound: function(*bound), bounds))
+
+
+# ---------------------------------------------------------------- Exact permutation tests (sparse columns)
+# A column with s non-zero samples is summarised by J, the number of cases among its non-zero samples, and T, the
+# rank sum of those cases within the non-zeros (ranks 1..s; ties broken by sample order, a label-free rule).
+# Under random labels J is hypergeometric and, given J = j, the non-zero cases are a uniform j-subset of the
+# non-zeros, so the joint null of (J, T) is exact and cheap for s <= EXACT_MAX_NONZERO.
+
+EXACT_MAX_NONZERO = 200
+FISHER_TOLERANCE = 1e-7  # relative tolerance for equal probabilities in the two-sided Fisher test (as R)
+
+
+def mann_whitney_exact(Z, max_nonzero=EXACT_MAX_NONZERO, workers=WORKERS):
+    """Two-sided exact permutation Mann-Whitney test for columns with at most max_nonzero non-zero samples.
+
+    The statistic is |W - E W|, W the case rank sum with the zeros at their midrank. Denser columns keep the
+    asymptotic test (mann_whitney).
+
+    Args:
+        Z: Samples × features nonnegative sparse matrix without constant columns.
+        max_nonzero: Largest number of non-zero samples with an exact p-value (S).
+        workers: Threads over feature chunks.
+
+    Returns:
+        test(Y) -> p-values, batch × features. Every label vector must have the same number of cases.
+    """
+    return exact_test(Z, "mann_whitney", max_nonzero, workers)
+
+
+def two_part_exact(Z, max_nonzero=EXACT_MAX_NONZERO, workers=WORKERS):
+    """Exact two-part test: presence (Fisher on J) and abundance among the non-zeros (Wilcoxon on T given J).
+
+    The parts are combined as G = -2 log p1 - 2 log p2 and G is referred to its exact null. Denser columns refer G
+    to chi-square with 4 df, with a normal approximation for p2; this is valid since P(p2 <= b | J) <= b.
+
+    Args:
+        Z: Samples × features nonnegative sparse matrix without constant columns.
+        max_nonzero: Largest number of non-zero samples with an exact p-value (S).
+        workers: Threads over feature chunks.
+
+    Returns:
+        test(Y) -> p-values, batch × features. Every label vector must have the same number of cases.
+    """
+    return exact_test(Z, "two_part", max_nonzero, workers)
+
+
+def exact_test(Z, test, max_nonzero, workers):
+    """Prepare a column's non-zero ranks once and return the p-value function of one exact test.
+
+    Args:
+        Z: Samples × features nonnegative sparse matrix without constant columns.
+        test: "mann_whitney" or "two_part".
+        max_nonzero: Largest number of non-zero samples with an exact p-value.
+        workers: Threads over feature chunks.
+
+    Returns:
+        test(Y) -> p-values, batch × features.
+    """
+    presence, ranks, n_nonzero = nonzero_ranks(Z, workers)
+    max_nonzero = min(max_nonzero, Z.shape[0])
+    # Dense columns of the Mann-Whitney test keep the asymptotic p-value
+    dense = np.flatnonzero(n_nonzero > max_nonzero)
+    dense_test = mann_whitney(Z[:, dense], workers) if test == "mann_whitney" and len(dense) else None
+    return partial(exact_p_values, presence, ranks, n_nonzero, test, max_nonzero, dense_test, workers=workers)
+
+
+def nonzero_ranks(Z, workers):
+    """Rank the non-zero entries within each column, ties broken by sample order.
+
+    Args:
+        Z: Samples × features nonnegative sparse matrix.
+        workers: Threads over feature chunks.
+
+    Returns:
+        presence: Sparse 0/1 matrix of the non-zero entries.
+        ranks: Sparse matrix of their ranks 1..s within the column.
+        n_nonzero: Number of non-zero samples s of each column.
+    """
+    Z = sparse.csc_matrix(Z, dtype=np.float64, copy=True)
+    Z.sum_duplicates()
+    Z.eliminate_zeros()
+    n, n_features = Z.shape
+    n_nonzero = np.diff(Z.indptr)
+    rank_values = np.empty(Z.nnz)
+
+    def rank_chunk(start, end):
+        """Fill rank_values for columns start:end."""
+        # Ordinal ranks break ties by sample order; the n - s zeros take the lowest ranks
+        ranks = stats.rankdata(Z[:, start:end].toarray(), method="ordinal", axis=0) - (n - n_nonzero[start:end])
+        low, high = Z.indptr[start], Z.indptr[end]
+        columns = np.repeat(np.arange(end - start), n_nonzero[start:end])
+        rank_values[low:high] = ranks[Z.indices[low:high], columns]
+
+    run_chunks(rank_chunk, n_features, CHUNK, workers)
+    presence = sparse.csc_matrix((np.ones(Z.nnz), Z.indices, Z.indptr), shape=Z.shape)
+    ranks = sparse.csc_matrix((rank_values, Z.indices, Z.indptr), shape=Z.shape)
+    return presence, ranks, n_nonzero
+
+
+def exact_p_values(presence, ranks, n_nonzero, test, max_nonzero, dense_test, Y, workers=WORKERS):
+    """P-values of one exact test for each label vector, by lookup of (s, J, T) in the null tables.
+
+    Args:
+        presence, ranks, n_nonzero: Output of nonzero_ranks.
+        test: "mann_whitney" or "two_part".
+        max_nonzero: Largest number of non-zero samples with an exact p-value.
+        dense_test: Asymptotic Mann-Whitney test of the denser columns (Mann-Whitney only), or None.
+        Y: Label vectors, batch × samples (or one vector).
+        workers: Threads over feature chunks.
+
+    Returns:
+        P-values, batch × features.
+    """
+    groups = np.atleast_2d(Y).astype(np.float64)
+    n, n_features = presence.shape
+    case_counts = groups.sum(axis=1)
+    assert (case_counts == case_counts[0]).all(), "the exact tables need one number of cases"
+    offsets, mann_whitney_table, two_part_table, fisher = exact_tables(n, int(case_counts[0]), max_nonzero)
+    table = mann_whitney_table if test == "mann_whitney" else two_part_table
+    p_values = np.empty((len(groups), n_features))
+
+    def p_value_chunk(start, end):
+        """Fill p_values for columns start:end."""
+        cases = np.rint(groups @ presence[:, start:end]).astype(np.int64)
+        rank_sums = np.rint(groups @ ranks[:, start:end]).astype(np.int64)
+        size = n_nonzero[start:end]
+        # Exact columns: look up (s, J, T) in the flat table
+        exact = size <= max_nonzero
+        columns = np.arange(start, end)[exact]
+        j, t = cases[:, exact], rank_sums[:, exact]
+        p_values[:, columns] = table[offsets[size[exact], j] + t - j * (j + 1) // 2]
+        if test != "two_part":
+            return
+        # Dense columns of the two-part test: exact Fisher p1, normal p2, chi-square(4) combination
+        columns = np.arange(start, end)[~exact]
+        size, j, t = size[~exact], cases[:, ~exact], rank_sums[:, ~exact]
+        variance = j * (size - j) * (size + 1) / 12
+        with np.errstate(divide="ignore", invalid="ignore"):
+            z = (np.abs(t - j * (size + 1) / 2) - .5) / np.sqrt(variance)
+        p2 = np.where(variance > 0, np.minimum(1, 2 * stats.norm.sf(z)), 1.)
+        log_product = np.log(fisher[size, j]) + np.log(p2)
+        p_values[:, columns] = np.exp(log_product) * (1 - log_product)
+
+    run_chunks(p_value_chunk, n_features, max(CHUNK, -(-n_features // workers)), workers)
+    if dense_test is not None:
+        p_values[:, n_nonzero > max_nonzero] = dense_test(groups)
+    return p_values
+
+
+@lru_cache(maxsize=2)
+def exact_tables(n, n1, max_nonzero):
+    """Exact null p-values of both tests for every (s, J, T) with s <= max_nonzero, and Fisher p1 for all s.
+
+    N_s(j, t), the number of j-subsets of {1..s} with sum t, follows N_s(j, t) = N_{s-1}(j, t) + N_{s-1}(j-1, t-s).
+    The null probability of (J, T) = (j, t) is h_s(j) N_s(j, t) / C(s, j), h_s the hypergeometric law of J.
+
+    Args:
+        n: Number of samples.
+        n1: Number of cases.
+        max_nonzero: Largest number of non-zero samples S (at most n).
+
+    Returns:
+        offsets: (S + 1) × (S + 1) start of (s, j) in the flat tables; (s, j, t) sits at offsets[s, j] + t - j(j+1)/2.
+        mann_whitney: Flat exact two-sided Mann-Whitney p-values.
+        two_part: Flat exact two-part p-values.
+        fisher: (n + 1) × (n1 + 1) two-sided Fisher p-values of J = j for a column with s non-zeros.
+    """
+    # Fisher p1 and the hypergeometric law of J for every s
+    fisher = np.ones((n + 1, n1 + 1))
+    hypergeometric = np.zeros((n + 1, n1 + 1))
+    for s in range(1, n + 1):
+        j = np.arange(max(0, n1 - (n - s)), min(s, n1) + 1)
+        h = np.exp(log_choose(s, j) + log_choose(n - s, n1 - j) - log_choose(n, n1))
+        h /= h.sum()
+        hypergeometric[s, j] = h
+        # Two-sided Fisher: total probability of the values of J no more likely than the observed one
+        ordered = np.sort(h)
+        below = np.searchsorted(ordered, h * (1 + FISHER_TOLERANCE), side="right") - 1
+        fisher[s, j] = np.minimum(1, np.cumsum(ordered)[below])
+    # Flat layout: (s, j) holds the j(s - j) + 1 possible rank sums of j cases among s non-zeros
+    lengths = np.zeros((max_nonzero + 1, max_nonzero + 1), dtype=np.int64)
+    for s in range(max_nonzero + 1):
+        j = np.arange(s + 1)
+        lengths[s, :s + 1] = j * (s - j) + 1
+    offsets = np.concatenate(([0], np.cumsum(lengths)[:-1])).reshape(lengths.shape)
+    mann_whitney_table = np.ones(lengths.sum())
+    two_part_table = np.ones(lengths.sum())
+    counts = [np.ones(1)]  # counts[j][t - j(j+1)/2] = N_s(j, t)
+    for s in range(1, max_nonzero + 1):
+        counts = add_rank(counts, s)
+        positions, weights, distances, statistics = [], [], [], []
+        for j in range(max(0, n1 - (n - s)), min(s, n1) + 1):
+            # Conditional law of T given J = j and the two-sided Wilcoxon p2 (symmetric about its mean)
+            q = counts[j] / counts[j].sum()
+            upper = np.cumsum(q[::-1])[::-1]
+            index = np.arange(len(q))
+            p2 = np.minimum(1, 2 * upper[np.maximum(index, len(q) - 1 - index)])
+            rank_sum = j * (j + 1) // 2 + index
+            # 2W: zeros at midrank (n - s + 1) / 2, non-zero case ranks n - s + rank within the non-zeros
+            two_w = (n1 - j) * (n - s + 1) + 2 * ((n - s) * j + rank_sum)
+            positions.append(offsets[s, j] + index)
+            weights.append(hypergeometric[s, j] * q)
+            distances.append(np.abs(two_w - n1 * (n + 1)))
+            statistics.append(-2 * np.log(fisher[s, j]) - 2 * np.log(p2))
+        positions, weights = np.concatenate(positions), np.concatenate(weights)
+        mann_whitney_table[positions] = upper_tail(np.concatenate(distances), weights)
+        # Rounding merges equal statistics that differ by float noise (merging can only raise a p-value)
+        two_part_table[positions] = upper_tail(np.round(np.concatenate(statistics), 9), weights)
+    return offsets, mann_whitney_table, two_part_table, fisher
+
+
+def add_rank(counts, s):
+    """Update subset-sum counts from ranks {1..s-1} to {1..s}.
+
+    Args:
+        counts: counts[j][t - j(j+1)/2] = number of j-subsets of {1..s-1} with sum t, j = 0..s-1.
+
+    Returns:
+        The same counts for {1..s}, j = 0..s.
+    """
+    new = [np.ones(1)]
+    for j in range(1, s + 1):
+        row = np.zeros(j * (s - j) + 1)
+        # Subsets without s keep their sum; subsets with s add s to a (j - 1)-subset of {1..s-1}
+        if j < s:
+            row[:len(counts[j])] += counts[j]
+        row[s - j:s - j + len(counts[j - 1])] += counts[j - 1]
+        new.append(row)
+    return new
+
+
+def upper_tail(values, weights):
+    """P(V >= v) for each entry v of a discrete law given by values and their probabilities.
+
+    Args:
+        values: Values of the statistic.
+        weights: Their null probabilities (summing to one).
+
+    Returns:
+        Upper-tail probability of each entry, at most one.
+    """
+    distinct, inverse = np.unique(values, return_inverse=True)
+    mass = np.bincount(inverse, weights, minlength=len(distinct))
+    return np.minimum(1, np.cumsum(mass[::-1])[::-1][inverse])
 
 
 # ---------------------------------------------------------------- Bins e-value

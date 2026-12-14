@@ -51,6 +51,8 @@ FOLDERS = {
     "nested_pipelines": "2_selection/E18_nested_pipelines",
     "heldout_top_k": "2_selection/E19_heldout_top_k",
     "heldout_top_k_pilot": "2_selection/E19_heldout_top_k/pilot",
+    "global_null": "3_test/E20a_global_null",
+    "global_null_pilot": "3_test/E20a_global_null/pilot",
 }
 
 

@@ -10,6 +10,7 @@ import hashlib
 
 import numpy as np
 from scipy import stats
+from scipy.special import gammaln
 
 from evaluation.selection import storey_pi0
 from methods.correction import by
@@ -53,6 +54,42 @@ def discovery_statistics(shuffled_counts, real_count):
                 shuffle_p_value=(exceedances + 1) / (len(counts) + 1),
                 mean_shuffled_discoveries=float(counts.mean()),
                 null_any_discovery_rate=float(np.mean(counts > 0)))
+
+
+def p_value_cdf(p, edges):
+    """Number of p-values at or below each edge: the unnormalised empirical CDF of null p-values, for a QQ-plot
+    against the uniform distribution (which has CDF(t) = t).
+
+    Args:
+        p: P-values (any shape).
+        edges: Increasing thresholds.
+
+    Returns:
+        Count of p-values <= edges[i], for each i.
+    """
+    # Bin i holds edges[i-1] < p <= edges[i]; the cumulative sum counts p <= edges[i]
+    bins = np.searchsorted(edges, np.ravel(p), side="left")
+    return np.cumsum(np.bincount(bins, minlength=len(edges) + 1)[:len(edges)])
+
+
+def bh_null_count(m, q, k_max):
+    """Distribution of the number of BH rejections R under the global null with m independent uniform p-values.
+
+    P(R = k) = (1 - q) C(m, k) (k q / m)^k (1 - k q / m)^(m - k - 1) (Finner & Roters 2002); P(R = 0) = 1 - q.
+
+    Args:
+        m: Number of hypotheses.
+        q: BH level.
+        k_max: Largest k returned (at most m).
+
+    Returns:
+        P(R = k) for k = 0..k_max.
+    """
+    k = np.arange(k_max + 1)
+    rate = np.maximum(k, 1) * q / m
+    log_p = (np.log1p(-q) + gammaln(m + 1) - gammaln(k + 1) - gammaln(m - k + 1) + k * np.log(rate)
+             + (m - k - 1) * np.log1p(-k * q / m))
+    return np.exp(log_p)
 
 
 def held_out_p_values(Z_test, y_test, direction, workers=WORKERS):

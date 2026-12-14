@@ -11,6 +11,8 @@ from scipy import sparse, stats
 from scipy.spatial import cKDTree
 from sklearn.linear_model import LogisticRegression
 
+from methods.statistical_tests import pooled_t_statistics
+
 
 def rank_features(evidence, ids, larger_is_stronger):
     """Order columns from strongest to weakest evidence.
@@ -194,16 +196,9 @@ def pooled_t(Z, y):
     Returns:
         t per column.
     """
-    Z = sparse.csr_matrix(Z, dtype=np.float64)
-    cases = (np.asarray(y) == 1).astype(np.float64)
-    n1, n0 = cases.sum(), len(cases) - cases.sum()
-    # Class means and within-class sums of squared deviations from sparse products
-    squares = Z.multiply(Z).T
-    mean1, mean0 = Z.T @ cases / n1, Z.T @ (1 - cases) / n0
-    deviations1 = np.maximum(squares @ cases - n1 * mean1 ** 2, 0)
-    deviations0 = np.maximum(squares @ (1 - cases) - n0 * mean0 ** 2, 0)
-    standard_error = np.sqrt((deviations1 + deviations0) / (n1 + n0 - 2) * (1 / n1 + 1 / n0))
-    return np.divide(mean1 - mean0, standard_error, out=np.zeros(Z.shape[1]), where=standard_error > 0)
+    Z = sparse.csc_matrix(Z, dtype=np.float64)
+    cases = (np.asarray(y) == 1).astype(np.float64)[None, :]
+    return pooled_t_statistics(Z, Z.multiply(Z).tocsc(), cases)[0]
 
 
 def pooled_t_order(Z, y, limit):
