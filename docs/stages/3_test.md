@@ -213,7 +213,12 @@ $$
 
 and the two-sided p-value is $P\left( \lvert W - n_1 (n + 1) / 2 \rvert \ge \lvert W_k - n_1 (n + 1) / 2 \rvert \right)$
 under the exact null of $(J, Q)$. The distance from the mean is symmetric in the two classes; it differs from doubling
-one tail when the null is skewed (unbalanced cohorts). Columns with $\nu_k > \nu_{\max}$ keep the asymptotic test,
+one tail when the null is skewed (unbalanced cohorts). Relation to scipy 1.18 (`mannwhitneyu`, checked 2026-12-14):
+`method="exact"` uses the null law of $U$ for distinct ranks (no ties), so with tied zeros it refers the midrank $U$ to
+the wrong law; `method="auto"` uses it only without ties; `PermutationMethod` is the right null but enumerates only
+when $\binom{n}{n_1} \le 9{,}999$, else Monte Carlo (p-values no smaller than about $10^{-4}$), and doubles the smaller
+tail. On a column with 8 non-zeros, all in the controls ($n = 196$, $n_1 = 155$): exact here $2.0 \times 10^{-6}$,
+doubled tail $4.1 \times 10^{-6}$, scipy exact 0.055, asymptotic $2.2 \times 10^{-8}$. Columns with $\nu_k > \nu_{\max}$ keep the asymptotic test,
 whose error there is small (*empirical*: ratio 0.92–1.14 at $p = 10^{-6}$ for $\nu \ge 100$, $n = 724$).
 
 **Exact two-part test.** It tests presence and abundance separately and combines them:
