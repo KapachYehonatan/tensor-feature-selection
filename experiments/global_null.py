@@ -36,7 +36,7 @@ from methods.correction import hierarchical_bh, jer_bound, jer_calibrate, simes_
 from methods.preprocessing import prevalence_filter
 from methods.statistical_tests import (EXACT_MAX_NONZERO, mann_whitney, mann_whitney_exact, pooled_t_test,
                                        two_part_exact)
-from reporting.plots import plot_false_rejection_tail, plot_global_null, plot_qq
+from reporting.plots import plot_false_rejection_tail, plot_global_null, plot_p_density, plot_qq
 
 N_SHUFFLES, SEED, ALPHA = 999, 42, .10  # the cached shuffle protocol, so Identity MW + BY can be reproduced
 BATCH = 100  # label rows per batch
@@ -559,6 +559,7 @@ def main():
     plot_global_null(experiment, rates, real, pooled, list(METHODS), ALPHA, COHORT_LIMIT)
     plot_false_rejection_tail(experiment, counts[counts.correction.eq("BH")], list(METHODS), ALPHA)
     plot_qq(experiment, qq, list(METHODS))
+    plot_p_density(experiment, qq, list(METHODS))
 
 
 if __name__ == "__main__":

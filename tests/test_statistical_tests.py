@@ -80,14 +80,21 @@ class ExactPermutationTests(unittest.TestCase):
         n, n1 = 11, 4
         expected = np.empty((len(self.labels), self.values.shape[1]))
         for k, column in enumerate(self.values.T):
-            # Scores: zeros at their midrank, non-zeros above them in tie-broken order
-            s = (column > 0).sum()
-            scores = np.where(column > 0, n - s + tie_broken_ranks(column), (n - s + 1) / 2)
-            distance = np.abs(2 * self.labels @ scores - n1 * (n + 1))
+            # Midranks for all ties: the zeros and the tied non-zeros
+            distance = np.abs(2 * self.labels @ stats.rankdata(column) - n1 * (n + 1))
             expected[:, k] = (distance[None, :] >= distance[:, None] - 1e-9).mean(axis=1)
         for workers in (1, 4):
             p = mann_whitney_exact(sparse.csr_matrix(self.values), workers=workers)(self.labels)
             np.testing.assert_allclose(p, expected, rtol=1e-10)
+
+    def test_mann_whitney_matches_coin(self):
+        # R 4.5.3, coin 1.4.5: pvalue(wilcox_test(z ~ group, distribution = "exact")), 12 cases of 30 samples
+        column = np.array([0] * 18 + [1, 1, 2, 3, 3, 3, 4, 5, 6, 6, 6, 7.])
+        cases = [[0, 1, 2, *range(20, 29)], [*range(10), 18, 23], [*range(12)]]
+        labels = np.array([np.isin(np.arange(30), group).astype(int) for group in cases])
+        p = mann_whitney_exact(sparse.csr_matrix(column[:, None]), workers=1)(labels)
+        np.testing.assert_allclose(p[:, 0], [0.000815034934817149, 0.0200243776318897, 0.000425281864562224],
+                                   rtol=1e-12)
 
     def test_two_part_matches_enumeration(self):
         expected = np.empty((len(self.labels), self.values.shape[1]))

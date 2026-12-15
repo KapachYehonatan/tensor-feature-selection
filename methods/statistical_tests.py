@@ -8,6 +8,7 @@ same preparation for every label permutation.
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache, partial
 
+from numba import njit
 import numpy as np
 from scipy import sparse, stats
 from scipy.special import gammaln, logsumexp, xlogy
@@ -195,9 +196,11 @@ def run_chunks(function, size, chunk, workers):
 
 # ---------------------------------------------------------------- Exact permutation tests (sparse columns)
 # A column with s non-zero samples is summarised by J, the number of cases among its non-zero samples, and T, the
-# rank sum of those cases within the non-zeros (ranks 1..s; ties broken by sample order, a label-free rule).
-# Under random labels J is hypergeometric and, given J = j, the non-zero cases are a uniform j-subset of the
-# non-zeros, so the joint null of (J, T) is exact and cheap for s <= EXACT_MAX_NONZERO.
+# rank sum of those cases within the non-zeros. Under random labels J is hypergeometric and, given J = j, the non-zero
+# cases are a uniform j-subset of the non-zeros, so the joint null of (J, T) is exact and cheap for
+# s <= EXACT_MAX_NONZERO. Without ties among the non-zeros (ranks 1..s) it depends on s only, so one table serves all
+# columns. Tied non-zeros: Mann-Whitney uses midranks and the null of the column's own tie pattern (tied_p_values);
+# the two-part test breaks ties by sample order, a label-free rule.
 
 EXACT_MAX_NONZERO = 200
 FISHER_TOLERANCE = 1e-7  # relative tolerance for equal probabilities in the two-sided Fisher test (as R)
@@ -206,8 +209,8 @@ FISHER_TOLERANCE = 1e-7  # relative tolerance for equal probabilities in the two
 def mann_whitney_exact(Z, max_nonzero=EXACT_MAX_NONZERO, workers=WORKERS):
     """Two-sided exact permutation Mann-Whitney test for columns with at most max_nonzero non-zero samples.
 
-    The statistic is |W - E W|, W the case rank sum with the zeros at their midrank. Denser columns keep the
-    asymptotic test (mann_whitney).
+    The statistic is |W - E W|, W the case rank sum with midranks for all ties, so the p-values are those of R's
+    coin::wilcox_test(distribution = "exact"). Denser columns keep the asymptotic test (mann_whitney).
 
     Args:
         Z: Samples × features nonnegative sparse matrix without constant columns.
@@ -249,19 +252,23 @@ def exact_test(Z, test, max_nonzero, workers):
     Returns:
         test(Y) -> p-values, batch × features.
     """
-    presence, ranks, n_nonzero = nonzero_ranks(Z, workers)
+    presence, ranks, n_nonzero = nonzero_ranks(Z, "average" if test == "mann_whitney" else "ordinal", workers)
     max_nonzero = min(max_nonzero, Z.shape[0])
+    # Columns with tied non-zeros: midranks have a smaller sum of squares than 1..s
+    squares = np.asarray(ranks.power(2).sum(axis=0)).ravel()
+    tied = np.flatnonzero((squares < n_nonzero * (n_nonzero + 1) * (2 * n_nonzero + 1) / 6) & (n_nonzero <= max_nonzero))
     # Dense columns of the Mann-Whitney test keep the asymptotic p-value
     dense = np.flatnonzero(n_nonzero > max_nonzero)
     dense_test = mann_whitney(Z[:, dense], workers) if test == "mann_whitney" and len(dense) else None
-    return partial(exact_p_values, presence, ranks, n_nonzero, test, max_nonzero, dense_test, workers=workers)
+    return partial(exact_p_values, presence, ranks, n_nonzero, tied, test, max_nonzero, dense_test, workers=workers)
 
 
-def nonzero_ranks(Z, workers):
-    """Rank the non-zero entries within each column, ties broken by sample order.
+def nonzero_ranks(Z, ties, workers):
+    """Rank the non-zero entries within each column.
 
     Args:
         Z: Samples × features nonnegative sparse matrix.
+        ties: "average" (midranks) or "ordinal" (broken by sample order).
         workers: Threads over feature chunks.
 
     Returns:
@@ -278,8 +285,8 @@ def nonzero_ranks(Z, workers):
 
     def rank_chunk(start, end):
         """Fill rank_values for columns start:end."""
-        # Ordinal ranks break ties by sample order; the n - s zeros take the lowest ranks
-        ranks = stats.rankdata(Z[:, start:end].toarray(), method="ordinal", axis=0) - (n - n_nonzero[start:end])
+        # The n - s zeros take the lowest ranks
+        ranks = stats.rankdata(Z[:, start:end].toarray(), method=ties, axis=0) - (n - n_nonzero[start:end])
         low, high = Z.indptr[start], Z.indptr[end]
         columns = np.repeat(np.arange(end - start), n_nonzero[start:end])
         rank_values[low:high] = ranks[Z.indices[low:high], columns]
@@ -290,11 +297,12 @@ def nonzero_ranks(Z, workers):
     return presence, ranks, n_nonzero
 
 
-def exact_p_values(presence, ranks, n_nonzero, test, max_nonzero, dense_test, Y, workers=WORKERS):
+def exact_p_values(presence, ranks, n_nonzero, tied, test, max_nonzero, dense_test, Y, workers=WORKERS):
     """P-values of one exact test for each label vector, by lookup of (s, J, T) in the null tables.
 
     Args:
         presence, ranks, n_nonzero: Output of nonzero_ranks.
+        tied: Columns with midranks among the non-zeros, which have their own null (empty for the two-part test).
         test: "mann_whitney" or "two_part".
         max_nonzero: Largest number of non-zero samples with an exact p-value.
         dense_test: Asymptotic Mann-Whitney test of the denser columns (Mann-Whitney only), or None.
@@ -335,9 +343,71 @@ def exact_p_values(presence, ranks, n_nonzero, test, max_nonzero, dense_test, Y,
         p_values[:, columns] = np.exp(log_product) * (1 - log_product)
 
     run_chunks(p_value_chunk, n_features, max(CHUNK, -(-n_features // workers)), workers)
+
+    # Tied non-zeros: |2W - n1 (n + 1)| looked up in the null of the column's own tie pattern
+    n1 = int(case_counts[0])
+    tied_cases, tied_sums = groups @ presence[:, tied], groups @ ranks[:, tied]
+
+    def tied_chunk(start, end):
+        """Fill p_values for the tied columns start:end."""
+        for k in range(start, end):
+            s = n_nonzero[tied[k]]
+            doubled = np.rint(2 * np.sort(ranks[:, [tied[k]]].data)).astype(np.int64)
+            two_w = (n1 - tied_cases[:, k]) * (n - s + 1) + 2 * (n - s) * tied_cases[:, k] + 2 * tied_sums[:, k]
+            distance = np.rint(np.abs(two_w - n1 * (n + 1))).astype(np.int64)
+            p_values[:, tied[k]] = tied_p_values(n, n1, tuple(doubled.tolist()))[distance]
+
+    run_chunks(tied_chunk, len(tied), 8, workers)
     if dense_test is not None:
         p_values[:, n_nonzero > max_nonzero] = dense_test(groups)
     return p_values
+
+
+@lru_cache(maxsize=4096)
+def tied_p_values(n, n1, doubled_ranks):
+    """Exact two-sided Mann-Whitney p-values of a column with tied non-zeros, for its own tie pattern.
+
+    Args:
+        n: Number of samples.
+        n1: Number of cases.
+        doubled_ranks: Tuple with twice the midranks of the s non-zeros within the non-zeros (integers), sorted.
+
+    Returns:
+        p-value for each distance |2W - n1 (n + 1)| = 0, 1, 2, ...
+    """
+    s = len(doubled_ranks)
+    counts = subset_sum_counts(np.array(doubled_ranks), min(s, n1))
+    mass = np.zeros(max(n1, n - n1) * s + 1)  # the largest distance: all non-zeros in the smaller class
+    for j in range(max(0, n1 - (n - s)), min(s, n1) + 1):
+        # Null probability of (J = j, 2T = t) is h(j) counts[j, t] / C(s, j), h the hypergeometric law of J
+        log_h = log_choose(s, j) + log_choose(n - s, n1 - j) - log_choose(n, n1)
+        t = np.flatnonzero(counts[j])
+        distance = np.abs((n1 - j) * (n - s + 1) + 2 * (n - s) * j + t - n1 * (n + 1))
+        mass += np.bincount(distance, np.exp(log_h) * counts[j, t] / counts[j].sum(), minlength=len(mass))
+    return np.minimum(1, np.cumsum(mass[::-1])[::-1])
+
+
+@njit(nogil=True, cache=True)
+def subset_sum_counts(scores, max_size):
+    """Count subsets by size and sum (the shift algorithm of Streitberg & Roehmel 1986).
+
+    Args:
+        scores: Positive integers.
+        max_size: Largest subset size counted.
+
+    Returns:
+        counts[j, t] = number of j-subsets of the scores with sum t.
+    """
+    counts = np.zeros((max_size + 1, scores.sum() + 1))
+    counts[0, 0] = 1
+    total = 0
+    for i, score in enumerate(scores):
+        total += score
+        # Subsets with this score extend the (j - 1)-subsets of the earlier ones; j runs down so those are unchanged
+        for j in range(min(i + 1, max_size), 0, -1):
+            for t in range(score, total + 1):
+                counts[j, t] += counts[j - 1, t - score]
+    return counts
 
 
 @lru_cache(maxsize=2)

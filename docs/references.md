@@ -442,6 +442,33 @@ that quantifies this failure of the Wilcoxon normal approximation.
   at most 8, otherwise the tie-corrected normal approximation; `method="exact"` ignores ties. Our `mann_whitney`
   reproduces `method="asymptotic"` exactly (tests). Checked.
 
+## Is the exact rank-sum null for sparse columns known? (search 2026-12-15)
+Searched: exact rank-sum with ties; Klotz 1966; exact Wilcoxon with many zeros; fast exact Wilcoxon for sparse data;
+two-part permutation tests. Finding: yes. The exact null given the ties is classical, and the split by the number of
+non-zero cases with hypergeometric weights is already in R's `choplump`. Not found: a version that shares one set of
+tables across all columns and label vectors of a data set (absence from five searches, not proof of novelty).
+- **Klotz (1966).** The Wilcoxon, ties, and the computer. *JASA* 61(315), 772–787. The null of the rank sum depends on
+  the tie pattern; gives an algorithm for exact probabilities. Checked (abstract).
+- **Streitberg & Röhmel (1986).** Exact distributions for permutation and rank tests. *Statistical Software
+  Newsletter*. The shift algorithm: a recursion over all n scores, valid with ties. Used by R's `exactRankTests` and
+  `coin`, and by `wilcox.test` with ties in the development version of R. Checked (package documentation only). Our
+  p-values equal it (3_test.md).
+- **Follmann, Fay & Proschan (2009).** Chop-lump tests for vaccine trials. *Biometrics* 65(3), 885–893 (doi
+  10.1111/j.1541-0420.2008.01131.x), abstract only; R package **choplump** (Fay), source read: `wilcox.manyzeros.exact`
+  lists every a-subset of the non-zeros with weight `dhyper(a, M, K, n1) / choose(M, a)`, our decomposition. It lists
+  the subsets instead of counting their rank sums, so it suits few non-zeros, and it doubles the smaller tail.
+- **Neuhäuser, Boes & Jöckel (2005).** Two-part permutation tests for DNA methylation and microarray data. *BMC
+  Bioinformatics* 6, 35. Permutes all labels, zeros included, with the sum of squares of a zero-proportion statistic
+  and a Wilcoxon statistic on the non-zeros. The precedent of `two_part_exact`, which instead multiplies an exact Fisher
+  and a conditional exact Wilcoxon p-value; that combination was not found. Checked (full text, through a page reader).
+- **Marx et al. (2016).** EDISON-WMW: exact dynamic programming for the rank-sum test with ties. Search summary only.
+- **Packages that test many columns at once** (second search, 2026-12-15): none found that is exact with ties. `presto` (R)
+  and `illico` (Python): normal approximation with tie correction (documentation). `matrixTests` (R): exact only
+  without ties, else the normal approximation (source). `hpdex` (Python): its exact p-value takes only U, n1 and n2,
+  so it ignores ties (source). `multtest::mt.maxT(test = "wilcoxon")` (R): Westfall-Young permutation over all columns
+  jointly, which controls the FWER, not the FDR (documentation). One column at a time, exact with ties: `coin`
+  (checked here against enumeration and our tables) and `exactRankTests`.
+
 ## Two-sample tests for sparse, zero-inflated features (search 2026-12-14)
 Searched: two-part tests; ZINQ; accurate small permutation p-values (moments, GPD, saddlepoint); microbiome
 differential-abundance benchmarks; FDR procedures for discrete tests; structured zeros. Finding: the zero-inflation

@@ -1404,3 +1404,46 @@ def plot_qq(experiment, qq, methods):
                      "p-values than uniform (anti-conservative); below: conservative", fontsize=11)
         fig.tight_layout(rect=(0, .04, 1, 1))
         save_figure(fig, experiment, f"qq_{test_slug(test)}.png")
+
+
+def plot_p_density(experiment, qq, methods):
+    """E20a figure, one file per test: density of the null p-values on [0, 1], one panel per cohort, one line per
+    feature set. Uniform p-values have density 1. The bins end at the saved thresholds nearest to multiples of 0.05.
+
+    Args:
+        experiment: The Experiment.
+        qq: One row per cohort, set, test and threshold (edge, at_or_below, total), pooled over shuffles.
+        methods: Set names in display order.
+    """
+    edges = np.sort(qq.edge.unique())
+    kept = np.unique(np.abs(edges[:, None] - np.arange(.05, 1.01, .05)).argmin(axis=0))
+    bins = np.r_[0, edges[kept]]
+    datasets = list(dict.fromkeys(qq.dataset))
+    n_columns = 5
+    n_rows = -(-len(datasets) // n_columns)
+    for test in dict.fromkeys(qq.test):
+        fig, axes = plt.subplots(n_rows, n_columns, figsize=(3.2 * n_columns, 2.8 * n_rows), sharex=True,
+                                 sharey=True, squeeze=False)
+        for ax, dataset in zip(axes.ravel(), datasets):
+            for method in methods:
+                part = qq[qq.dataset.eq(dataset) & qq.test.eq(test) & qq.method.eq(method)].sort_values("edge")
+                # Share of the p-values in each bin over the bin's width
+                share = np.diff(np.r_[0, part.at_or_below.to_numpy()[kept]]) / part.total.iloc[0]
+                ax.stairs(share / np.diff(bins), bins, baseline=None, color=METHOD_COLORS[method], lw=1.3)
+            ax.axhline(1, color="black", lw=.8, ls="--")
+            ax.set(xlim=(0, 1), ylim=(.6, 1.4))  # the same range for every test
+            ax.set_title(dataset, fontsize=9)
+            ax.grid(alpha=.2)
+        for ax in axes.ravel()[len(datasets):]:
+            ax.set_visible(False)
+        for ax in axes[-1]:
+            ax.set_xlabel("Null p-value")
+        for ax in axes[:, 0]:
+            ax.set_ylabel("Density")
+        handles = [Line2D([], [], color=METHOD_COLORS[method], label=method) for method in methods]
+        handles.append(Line2D([], [], color="black", lw=.8, ls="--", label="uniform"))
+        fig.legend(handles=handles, loc="lower center", ncol=len(handles), frameon=False, bbox_to_anchor=(.5, 0))
+        fig.suptitle(f"{test}: density of the null p-values, all columns of each feature set pooled over 999 label "
+                     "permutations\n(y-axis from 0.6 to 1.4; the far tail is in the QQ-plot)", fontsize=11)
+        fig.tight_layout(rect=(0, .04, 1, 1))
+        save_figure(fig, experiment, f"p_density_{test_slug(test)}.png")

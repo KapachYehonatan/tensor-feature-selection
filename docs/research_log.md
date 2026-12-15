@@ -1953,6 +1953,33 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   except Bacteria collapse (about 5×, near independence).
 - Decision: (pending, user)
 
+## 2026-12-15 Exact Mann-Whitney: midranks for tied non-zeros, checked against R's coin  [engineering]
+- Change (user): tied non-zeros now get midranks and the null of their own tie pattern, as in R's `coin`; before, ties
+  were broken by sample order. The two-part test is unchanged. Definitions: `docs/stages/3_test.md`, "Exact permutation
+  tests for sparse columns". Share of tied columns among those with at most 200 non-zeros: median over cohorts
+  0.13–0.25% depending on the feature set, at most 0.7%, none in Bacteria collapse (this corrects the 0.1–2% of the
+  previous entry).
+- Check against `coin` 1.4.5 (`scripts/compare_with_coin.py`, `outputs/3_test/looks/2026-12-15_coin_comparison/`):
+  raw features with $\nu \le 200$ from the smallest to the largest p-value, under the real labels and one permutation.
+
+  | Cohort | Tied non-zeros | Tests | Smallest p | Largest relative difference, ours vs `coin` | Largest factor, asymptotic vs `coin` |
+  |---|---|---|---|---|---|
+  | LiJ_2017 | no | 76 | 2.6e-07 | 8.4e-13 | 67 |
+  | LiJ_2017 | yes | 68 | 8.6e-06 | 2.0e-13 | 1.8 |
+  | WirbelJ_2018 | no | 76 | 5.0e-17 | 7.5e-13 | 393 |
+  | WirbelJ_2018 | yes | 68 | 9.9e-14 | 5.3e-13 | 39 |
+  | WallenZD_2022 | no | 24 | 2.0e-10 | 3.7e-13 | 1.7 |
+  | WallenZD_2022 | yes | 24 | 3.9e-08 | 6.6e-13 | 1.1 |
+
+- Conclusion: for $\nu \le 200$ our exact Mann-Whitney is `coin`'s exact test, up to rounding error.
+- Why not call `coin` itself (*empirical*, extrapolated from timed columns): one call per tie pattern takes about 260
+  CPU-hours for the 15 cohorts (all feature sets), against about 46 CPU-minutes here plus 2–9 s of shared tables per
+  cohort.
+- E20a run 3 used the sample-order rule, so its exact Mann-Whitney results differ slightly from the current code on the
+  tied columns (that rule is also a valid permutation test). Run 4 (user, 2026-12-15): all of E20a again with the new
+  code; run 3's parts are kept in `tables/parts_run3`. Expected: the other three tests reproduce run 3 exactly.
+  Result: (pending)
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real

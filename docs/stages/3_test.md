@@ -180,10 +180,14 @@ unknown, so these numbers are not checked here (E20b checks the bound against a 
 is hypergeometric and skewed, while the normal approximation is symmetric. Two tests replace the approximation by the
 exact permutation null (`methods/statistical_tests.py`: `mann_whitney_exact`, `two_part_exact`).
 
-**Exact null of a sparse column** (*derived here*; checked by enumeration of every label vector in
-`tests/test_statistical_tests.py`). Let column $z_k$ have $\nu_k$ non-zero samples, rank them $1, \dots, \nu_k$ (ties
-broken by sample order, a rule that does not use $y$), and let $J_k$ be the number of cases among them and $Q_k$ the
-sum of the cases' ranks. Under class-preserving label permutations, $J_k$ is hypergeometric,
+**Exact null of a sparse column** (*known*: the conditional permutation null of the rank sum given the ties, Klotz 1966,
+Streitberg & Röhmel 1986; the split by the number of non-zero cases with hypergeometric weights is that of
+`wilcox.manyzeros.exact` in R's `choplump`, Fay; see `docs/references.md`. Checked by enumeration of every label vector
+in `tests/test_statistical_tests.py`, and against the shift algorithm on 45 columns with $n$ = 125–196: relative
+difference at most $1.3 \times 10^{-13}$, p-values down to $10^{-25}$). Specific to this project: the tables shared by
+all columns and label vectors of a cohort. Let column $z_k$ have $\nu_k$ non-zero samples with no ties among them, rank
+them $1, \dots, \nu_k$, and let $J_k$ be the number of cases among them and $Q_k$ the sum of the cases' ranks (tied
+non-zeros: below). Under class-preserving label permutations, $J_k$ is hypergeometric,
 
 $$
 \eta_\nu(a) = P(J_k = a) = \frac{\binom{\nu}{a} \binom{n - \nu}{n_1 - a}}{\binom{n}{n_1}}
@@ -204,6 +208,14 @@ $$
 The tables of $(J_k, Q_k)$ are built once per cohort, for every $\nu \le \nu_{\max} = 200$; every column and label
 vector then needs only $J_k$ and $Q_k$, two sparse products, and a lookup.
 
+**Tied non-zeros** (*empirical*, share of the columns with $\nu_k \le \nu_{\max}$: median over cohorts 0.13–0.25%
+depending on the feature set, at most 0.7%; none in Bacteria collapse).
+- Mann-Whitney: tied non-zeros get their midrank, so $Q_k$ sums midranks. Its null then depends on the column's tie
+  pattern, so $N_\nu(a, v)$ is replaced by the number of $a$-subsets of the column's own midranks with sum $v$, from the
+  same recursion run over those midranks (the shift algorithm, *known*: Streitberg & Röhmel 1986). Columns with the same
+  pattern share the result.
+- Two-part test: ties are broken by sample order, a rule that does not use $y$, so the shared tables apply.
+
 **Exact Mann-Whitney.** With the zeros at their midrank $(n - \nu_k + 1) / 2$ and the non-zeros above them, the case
 rank sum is
 
@@ -213,7 +225,15 @@ $$
 
 and the two-sided p-value is $P\left( \lvert W - n_1 (n + 1) / 2 \rvert \ge \lvert W_k - n_1 (n + 1) / 2 \rvert \right)$
 under the exact null of $(J, Q)$. The distance from the mean is symmetric in the two classes; it differs from doubling
-one tail when the null is skewed (unbalanced cohorts). Relation to scipy 1.18 (`mannwhitneyu`, checked 2026-12-14):
+one tail when the null is skewed (unbalanced cohorts).
+
+This is the test of `wilcox_test(distribution = "exact")` in R's `coin`: same midranks, same null, same two-sided rule.
+Checked on 336 tests of real columns (`scripts/compare_with_coin.py`; LiJ_2017, WirbelJ_2018, WallenZD_2022, 160 of
+them with tied non-zeros, $\nu$ = 10–200): relative difference at most $8.4 \times 10^{-13}$, p-values down to
+$5 \times 10^{-17}$. On the same columns the asymptotic p-value is off by a factor of up to 393. Three `coin` values
+are fixed in the unit tests.
+
+Relation to scipy 1.18 (`mannwhitneyu`, checked 2026-12-14):
 `method="exact"` uses the null law of $U$ for distinct ranks (no ties), so with tied zeros it refers the midrank $U$ to
 the wrong law; `method="auto"` uses it only without ties; `PermutationMethod` is the right null but enumerates only
 when $\binom{n}{n_1} \le 9{,}999$, else Monte Carlo (p-values no smaller than about $10^{-4}$), and doubles the smaller
@@ -241,4 +261,5 @@ never reach a p-value below the probability that all its non-zero samples fall i
 
 **Cost** (*empirical*, 2026-12-14). Tables: about 7 s and 1 GB per cohort ($\nu_{\max} = 200$, $n = 767$). One batch of
 100 label vectors on WallenZD_2022 (Identity, 4 threads): about 6 s for either test, against 3 s for the asymptotic
-test.
+test. Tied non-zeros (Mann-Whitney, 2026-12-15): at most 0.34 s per tie pattern, 456–3,227 patterns per cohort, at most
+7.4 CPU-minutes per cohort, once for all label vectors.
