@@ -469,6 +469,75 @@ tables across all columns and label vectors of a data set (absence from five sea
   jointly, which controls the FWER, not the FDR (documentation). One column at a time, exact with ties: `coin`
   (checked here against enumeration and our tables) and `exactRankTests`.
 
+## Clumped false discoveries and redundant hypotheses (search 2026-12-15)
+Searched: duplicated or redundant hypotheses under BH; weighted BH; GWAS discoveries as correlated SNPs; variability of
+the FDP. Finding: the phenomenon (burstiness) and the weighted procedure are known. The formula for unequal blocks of
+copies, $1 + \mathrm{CV}^2$ (research log, 2026-12-15), was not found in four searches, which is not proof of novelty.
+- **Kluger & Owen (2024).** A central limit theorem for the Benjamini-Hochberg false discovery proportion under a factor
+  model. *Bernoulli* 30(1), 743–769 (arXiv 2104.08687). BH "might typically yield no false discoveries while
+  occasionally yielding" many; severe with many strong long-range correlations, "but does not otherwise". The name for
+  what E20a shows. Checked (abstract and introduction).
+- **Benjamini & Hochberg (1997).** Multiple hypotheses testing with weights. *Scand. J. Statist.* 24, 407–418. BH with a
+  weight per hypothesis in the error rate; controls the weighted FDR. BH on duplicated columns is this procedure with
+  weights = number of copies (derived here). Checked (abstract and secondary sources; pages from memory).
+- **Brzyski et al. (2017).** Controlling the rate of GWAS false discoveries. *Genetics* 205(1), 61–75 (doi
+  10.1534/genetics.116.193987). FDR "is intimately tied to the precise way in which discoveries are counted"; clusters
+  correlated SNPs before testing. The closest precedent in another field. Checked (abstract fragments only).
+
+## Testing groups of features: p-values and correction (search 2026-12-15)
+Question: is averaging a cluster and testing the average the standard way to test groups? Finding: it is common in
+applied work, but the multiple-testing literature on groups mostly tests every feature and combines the p-values per
+group (Simes by default), then corrects over groups and, if needed, inside the selected groups. The two test different
+nulls: "the average is not associated" against "no member is associated". Corrections for groups and trees: also
+`research_notes/FDR and power estimation methods/group_level_fdr.md`. Volume and page numbers are from memory unless
+the entry says checked.
+- **Summarise, then test.** WGCNA module eigengene (first PC; "can alleviate the multiple testing problem"); genus sums
+  in microbiome studies; burden tests in rare-variant genetics (sum of variants; loses power when effects have
+  opposite signs, SKAT paper); species abundance as the mean of co-abundant marker genes (HGMA, PMC11293553).
+  **Minot & Willis (2019)**, *Microbiome* 7 (doi 10.1186/s40168-019-0722-6): co-abundant gene groups of 2–23,856 genes
+  tested against colorectal cancer and IBD, the closest application to ours; abstract only, their summary and test were
+  not readable. Search summaries, except where said.
+- **Test, then combine.** **Lun & Smyth (2014)**, *NAR* 42(11), e95, and the csaw guide (Bioconductor 3.22, ch. 7; checked): one
+  Simes p-value per cluster of windows, "the joint null hypothesis for each region", then BH over clusters. Its example:
+  2 false windows of 20 are a window FDR of 10%, but 1 false region of 2, a region FDR of 50%.
+  **Yi, Pimentel, Bray & Pachter (2018)**, *Genome Biol.* 19, 53 (preprint text checked): transcript p-values combined
+  per gene (Lancaster, a weighted Fisher), then BH over genes; more sensitive than summing the transcripts first, which
+  fails by cancellation, domination and collapsing. **ACAT** (Liu et al. 2019, *AJHG* 104(3), 410–421): Cauchy combination, robust to
+  correlated p-values, strong when few members carry the signal (search summary).
+- **One joint test per group.** SKAT, the global test, OMiAT; **coMethDMR** (Gomez et al. 2019, *NAR* 47(17), e98): clusters of
+  correlated CpGs found without the outcome, then one mixed model per cluster (search summary).
+- **Nulls.** **Goeman & Bühlmann (2007)**, *Bioinformatics* 23(8), 980–987: self-contained (no member is associated)
+  against competitive (no more than the features outside); they recommend self-contained tests (secondary sources).
+- **Correction.** **Benjamini & Bogomolov (2014)** (arXiv text checked): after selecting R of m groups, test inside each
+  selected group at level $R q / m$; valid for independent groups, and under PRDS with Bonferroni or BH inside.
+  **Bogomolov, Peterson, Benjamini & Sabatti (2021)**, TreeBH, *Biometrika* 108(3), 575–590 (arXiv 1705.07529; sections
+  1–3 checked): Simes p-value per group, BH over groups, BH inside the selected groups at the level above; a parent is
+  the intersection of its children; PRDS conditions; R package; applied to gut microbiome and colorectal cancer data
+  (abstract). **massMap** (Hu et al. 2018, *Microbiome* 6): OMiAT per higher-rank taxon, then taxa inside the significant ones
+  (search summary).
+- Toy check (2,000 draws, 50 + 50 samples, 10 members, noise correlation 0.7, level 0.05), power of averaging against
+  Simes: all members shift together 0.81 / 0.75; one member shifts 0.08 / 0.98; half up and half down 0.05 / 1.00;
+  no signal 0.05 / 0.03.
+
+## Procedures for E20b: TreeBH, ARI and alternatives (search 2026-12-15)
+Question: which procedures test groups of genes from shared gene p-values, and does BH hold for two-sided tests?
+Finding: TreeBH (FDR, selects clusters and then genes) and ARI (a guaranteed count for every cluster) answer different
+questions, and both are kept; BH can exceed its level for correlated two-sided tests, but only slightly.
+- **Bogomolov et al. (2021)**, TreeBH (entry above, "Testing groups of features"). Their version for arbitrary dependence
+  "is not required for many types of dependencies encountered in applications"; their microbiome example uses the same q
+  at every level (q = 0.05, 177 samples, 496 OTUs). Text checked (arXiv 1705.07529).
+- **Rosenblatt, Finos, Weeda, Solari & Goeman (2018)**, all-resolutions inference, *NeuroImage* (pubmed 30056198): a lower
+  bound on the number of active voxels in every brain cluster at once, so clusters can be chosen after seeing the data.
+  Abstract checked.
+- **Andreella, Hemerik, Finos, Weeda & Goeman (2023)**, permutation-based ARI, *Stat. Med.* (arXiv 2012.00368; text checked):
+  the bound holds for all sets, "regardless of how they were selected"; needs exchangeable labels; gains over the
+  parametric ARI under dependence. Our λ is their Simes family with δ = 0, calibrated as Blanchard et al. 2020.
+- **Barber & Ramdas (2017)**, p-filter, *JRSS B* (arXiv 1512.03397; text checked): controls the FDR of genes and of groups at
+  once; its genes are always a subset of BH's. In our toy check close to TreeBH (cluster FDR 0.073 against 0.083, cluster
+  power 0.82 against 0.83), so not included.
+- **Dobriban (2026)**, arXiv 2607.12208: BH at level q can exceed q for correlated two-sided Gaussian tests. The
+  excess is small: 0.0104 against 0.01 (our simulation of their one-factor model: 0.01036 at m = 20,000).
+
 ## Two-sample tests for sparse, zero-inflated features (search 2026-12-14)
 Searched: two-part tests; ZINQ; accurate small permutation p-values (moments, GPD, saddlepoint); microbiome
 differential-abundance benchmarks; FDR procedures for discrete tests; structured zeros. Finding: the zero-inflation
@@ -503,5 +572,5 @@ on the multiplicity side (Tarone, Heyse, discrete BH).
   likelihood methods. *Sci. Rep.* 14, 12433. Checked (abstract).
 - **Finner & Roters (2002).** Multiple hypotheses testing and expected number of type I errors. *Ann. Statist.*
   30(1), 220–238. The exact law of the number of BH rejections under the global null with independent p-values,
-  used as the independence reference of the E20a false-rejection survival curves (`bh_null_count`). From memory;
+  used as the reference of the burst size in E20b (`bh_null_count`). From memory;
   the formula was checked here by simulation (m = 20, 300) and by hand (m = 2).

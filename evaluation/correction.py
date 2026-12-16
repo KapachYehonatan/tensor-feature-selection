@@ -92,6 +92,22 @@ def bh_null_count(m, q, k_max):
     return np.exp(log_p)
 
 
+def burst_size(V, reference):
+    """Mean number of false discoveries in the shuffles that have at least one, relative to independent hypotheses
+    (1 = no burstiness).
+
+    Args:
+        V: False discoveries per shuffle.
+        reference: The same mean for independent hypotheses: 1 / (1 - q)^2 for BH at level q (the limit of
+            bh_null_count for large m).
+
+    Returns:
+        Burst size, NaN if no shuffle has a false discovery.
+    """
+    V = np.asarray(V)
+    return V[V > 0].mean() / reference if np.any(V > 0) else np.nan
+
+
 def held_out_p_values(Z_test, y_test, direction, workers=WORKERS):
     """One-sided asymptotic Mann-Whitney p-values on held-out rows, in a given direction (tie and continuity
     corrected, as scipy.stats.mannwhitneyu(alternative="greater" / "less", method="asymptotic")).

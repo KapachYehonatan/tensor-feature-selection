@@ -71,6 +71,10 @@
 - JER bound (Blanchard, Neuvial & Roquain 2020): template $t_k(\lambda) = \lambda k / m$, permutation statistic
   $\lambda_b$, calibrated $\lambda$, bound $\bar V(S)$ on the false discoveries in a set $S$
   (`docs/stages/3_test.md`, E20a).
+- Grouped testing (`docs/stages/3_test.md`, E20b): $s_k$, the number of genes in cluster $C_k$ (in this section only, not
+  the effect statistic of stage 2); $P_k$, its Simes p-value; $R$, the clusters TreeBH selects; $r_k$, the genes it keeps in
+  $C_k$; $a_k$, the number of associated genes ARI guarantees in $C_k$; $B_0$, the mean number of false discoveries given
+  at least one, for independent genes (the unit of the burst size).
 - Exact tests (`docs/stages/3_test.md`): $\nu_k$, the number of non-zero samples of $z_k$ (`s` in code);
   $\nu_{\max} = 200$, the largest $\nu_k$ with an exact p-value; $J_k$, the cases among the non-zero samples;
   $Q_k$, the sum of their ranks within the non-zeros; $\eta_\nu(a)$, the hypergeometric law of $J_k$;

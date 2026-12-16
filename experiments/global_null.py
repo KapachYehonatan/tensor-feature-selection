@@ -1,12 +1,14 @@
-"""E20a: FDR of 56 pipelines under the global null (permuted labels on the real X).
+"""E20a: FDR of 40 pipelines under the global null (permuted labels on the real X).
 
 Pipelines: feature set (Identity, Bacteria collapse, Gene collapse, signed average linkage r = 0.7, signed
 Bernoulli-join - bacteria; mean aggregation, partitions fitted on all samples) × test (Mann-Whitney, pooled t, and
-the exact Mann-Whitney and two-part tests of the 2026-12-14 method proposal) × correction at q = 0.10 (BH and BY on all columns; hierarchical BH on four trees). With permuted labels every column is
-null, so a pipeline's FDR is P(R >= 1) over the 999 permutations. Secondary: the tail calibration of the p-values by
-column prevalence; the size of the false rejections per hypothesis (V / m in columns, V_raw / p in raw features); the
-JER bound (Blanchard, Neuvial & Roquain 2020, Simes template, calibrated on the permutation bank) on every discovery
-set; and the claim test (each feature set against Identity on V_raw / p).
+the exact Mann-Whitney and two-part tests of the 2026-12-14 method proposal) × correction at q = 0.10 (BH and BY on
+all columns). With permuted labels every column is null, so a pipeline's FDR is P(R >= 1) over the 999 permutations.
+Secondary: the tail calibration of the p-values by column prevalence; the size of the false rejections per hypothesis
+(V / m in columns, V_raw / p in raw features); the JER bound (Blanchard, Neuvial & Roquain 2020, Simes template,
+calibrated on the permutation bank) on every discovery set; and the claim test (each feature set against Identity on
+V_raw / p). The runs also held hierarchical BH on four trees, dropped on 2026-12-15 (replaced by TreeBH, E20b); their
+rows in tables/parts are skipped.
 
 Spec: docs/research_log.md, E20a; definitions: docs/stages/3_test.md, "Global null (E20a)".
 """
@@ -32,11 +34,12 @@ from experiments.runner import fit_clusters
 from methods.clustering import FeatureContext, represent
 from methods.clustering.aggregation import mean
 from evaluation.selection import westfall_young
-from methods.correction import hierarchical_bh, jer_bound, jer_calibrate, simes_lambda, step_up
+from methods.correction import jer_bound, jer_calibrate, simes_lambda, step_up
 from methods.preprocessing import prevalence_filter
 from methods.statistical_tests import (EXACT_MAX_NONZERO, mann_whitney, mann_whitney_exact, pooled_t_test,
                                        two_part_exact)
-from reporting.plots import plot_false_rejection_tail, plot_global_null, plot_p_density, plot_qq
+from reporting.plots import (plot_false_rejection_tail, plot_global_null, plot_p_density, plot_qq,
+                             plot_tail_calibration)
 
 N_SHUFFLES, SEED, ALPHA = 999, 42, .10  # the cached shuffle protocol, so Identity MW + BY can be reproduced
 BATCH = 100  # label rows per batch
@@ -50,82 +53,7 @@ REGIONS = ("<= 200", "> 200")  # non-zero samples of a column: exact p-values up
 FLAT = {"BH": "bh", "BY": "by"}
 CLUMP = 10  # P(V >= CLUMP): a clump of false rejections
 QQ_EDGES = 10 ** np.linspace(-12, 0, 241)  # 20 per decade: the empirical CDF of the null p-values for the QQ-plot
-# Hierarchical BH: tree (reported under this feature set) -> (root set, middle set or None); leaves are Identity's
-TREES = {"Identity": ("Bacteria collapse", None),
-         "Signed average ρ² r = 0.7": ("Bacteria collapse", "Signed average ρ² r = 0.7"),
-         "Signed Bernoulli-join - bacteria": ("Bacteria collapse", "Signed Bernoulli-join - bacteria"),
-         "Gene collapse": ("Gene collapse", None)}
 EXPERIMENT = replace(nested_pipelines.EXPERIMENT, name="global_null")  # E18's prevalence settings: cached partitions
-
-
-def positions(ids, values):
-    """Column position of each value among a set's sorted column IDs.
-
-    Args:
-        ids: Sorted column IDs of a feature set.
-        values: IDs to look up; every one must be a column.
-
-    Returns:
-        Positions.
-    """
-    found = np.searchsorted(ids, values)
-    assert np.all(ids[np.minimum(found, len(ids) - 1)] == values), "a parent column is missing"
-    return found
-
-
-def build_tree(sets, axes, root_set, middle_set):
-    """Parent array and node p-value blocks of one tree.
-
-    The blocks list the nodes as roots, middle nodes, leaves; order puts them in breadth-first order (level by level,
-    each level sorted by parent), where parents never decrease, so hierarchical_bh's sort of the parents is cheap.
-
-    Args:
-        sets: Feature set name -> (Z, ids, labels of the kept features).
-        axes: Kept features × (bacterium, gene) indices.
-        root_set: Set whose columns are the roots (Bacteria or Gene collapse).
-        middle_set: Clustering whose multi-member clusters are the middle nodes, or None.
-
-    Returns:
-        parent (-1 for a root; in sorted node order), blocks: list of (set name, column positions), order: node
-        permutation applied to the concatenated block p-values.
-    """
-    root_ids, leaf_ids = sets[root_set][1], sets["Identity"][1]
-    axis = 0 if root_set == "Bacteria collapse" else 1
-    n_roots = len(root_ids)
-    leaf_parent = positions(root_ids, axes[leaf_ids, axis])
-    blocks, parents = [(root_set, np.arange(n_roots))], [np.full(n_roots, -1)]
-    if middle_set is not None:
-        _, cluster_ids, labels = sets[middle_set]
-        # Every cluster lies within one bacterium (both clusterings only join genes of one bacterium)
-        bacteria = pd.Series(axes[:, 0]).groupby(labels).agg(["min", "max"])
-        assert (bacteria["min"] == bacteria["max"]).all(), "a cluster spans two bacteria"
-        sizes = pd.Series(labels).value_counts()
-        middle = np.flatnonzero(sizes.reindex(cluster_ids).to_numpy() >= 2)  # sorted, as cluster_ids
-        blocks.append((middle_set, middle))
-        parents.append(positions(root_ids, bacteria["min"].reindex(cluster_ids[middle]).to_numpy()))
-        # A leaf in a multi-member cluster hangs under that cluster, a singleton under its bacterium
-        leaf_cluster = labels[leaf_ids]
-        in_middle = sizes.reindex(leaf_cluster).to_numpy() >= 2
-        leaf_parent[in_middle] = n_roots + positions(cluster_ids[middle], leaf_cluster[in_middle])
-    blocks.append(("Identity", np.arange(len(leaf_ids))))
-    parents.append(leaf_parent)
-    parent = np.concatenate(parents)
-    # Depth of every node (0 for a root), from at most two steps up the tree
-    depth, ancestor = np.zeros(len(parent), dtype=int), parent.copy()
-    while (ancestor >= 0).any():
-        step = ancestor >= 0
-        depth[step] += 1
-        ancestor[step] = parent[ancestor[step]]
-    # Breadth-first numbering: each level sorted by its parents' new positions
-    new_position, levels = np.empty(len(parent), dtype=int), []
-    for level in range(depth.max() + 1):
-        nodes = np.flatnonzero(depth == level)
-        key = np.where(parent[nodes] >= 0, new_position[np.maximum(parent[nodes], 0)], -1)
-        nodes = nodes[np.argsort(key, kind="stable")]
-        new_position[nodes] = sum(map(len, levels)) + np.arange(len(nodes))
-        levels.append(nodes)
-    order = np.concatenate(levels)
-    return np.where(parent[order] >= 0, new_position[np.maximum(parent[order], 0)], -1), blocks, order
 
 
 def calibration_strata(Z):
@@ -151,11 +79,11 @@ def cohort_task(dataset, experiment):
         experiment: The Experiment (prevalence settings, threads).
 
     Returns:
-        counts (one row per pipeline and shuffle: R, V_raw, the JER bound; n_columns is m, the family size: columns, or
-        nodes of a tree), calibration (one row per set, test, calibration cell and threshold: p-values at or below the
-        threshold, summed over shuffles, and the number of columns), qq (per set and test: p-values at or below each QQ
-        edge, over all shuffles), real (per pipeline: the discovery set on the real labels and its JER bound), tails
-        (one row per set, test, cell, threshold and shuffle: the number of p-values at or below the threshold).
+        counts (one row per pipeline and shuffle: R, V_raw, the JER bound; n_columns is m, the family size),
+        calibration (one row per set, test, calibration cell and threshold: p-values at or below the threshold, summed
+        over shuffles, and the number of columns), qq (per set and test: p-values at or below each QQ edge, over all
+        shuffles), real (per pipeline: the discovery set on the real labels and its JER bound), tails (one row per set,
+        test, cell, threshold and shuffle: the number of p-values at or below the threshold).
     """
     start = time.time()
     data = load(dataset)
@@ -169,38 +97,35 @@ def cohort_task(dataset, experiment):
     Y = np.vstack([Y, np.asarray(data.y, dtype=Y.dtype)[None, :]])
     n_rows = N_SHUFFLES + 1
 
-    # Feature sets on all samples (label-free, so fixed under every permutation) and the trees built from them
+    # Feature sets on all samples (label-free, so fixed under every permutation)
     sets = {}
     for name, (clustering, column) in METHODS.items():
         labels = fit_clusters(data, "full", rows, kept, clustering, context, experiment)[0][:, column]
         sets[name] = (*represent(X, labels, rows, mean), labels)
-    trees = {name: build_tree(sets, context.axes, *levels) for name, levels in TREES.items()}
     strata = {name: calibration_strata(Z) for name, (Z, _, _) in sets.items()}
     cells = len(STRATA) * len(REGIONS)
     membership = {name: sparse.csr_matrix((np.ones(len(cell)), (np.arange(len(cell)), cell)), shape=(len(cell), cells))
                   for name, cell in strata.items()}  # columns × calibration cells
 
-    # Raw features per column (trees: per node), for V_raw
+    # Raw features per column, for V_raw
     sizes = {name: pd.Series(labels).value_counts().reindex(ids).to_numpy() for name, (_, ids, labels) in sets.items()}
-    node_sizes = {name: np.concatenate([sizes[block][columns] for block, columns in blocks])[order]
-                  for name, (_, blocks, order) in trees.items()}
     n_raw = X.shape[1]
 
     counts, calibration, qq, real, tails = [], [], [], [], []
     for test_name, prepare in TESTS.items():
         test_start = time.time()
         tests = {name: prepare(Z, workers=experiment.workers) for name, (Z, _, _) in sets.items()}
-        keys = [(name, correction) for name in sets for correction in FLAT] + [(name, "H-FDR") for name in TREES]
+        keys = [(name, correction) for name in sets for correction in FLAT]
         R = {key: np.empty(n_rows, dtype=int) for key in keys}
         raw = {key: np.empty(n_rows, dtype=int) for key in keys}
         found = {key: [None] * n_rows for key in keys}  # p-values of each discovery set, for the JER bound
-        statistics = {key: np.empty(n_rows) for key in list(sets) + [(name, "H-FDR") for name in TREES]}
+        statistics = {name: np.empty(n_rows) for name in sets}
         tail = {name: np.zeros((N_SHUFFLES, len(THRESHOLDS), cells), dtype=np.int64) for name in sets}
         below = {name: np.zeros(len(QQ_EDGES), dtype=np.int64) for name in sets}
         for first in range(0, n_rows, BATCH):
             P = {name: test(Y[first:first + BATCH]) for name, test in tests.items()}
             for name, p in P.items():
-                # Flat corrections, the JER statistic, and the tail counts per prevalence stratum
+                # Corrections, the JER statistic, and the tail counts per prevalence stratum
                 for row, p_row in enumerate(p):
                     shuffle = first + row
                     statistics[name][shuffle] = simes_lambda(p_row)
@@ -214,25 +139,11 @@ def cohort_task(dataset, experiment):
                 # Per permutation: null p-values at or below each threshold, per calibration cell
                 for index, threshold in enumerate(THRESHOLDS):
                     tail[name][first:first + len(null), index] = np.rint((null <= threshold) @ membership[name])
-            for name, (parent, blocks, order) in trees.items():
-                key = (name, "H-FDR")
-                nodes = np.concatenate([P[block][:, columns] for block, columns in blocks], axis=1)[:, order]
-                for row, p_row in enumerate(nodes):
-                    shuffle = first + row
-                    statistics[key][shuffle] = simes_lambda(p_row)
-                    rejected = hierarchical_bh(p_row, parent, ALPHA)
-                    # Raw features of the finest discoveries: rejected nodes with no rejected child
-                    finest = rejected.copy()
-                    finest[parent[rejected & (parent >= 0)]] = False
-                    R[key][shuffle] = rejected.sum()
-                    raw[key][shuffle] = node_sizes[name][finest].sum()
-                    found[key][shuffle] = p_row[rejected]
 
         # JER: calibrate λ on the bank (999 permutations and the real labels), then bound each discovery set
         for name, correction in keys:
-            tree = correction == "H-FDR"
-            m = len(trees[name][0]) if tree else sets[name][0].shape[1]
-            lam = jer_calibrate(statistics[(name, "H-FDR") if tree else name], ALPHA)
+            m = sets[name][0].shape[1]
+            lam = jer_calibrate(statistics[name], ALPHA)
             bound = [jer_bound(p_found, m, lam) for p_found in found[name, correction]]
             counts.append(pd.DataFrame(dict(dataset=dataset, method=name, test=test_name, correction=correction,
                                             n_columns=m, n_raw=n_raw, jer_lambda=lam,
@@ -303,7 +214,7 @@ def null_rates(counts):
 def false_rejections(counts):
     """Per cohort and pipeline: the size of the false rejections per hypothesis and the JER bound's behaviour.
 
-    Under the global null V = R. V / m counts columns (trees: nodes); V_raw / p counts the raw features inside them,
+    Under the global null V = R. V / m counts columns; V_raw / p counts the raw features inside them,
     over the cohort's raw features, the same denominator for every set. The JER bound fails when it claims a true
     discovery (V̄ < R); its FDP bound V̄ / R should be 1.
 
@@ -409,32 +320,22 @@ def validity(rates, rejections):
 
 
 def checks(counts):
-    """Reproduction of the cached Identity MW + BY counts, and the root identity of hierarchical BH (a tree rejects
-    something iff BH rejects something among its roots).
+    """Reproduction of the cached Identity MW + BY counts.
 
     Args:
         counts: One row per pipeline and shuffle.
 
     Returns:
-        DataFrame, one row per cohort and check.
+        DataFrame, one row per cohort with cached counts.
     """
     rows = []
-    for dataset, part in counts.groupby("dataset"):
-        def R(method, test, correction):
-            """R per shuffle of one pipeline."""
-            return part.loc[part.method.eq(method) & part.test.eq(test) & part.correction.eq(correction)
-                            ].sort_values("shuffle").R.to_numpy()
-
+    pipeline = counts[counts.method.eq("Identity") & counts.test.eq("Mann-Whitney") & counts.correction.eq("BY")]
+    for dataset, part in pipeline.groupby("dataset"):
         cached = cached_identity_counts(dataset)
         if cached is not None:
             rows.append(dict(dataset=dataset, check="Identity MW + BY equals the cache",
-                             mismatches=int(np.sum(cached != R("Identity", "Mann-Whitney", "BY")))))
-        for test in TESTS:
-            for tree, (root_set, _) in TREES.items():
-                mismatches = np.sum((R(tree, test, "H-FDR") > 0) != (R(root_set, test, "BH") > 0))
-                rows.append(dict(dataset=dataset, check=f"H-FDR root identity, {tree}, {test}",
-                                 mismatches=int(mismatches)))
-    return pd.DataFrame(rows)
+                             mismatches=int(np.sum(cached != part.sort_values("shuffle").R.to_numpy()))))
+    return pd.DataFrame(rows, columns=["dataset", "check", "mismatches"])
 
 
 def tail_calibration(calibration):
@@ -533,6 +434,7 @@ def main():
     qq = pd.concat([pd.read_csv(part_name(dataset, "qq")) for dataset in done], ignore_index=True)
     qq.to_csv(experiment.tables / "qq.csv.gz", index=False)
     real = pd.concat([pd.read_csv(part_name(dataset, "real")) for dataset in done], ignore_index=True)
+    counts, real = [table[table.correction.isin(FLAT)] for table in (counts, real)]  # skip the saved H-FDR rows
     real.to_csv(experiment.tables / "real_data_jer.csv", index=False)
     counts.to_csv(experiment.tables / "null_counts.csv.gz", index=False)
     rates, (per_cohort, pooled) = null_rates(counts), tail_calibration(calibration)
@@ -556,8 +458,13 @@ def main():
                   checked[checked.mismatches > 0] if (checked.mismatches > 0).any() else checked.head(0)):
         print(table.round(4).to_string(index=False), flush=True)
     print(f"checks: {len(checked)} rows, {int((checked.mismatches > 0).sum())} with mismatches", flush=True)
-    plot_global_null(experiment, rates, real, pooled, list(METHODS), ALPHA, COHORT_LIMIT)
-    plot_false_rejection_tail(experiment, counts[counts.correction.eq("BH")], list(METHODS), ALPHA)
+    plot_global_null(experiment, rates, list(METHODS), ALPHA)
+    plot_tail_calibration(experiment, pooled, list(METHODS))
+    flat = counts[counts.correction.eq("BH")]
+    plot_false_rejection_tail(experiment, pd.concat([
+        flat.assign(panel="Columns", share=flat.R / flat.n_columns),
+        flat.assign(panel="Raw features inside the rejected columns", share=flat.V_raw / flat.n_raw)]),
+        list(METHODS), " + BH")
     plot_qq(experiment, qq, list(METHODS))
     plot_p_density(experiment, qq, list(METHODS))
 

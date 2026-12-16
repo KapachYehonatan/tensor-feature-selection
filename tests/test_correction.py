@@ -1,12 +1,15 @@
-"""Stage 4: BH, BY, hierarchical BH and e-BH discovery sets, with untested hypotheses in the family; held-out
-replication."""
+"""Stage 4: BH, BY and e-BH discovery sets, with untested hypotheses in the family; grouped testing (Simes, TreeBH,
+ARI) and burst size; held-out replication."""
 import unittest
 
 import numpy as np
 from scipy import sparse, stats
 
-from evaluation.correction import bh_null_count, held_out_p_values, p_value_cdf, replication_fold, replication_rate
-from methods.correction import bh, by, ebh, hierarchical_bh, jer_bound, jer_calibrate, simes_lambda, step_up
+from evaluation.correction import (bh_null_count, burst_size, held_out_p_values, p_value_cdf, replication_fold,
+                                   replication_rate)
+from experiments.grouped_testing import shuffle_within
+from methods.correction import (bh, by, ebh, guaranteed_genes, jer_bound, jer_calibrate, simes, simes_lambda, step_up,
+                                tree_bh)
 
 
 class CorrectionTests(unittest.TestCase):
@@ -85,22 +88,67 @@ class CorrectionTests(unittest.TestCase):
         self.assertLess(np.mean(failures), alpha + .025)
         self.assertAlmostEqual(lam, alpha, delta=.03)  # Simes: λ_b is uniform under independence
 
-    def test_hierarchical_bh_equals_a_recursive_brute_force(self):
-        # Forest: roots 0, 1; node 2 under 0 with leaves 5, 6; leaves 3, 4 under 0; leaves 7, 8 under 1
-        parent = np.array([-1, -1, 0, 0, 0, 1, 1, 2, 2])[[0, 1, 2, 3, 4, 7, 8, 5, 6]]
-
-        def brute_force(p, family):
-            """Reject within the family by BH, then recurse into the children of each rejected node."""
-            hits = [node for node, keep in zip(family, bh(p[family], alpha=.1)) if keep]
-            return set(hits).union(*[brute_force(p, np.flatnonzero(parent == node)) for node in hits])
-
+    def test_grouped_procedures_match_brute_force(self):
         rng = np.random.default_rng(32)
         for _ in range(500):
-            p = np.where(rng.uniform(size=9) < .5, rng.uniform(0, .05, 9), rng.uniform(size=9))
-            expected = brute_force(p, np.flatnonzero(parent == -1))
-            self.assertEqual(set(np.flatnonzero(hierarchical_bh(p, parent, .1))), expected)
-            # Something is rejected iff the root family rejects something
-            self.assertEqual(hierarchical_bh(p, parent, .1).any(), bh(p[parent == -1], alpha=.1).any())
+            # Clusters of random sizes (many singletons) and p-values with ties and small values
+            groups = np.unique(rng.integers(0, 12, rng.integers(1, 40)), return_inverse=True)[1]
+            sizes, d = np.bincount(groups), len(groups)
+            p = np.round(rng.uniform(size=d) ** rng.integers(1, 6), 3)
+            order, lam, q = np.argsort(p), rng.uniform(.05, .6), .2
+            members = [p[groups == group] for group in range(len(sizes))]
+
+            # Simes: min over the sorted members of s p_(r) / r
+            P = simes(p, order, groups, sizes)
+            np.testing.assert_allclose(P, [min(len(part) * value / rank for rank, value in enumerate(np.sort(part), 1))
+                                           for part in members])
+            # TreeBH: BH inside each selected cluster, and every selected cluster keeps a gene
+            selected = bh(P, alpha=q)
+            level = q * selected.sum() / len(sizes)
+            kept = tree_bh(p, order, groups, sizes, selected, level)
+            expected = [bh(part, alpha=level).sum() if keep else 0 for part, keep in zip(members, selected)]
+            np.testing.assert_array_equal(kept, expected)
+            np.testing.assert_array_equal(kept > 0, selected)
+            # ARI: cluster size minus the JER bound; at least 1 exactly when the Simes p-value is at most λ s / d
+            guaranteed = guaranteed_genes(p, order, groups, len(sizes), d, lam)
+            np.testing.assert_array_equal(guaranteed, [len(part) - jer_bound(part, d, lam) for part in members])
+            np.testing.assert_array_equal(guaranteed > 0, P <= lam * sizes / d)
+
+    def test_tree_bh_on_single_genes_is_bh(self):
+        p = np.random.default_rng(37).uniform(size=200) ** 3
+        groups, sizes, order = np.arange(200), np.ones(200, dtype=int), np.argsort(p)
+        np.testing.assert_array_equal(simes(p, order, groups, sizes), p)
+        selected = bh(p, alpha=.1)
+        np.testing.assert_array_equal(tree_bh(p, order, groups, sizes, selected, .1 * selected.mean()), selected)
+
+    def test_guaranteed_genes_on_the_template(self):
+        # Every p-value exactly on the template, p_(r) = λ r / d: each gene alone is worth 1, not rounded down to 0
+        d, lam = 999, .1234
+        p = lam * np.arange(1, d + 1) / d
+        self.assertEqual(guaranteed_genes(p, np.arange(d), np.zeros(d, dtype=int), 1, d, lam)[0], 1)
+        self.assertEqual(jer_bound(p, d, lam), d - 1)
+
+    def test_burst_size(self):
+        self.assertEqual(burst_size([0, 3, 0, 1, 0], 2.), 1.)  # mean of 3 and 1, over 2
+        self.assertTrue(np.isnan(burst_size([0, 0], 1.)))
+        # BH on independent hypotheses has burst size 1; on identical copies, the number of copies
+        q, m = .1, 100_000
+        probability = bh_null_count(m, q, 400)
+        mean_given_any = np.sum(np.arange(401) * probability) / probability[1:].sum()
+        self.assertAlmostEqual(mean_given_any, 1 / (1 - q) ** 2, places=3)
+        independent = np.random.default_rng(38).uniform(size=(4000, 50))
+        counts = np.array([len(step_up(row, q)) for row in independent])
+        copied = np.array([len(step_up(np.repeat(row, 7), q)) for row in independent])
+        self.assertAlmostEqual(burst_size(copied, 1.), 7 * burst_size(counts, 1.))
+
+    def test_random_clusters_keep_sizes_and_bacteria(self):
+        rng = np.random.default_rng(39)
+        blocks = rng.integers(0, 6, 300)
+        labels = blocks * 10 + rng.integers(0, 10, 300)  # clusters nested in the blocks
+        shuffled = shuffle_within(labels, blocks)
+        np.testing.assert_array_equal(shuffled // 10, blocks)
+        np.testing.assert_array_equal(np.bincount(shuffled, minlength=60), np.bincount(labels, minlength=60))
+        self.assertLess(np.mean(shuffled == labels), .2)  # about 1/10 stay in place by chance
 
     def test_ebh_family_size_and_ties(self):
         np.testing.assert_array_equal(ebh(np.log([30.]), 1), [True])

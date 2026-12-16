@@ -1,4 +1,5 @@
 """Figures drawn from saved experiment tables only (never fits a method)."""
+from itertools import product
 import textwrap
 
 import matplotlib
@@ -12,7 +13,6 @@ from matplotlib.patches import Ellipse
 import numpy as np
 import pandas as pd
 
-from evaluation.correction import bh_null_count
 from evaluation.selection import held_out_k_auroc
 
 # Project palette: one fixed colour per method, by name, in every figure (the E12 colours; decided 2026-12-13, see
@@ -28,6 +28,7 @@ METHOD_COLORS = {
     "Average ρ² - bacteria, r = 0.7": "#17becf",  # tab:cyan
     "Signed average ρ² - bacteria, r = 0.7": "#17becf",
     "Signed average ρ² r = 0.7": "#17becf",
+    "Random clusters": "#e377c2",  # tab:pink; average-linkage sizes, random members (E20b)
 }
 
 PALETTE = {"Bacteria-collapsed": "tab:orange", "Gene-collapsed": "tab:green", "Bernoulli-join": "tab:blue"}
@@ -1219,82 +1220,89 @@ def test_slug(test):
     return test.lower().replace("-", "_").replace(" ", "_")
 
 
-def plot_global_null(experiment, rates, real, calibration, methods, alpha, cohort_limit):
-    """E20a figures, one file per test: per pipeline, the FDR under the global null, P(R >= 1), next to the JER bound
-    on the FDP of the real discovery set (cohort point-ranges, one group per correction), and the pooled tail
-    calibration κ(t) per prevalence stratum.
+def method_handles(methods):
+    """Legend handles of the feature sets or groupings: a dot in the METHOD_COLORS colour of each.
+
+    Args:
+        methods: Names in display order.
+
+    Returns:
+        List of Line2D handles.
+    """
+    return [Line2D([], [], ls="", marker="o", markersize=6, color=METHOD_COLORS[method], markeredgecolor="black",
+                   markeredgewidth=.8, label=method) for method in methods]
+
+
+def plot_global_null(experiment, rates, methods, alpha):
+    """E20a and E20b figure, one file per test: per pipeline, the error rate under the global null, P(R >= 1) (cohort
+    point-ranges, one group per correction in the table).
 
     Args:
         experiment: The Experiment.
-        rates: One row per cohort and pipeline (method, test, correction, rate, n_columns).
-        real: One row per cohort and pipeline with jer_fdp_bound, V̄(D) / R on the real labels (NaN when R = 0;
-            such cohorts are left out of the diamonds). H-FDR gets no diamond (flat template, tree discoveries).
-        calibration: Pooled kappa per method, test, stratum and threshold.
+        rates: One row per cohort and pipeline (method, test, correction, rate; n_columns if there is a BY group).
         methods: Set names in display order.
         alpha: The FDR level q.
-        cohort_limit: Rate above which a cohort counts against a pipeline.
     """
-    corrections = ["BH", "BY", "H-FDR"]
-    estimates = {"FDR under the null, P(R ≥ 1)": (rates, "rate", "o"),
-                 "JER FDP bound, real labels": (real, "jer_fdp_bound", "D")}
+    corrections = list(dict.fromkeys(rates.correction))
     slot = .8 / len(methods)
     offsets = (np.arange(len(methods)) - (len(methods) - 1) / 2) * slot
     colors = [METHOD_COLORS[method] for method in methods]
     for test in dict.fromkeys(rates.test):
         rng = np.random.default_rng(0)  # jitter of the cohort dots
-        fig, ax = plt.subplots(figsize=(11, 5.5))
+        fig, ax = plt.subplots(figsize=(10, 5))
         for group, correction in enumerate(corrections):
-            for shift, (table, column, marker) in zip((-.22 * slot, .22 * slot), estimates.values()):
-                # The flat JER template cannot credit genes accepted inside a rejected bacterium: no H-FDR diamond
-                if correction == "H-FDR" and column == "jer_fdp_bound":
-                    continue
-                part = table[table.test.eq(test) & table.correction.eq(correction)]
-                values = [part.loc[part.method.eq(method), column].dropna().to_numpy() for method in methods]
-                cohort_ranges(ax, values, group + offsets + shift, colors, .12 * slot, rng, marker)
+            part = rates[rates.test.eq(test) & rates.correction.eq(correction)]
+            values = [part.loc[part.method.eq(method), "rate"].to_numpy() for method in methods]
+            cohort_ranges(ax, values, group + offsets, colors, .25 * slot, rng)
             if correction == "BY":
                 # BY's level under the global null: q / H_m, at each set's median column count
-                part = rates[rates.test.eq(test) & rates.correction.eq("BY")]
                 for x, method in zip(group + offsets, methods):
                     m = part.loc[part.method.eq(method), "n_columns"].median()
                     if np.isfinite(m):
                         ax.scatter(x, alpha / np.sum(1 / np.arange(1, m + 1)), marker="_", s=150, color="black",
                                    linewidths=2, zorder=4)
         ax.axhline(alpha, color="black", lw=1, ls="--")
-        ax.axhline(cohort_limit, color="gray", lw=.8, ls=":")
         for boundary in np.arange(.5, len(corrections) - .5):
             ax.axvline(boundary, color="#e0e0e0", lw=.8, zorder=0)
         ax.set_xticks(range(len(corrections)))
         ax.set_xticklabels(corrections)
         ax.set_xlim(-.5, len(corrections) - .5)
-        ax.set(xlabel="Correction", ylabel="FDR (null) / FDP bound (real labels)")
+        ax.set_ylim(0, 1.1 * max(alpha, rates.rate[rates.test.eq(test)].max()))
+        ax.set(xlabel="Procedure", ylabel="Share of shuffles with a false discovery",
+               title=f"{test}: error rate under shuffled labels, {rates.dataset.nunique()} cohorts")
         ax.grid(axis="y", alpha=.2)
-        handles = [Line2D([], [], ls="", marker="o", markersize=6, color=color, markeredgecolor="black",
-                          markeredgewidth=.8, label=method) for method, color in zip(methods, colors)]
-        handles += [Line2D([], [], ls="", marker=marker, markersize=6, color="white", markeredgecolor="black",
-                           markeredgewidth=.8, label=label) for label, (_, _, marker) in estimates.items()]
+        handles = method_handles(methods)
+        handles += [Line2D([], [], color="black", lw=1, ls="--", label=f"q = {alpha}")]
+        if "BY" in corrections:
+            handles.append(Line2D([], [], ls="", marker="_", markersize=11, color="black", label="level of BY, q / H_m"))
         fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False, bbox_to_anchor=(.5, 0))
-        ax.set_title(f"{test}: per pipeline, the FDR under the global null (circles; {rates.dataset.nunique()} "
-                     "cohorts × 999 label permutations) and the JER bound on the FDP of the real discoveries (diamonds;"
-                     f" cohorts with none left out; none for H-FDR, whose\ndiscoveries a flat template cannot judge)"
-                     f" dashed: q = {alpha}; dotted: {cohort_limit:.3f} (q + 2 binomial SE); black bar: q / H_m (BY)",
-                     fontsize=10)
         fig.tight_layout(rect=(0, .1, 1, 1))
         save_figure(fig, experiment, f"null_rate_by_pipeline_{test_slug(test)}.png")
 
-        # Tail calibration: one panel per prevalence stratum, one line per set
-        strata = list(dict.fromkeys(calibration.stratum))
+
+def plot_tail_calibration(experiment, calibration, methods):
+    """E20a figure, one file per test: the pooled tail calibration κ(t), one panel per prevalence stratum, one line per
+    feature set.
+
+    Args:
+        experiment: The Experiment.
+        calibration: Pooled kappa per method, test, stratum and threshold.
+        methods: Set names in display order.
+    """
+    strata = list(dict.fromkeys(calibration.stratum))
+    for test in dict.fromkeys(calibration.test):
         fig, axes = plt.subplots(1, len(strata), figsize=(5 * len(strata), 4), sharey=True)
         for ax, stratum in zip(axes, strata):
-            for method, color in zip(methods, colors):
+            for method in methods:
                 part = calibration[calibration.method.eq(method) & calibration.test.eq(test)
                                    & calibration.stratum.eq(stratum)].sort_values("threshold")
-                ax.plot(part.threshold, part.kappa, marker="o", color=color, label=method)
+                ax.plot(part.threshold, part.kappa, marker="o", color=METHOD_COLORS[method], label=method)
             ax.axhline(1, color="black", lw=.8, ls="--")
             ax.set_xscale("log")
             ax.set(title=f"Columns non-zero in {stratum} of samples", xlabel="Threshold t",
                    ylabel="κ(t) (observed / expected)")
             ax.grid(alpha=.2)
-        fig.legend(handles=handles[:len(methods)], loc="lower center", ncol=len(methods), frameon=False,
+        fig.legend(handles=method_handles(methods), loc="lower center", ncol=len(methods), frameon=False,
                    bbox_to_anchor=(.5, 0))
         fig.suptitle(f"{test}: tail calibration under the global null, p-values at or below t over the uniform "
                      "expectation, pooled over cohorts\n(1 = calibrated; above 1 = too many small p-values)",
@@ -1303,30 +1311,28 @@ def plot_global_null(experiment, rates, real, calibration, methods, alpha, cohor
         save_figure(fig, experiment, f"tail_calibration_{test_slug(test)}.png")
 
 
-def plot_false_rejection_tail(experiment, counts, methods, alpha):
-    """E20a figure, one file per test: survival curves of the false rejections per hypothesis under the global null,
-    P(V / m >= x) and P(V_raw / p >= x) on log-log axes over 0 < x <= 1, one curve per feature set, pooled over cohorts
-    (each cohort's shuffles weigh the same, since every cohort has the same number). A curve is flat at P(R >= 1) left of
-    its smallest value and drops to 0 after its largest. Columns panel, dashed: the same for independent columns (exact
-    null distribution of the BH count at each cohort's m, bh_null_count).
+def plot_false_rejection_tail(experiment, shares, methods, procedure=""):
+    """E20a and E20b figure, one file per test: survival curves of the false discoveries as a share of the hypotheses
+    under the global null, P(share >= x) on log-log axes over 0 < x <= 1, two panels per row, one curve per feature set
+    or grouping, pooled over cohorts (each cohort's shuffles weigh the same, since every cohort has the same number). A
+    curve is flat at P(R >= 1) left of its smallest value and drops to 0 after its largest.
 
     Args:
         experiment: The Experiment.
-        counts: One row per cohort, pipeline and shuffle of BH (R, V_raw, n_columns, n_raw).
+        shares: One row per cohort, method, test, panel and shuffle, with the share of false discoveries.
         methods: Set names in display order.
-        alpha: The BH level q.
+        procedure: Text shown after the test in the title (e.g. " + BH"), if all panels share one procedure.
     """
-    units = {"V / m": counts.R / counts.n_columns, "V_raw / p": counts.V_raw / counts.n_raw}
-    titles = {"V / m": "Columns", "V_raw / p": "Raw features inside the rejected columns"}
+    panels = list(dict.fromkeys(shares.panel))
     x_left = 1e-7
-    y_floor = .5 / (counts.dataset.nunique() * counts.shuffle.nunique())  # half the smallest probability shown
-    grid = np.logspace(np.log10(x_left), 0, 3000)
-    for test in dict.fromkeys(counts.test):
-        fig, axes = plt.subplots(1, len(units), figsize=(6.5 * len(units), 4.8))
-        for ax, (unit, share) in zip(axes, units.items()):
+    y_floor = .5 / (shares.dataset.nunique() * shares.shuffle.nunique())  # half the smallest probability shown
+    n_rows = -(-len(panels) // 2)
+    for test in dict.fromkeys(shares.test):
+        fig, axes = plt.subplots(n_rows, 2, figsize=(13, 4.2 * n_rows + .6), squeeze=False)
+        for ax, panel in zip(axes.ravel(), panels):
             for method in methods:
-                rows = counts.test.eq(test) & counts.method.eq(method)
-                values = share[rows].to_numpy()
+                values = shares.share[shares.test.eq(test) & shares.panel.eq(panel)
+                                      & shares.method.eq(method)].to_numpy()
                 if not len(values) or not np.any(values > 0):
                     continue
                 # P(share >= x) is left-continuous: on (u_(i-1), u_i] it equals its value at u_i
@@ -1335,37 +1341,143 @@ def plot_false_rejection_tail(experiment, counts, methods, alpha):
                 x = np.r_[x_left, positive, positive[-1]]
                 y = np.r_[survival[0], survival, y_floor]
                 ax.step(x, y, where="pre", color=METHOD_COLORS[method])
-                if unit != "V / m":
-                    continue
-                # Independent columns: P(R >= ceil(x m)) per cohort, averaged over cohorts
-                reference = np.zeros_like(grid)
-                sizes = counts.loc[rows].groupby("dataset").n_columns.first()
-                for m in sizes:
-                    k_max = min(m, 200)
-                    tail = np.cumsum(bh_null_count(m, alpha, k_max)[::-1])[::-1]
-                    needed = np.ceil(grid * m - 1e-9).astype(int)
-                    reference += np.where(needed <= k_max, tail[np.minimum(needed, k_max)], 0) / len(sizes)
-                shown = reference >= y_floor
-                ax.plot(grid[shown], reference[shown], color=METHOD_COLORS[method], ls="--", lw=1)
             ax.set_xscale("log")
             ax.set_yscale("log")
             ax.set_xlim(x_left, 1)
             ax.set_ylim(y_floor, .2)
-            ax.set(title=titles[unit], xlabel=f"x ({unit})", ylabel=f"P({unit} ≥ x)")
+            ax.set(title=panel, xlabel="x (false discoveries / hypotheses)", ylabel="P(false discoveries ≥ x)")
             ax.grid(alpha=.2, which="both")
         handles = [Line2D([], [], color=METHOD_COLORS[method], label=method) for method in methods]
-        handles.append(Line2D([], [], color="black", ls="--", lw=1, label="independent columns (exact)"))
         fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, bbox_to_anchor=(.5, 0))
-        fig.suptitle(f"{test} + BH: survival of the false rejections per hypothesis under the global null, "
-                     f"{counts.dataset.nunique()} cohorts × 999 label permutations\neach curve is P(R ≥ 1) left of "
-                     "its smallest value and drops to 0 after its largest; dashed (columns): the same set with "
-                     "independent columns", fontsize=11)
-        fig.tight_layout(rect=(0, .1, 1, 1))
+        fig.suptitle(f"{test}{procedure}: how large are the false discoveries under shuffled labels? "
+                     f"{shares.dataset.nunique()} cohorts × 999 shuffles\neach curve is P(any false discovery) left of "
+                     "its smallest value and drops to 0 after its largest", fontsize=11)
+        fig.tight_layout(rect=(0, .1 / n_rows, 1, 1))
         save_figure(fig, experiment, f"false_rejection_tail_{test_slug(test)}.png")
 
 
-def plot_qq(experiment, qq, methods):
-    """E20a figure, one file per test: QQ-plot of the null p-values against the uniform distribution, one panel per
+BURST_EDGES = (0, 1, 10, 100, 1000, np.inf)  # classes of the number of false discoveries in one shuffle
+BURST_LABELS = ("1", "2–10", "11–100", "101–1,000", "more than 1,000")
+BURST_SHADES = ("#c6dbef", "#9ecae1", "#4292c6", "#08519c", "#08264d")  # one hue, light to dark: a size, not a method
+
+
+def plot_burst_size(experiment, counts, methods):
+    """E20b figure, one file per test: how often and how large the false gene discoveries are under shuffled labels. One
+    panel per procedure, one stacked bar per grouping: its length is the share of shuffles with any false discovery
+    (pooled over cohorts) and its colours split it by their number, from few to many. The number on the bar is the mean
+    over these shuffles, drawn where it falls in the bar, which is sorted by the number of false discoveries.
+
+    Args:
+        experiment: The Experiment.
+        counts: One row per cohort, grouping, test, procedure and shuffle, gene level, with V.
+        methods: Grouping names in display order.
+    """
+    procedures = list(dict.fromkeys(counts.procedure))
+    for test in dict.fromkeys(counts.test):
+        fig, axes = plt.subplots(1, len(procedures), figsize=(13, 4.8), sharex=True, sharey=True)
+        for ax, procedure in zip(axes, procedures):
+            for position, method in enumerate(methods):
+                V = counts.V[counts.test.eq(test) & counts.procedure.eq(procedure) & counts.method.eq(method)]
+                shares = 100 * pd.cut(V[V > 0], BURST_EDGES).value_counts(sort=False).to_numpy() / len(V)
+                ax.barh(position, shares, left=np.r_[0, np.cumsum(shares)[:-1]], color=BURST_SHADES, height=.65,
+                        edgecolor="white", linewidth=.6)
+                mean = V[V > 0].mean()
+                ax.text(100 * np.sum((V > 0) & (V <= mean)) / len(V), position,
+                        f"{mean:,.1f}" if mean < 10 else f"{mean:,.0f}", ha="center", va="center", fontsize=9,
+                        bbox=dict(boxstyle="round,pad=.25", facecolor="white", edgecolor="black", linewidth=.8))
+            ax.axvline(10, color="black", lw=1, ls="--")
+            ax.set(yticks=range(len(methods)), yticklabels=methods, title=f"{procedure}, genes",
+                   xlabel="Shuffles with a false discovery, % (FDR)")
+            ax.grid(axis="x", alpha=.2)
+        axes[0].invert_yaxis()
+        axes[0].set_ylabel("Grouping")
+        handles = [plt.Rectangle((0, 0), 1, 1, color=shade, label=label)
+                   for shade, label in zip(BURST_SHADES, BURST_LABELS)]
+        handles.append(Line2D([], [], color="black", lw=1, ls="--", label="q = 10%"))
+        fig.legend(handles=handles, title="False discoveries in one shuffle (number on the bar: mean)",
+                   loc="lower center", ncol=len(handles), frameon=False, bbox_to_anchor=(.5, 0))
+        fig.suptitle(f"{test}: size of the false discoveries under shuffled labels, {counts.dataset.nunique()} cohorts")
+        fig.tight_layout(rect=(0, .13, 1, 1))
+        save_figure(fig, experiment, f"burst_size_{test_slug(test)}.png")
+
+
+def plot_false_discovery_density(experiment, counts, methods):
+    """E20b figure, one file per test: distribution of the number of false gene discoveries in one shuffle, TreeBH,
+    given at least one, pooled over cohorts, one row per grouping. The x-axis is logarithmic and every bin doubles the
+    number (1, 2-3, 4-7, ...), so all bins have the same width. The heights of a row add up to 1.
+    Rows are ordered by the mean, smallest on top. Dotted lines: the 50%, 90% and 95% quantiles. Both given at
+    least one.
+    Next to the name: the share of shuffles with a false discovery (the FDR, as every discovery is false).
+
+    Args:
+        experiment: The Experiment.
+        counts: One row per cohort, grouping, test and shuffle, TreeBH at the gene level, with V.
+        methods: Grouping names.
+    """
+    edges = 2 ** np.arange(int(np.log2(counts.V.max())) + 2)
+    for test in dict.fromkeys(counts.test):
+        fig, axes = plt.subplots(len(methods), 1, figsize=(8.5, 1.25 * len(methods) + 1.2), sharex=True, sharey=True)
+        means = counts[counts.test.eq(test) & counts.V.gt(0)].groupby("method").V.mean()
+        for ax, method in zip(axes, means[methods].sort_values().index):
+            V = counts.V[counts.test.eq(test) & counts.method.eq(method)]
+            ax.stairs(np.histogram(V, edges)[0] / np.sum(V > 0), edges, fill=True, color=METHOD_COLORS[method])
+            # Quantiles as lines; their values and the mean are listed to the right of the row
+            values = [f"mean: {means[method]:,.0f}"]
+            for level, value in V[V > 0].quantile([.5, .9, .95]).items():
+                ax.axvline(value, color="black", lw=1.2, ls=":", clip_on=False)
+                ax.text(value, 1.02, f"{level:.0%}", transform=ax.get_xaxis_transform(), fontsize=7.5,
+                        ha="right" if level == .9 else "center")  # the 90% and 95% lines can be close
+                values.append(f"{level:.0%}: {value:,.0f}")
+            ax.text(1.02, .5, "\n".join(values), transform=ax.transAxes, va="center", fontsize=8.5)
+            ax.set(xscale="log", xlim=(1, edges[-1]))
+            ax.set_ylabel(f"{wrap(method)}\n({100 * np.mean(V > 0):.1f}%)", rotation=0, ha="right", va="center")
+            ax.grid(alpha=.25)
+            ax.spines[["top", "right"]].set_visible(False)
+        axes[-1].xaxis.set_major_formatter("{x:,.0f}")
+        axes[-1].set_xlabel("False discoveries in one shuffle")
+        fig.supylabel("Probability, given at least one false discovery", fontsize=10)
+        fig.suptitle(f"{test}, TreeBH: false discoveries under shuffled labels, {counts.dataset.nunique()} cohorts\n"
+                     "(%): shuffles with a false discovery (FDR)", fontsize=11)
+        fig.tight_layout()
+        save_figure(fig, experiment, f"false_discovery_density_{test_slug(test)}.png")
+
+
+def plot_guaranteed(experiment, real, methods):
+    """E20b figure, one file per test: the discoveries on the real labels that are guaranteed to be true (90%
+    confidence), one panel per procedure (row) and level (column), cohort point-ranges per grouping.
+
+    Args:
+        experiment: The Experiment.
+        real: One row per cohort, grouping, test, procedure and level, with guaranteed.
+        methods: Grouping names in display order.
+    """
+    procedures, levels = list(dict.fromkeys(real.procedure)), list(dict.fromkeys(real.level))
+    colors = [METHOD_COLORS[method] for method in methods]
+    for test in dict.fromkeys(real.test):
+        rng = np.random.default_rng(0)  # jitter of the cohort dots
+        fig, axes = plt.subplots(len(procedures), len(levels), figsize=(13, 3.6 * len(procedures) + .8), sharex=True,
+                                 sharey="col", squeeze=False)
+        for (row, procedure), (column, level) in product(enumerate(procedures), enumerate(levels)):
+            ax = axes[row, column]
+            part = real[real.test.eq(test) & real.procedure.eq(procedure) & real.level.eq(level)]
+            cohort_ranges(ax, [part.guaranteed[part.method.eq(method)].to_numpy() for method in methods],
+                          range(len(methods)), colors, .18, rng)
+            ax.set_yscale("symlog", linthresh=1)
+            ax.set_ylim(bottom=-.1)
+            ax.set(title=f"{procedure}, {level}", ylabel=f"Guaranteed {level}", xticks=range(len(methods)))
+            ax.set_xticklabels([wrap(method) for method in methods], fontsize=8)
+            ax.grid(axis="y", alpha=.2)
+        for ax in axes[-1]:
+            ax.set_xlabel("Grouping")
+        fig.suptitle(f"{test}: discoveries on the real labels that are guaranteed to be true (90% confidence), "
+                     f"{real.dataset.nunique()} cohorts\nsmall dots: cohorts; large dot and bar: median and quartiles; "
+                     "only groupings with equal cluster sizes (average linkage, random) compare directly", fontsize=11)
+        fig.tight_layout()
+        save_figure(fig, experiment, f"guaranteed_{test_slug(test)}.png")
+
+
+def plot_qq(experiment, qq, methods, tested="columns of each feature set"):
+    """E20a and E20b figure, one file per test: QQ-plot of the null p-values against the uniform distribution, one panel per
     cohort, one line per feature set, on -log10 axes. Each point pairs a threshold t (observed quantile) with the
     share of null p-values at or below it (the uniform quantile with that probability); uniform p-values lie on the
     diagonal, too many small p-values lie above it.
@@ -1374,6 +1486,7 @@ def plot_qq(experiment, qq, methods):
         experiment: The Experiment.
         qq: One row per cohort, set, test and threshold (edge, at_or_below, total), pooled over shuffles.
         methods: Set names in display order.
+        tested: What the p-values test, for the title.
     """
     datasets = list(dict.fromkeys(qq.dataset))
     n_columns = 5
@@ -1399,9 +1512,9 @@ def plot_qq(experiment, qq, methods):
             ax.set_ylabel("Observed -log10 p")
         handles = [Line2D([], [], color=METHOD_COLORS[method], label=method) for method in methods]
         fig.legend(handles=handles, loc="lower center", ncol=len(methods), frameon=False, bbox_to_anchor=(.5, 0))
-        fig.suptitle(f"{test}: QQ-plot of the null p-values against the uniform distribution, all columns of each "
-                     "feature set pooled over 999 label permutations\nabove the dashed diagonal: more small "
-                     "p-values than uniform (anti-conservative); below: conservative", fontsize=11)
+        fig.suptitle(f"{test}: QQ-plot of the null p-values against the uniform distribution, all {tested} pooled over "
+                     "999 label permutations\nabove the dashed diagonal: more small p-values than uniform "
+                     "(anti-conservative); below: conservative", fontsize=11)
         fig.tight_layout(rect=(0, .04, 1, 1))
         save_figure(fig, experiment, f"qq_{test_slug(test)}.png")
 

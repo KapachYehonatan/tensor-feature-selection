@@ -4,6 +4,7 @@ Every correction maps evidence for the tested features to a boolean discovery
 mask. n_hypotheses is the family size; hypotheses that were not tested (e.g.
 filtered out before testing) count as null evidence (p = 1, e = 0).
 """
+from numba import njit
 import numpy as np
 from scipy import stats
 
@@ -130,33 +131,76 @@ def jer_bound(p_set, m, lam):
     return int(min(size, np.min(size - below + k - 1)))
 
 
-def hierarchical_bh(p, parent, alpha=.10):
-    """Hierarchical FDR (Yekutieli 2008): BH within each family of siblings, top down; a node's children are tested
-    only if it is rejected. The roots form the first family.
+# Grouped testing (E20b): every gene has one p-value and a grouping puts each gene in one cluster. The three functions
+# below visit the genes once, in increasing order of p, so seen[g] is the rank of the current gene in its cluster.
+
+@njit(cache=True)
+def simes(p, order, groups, sizes):
+    """Simes p-value of every cluster, min_r s p_(r) / r over the cluster's s sorted gene p-values.
 
     Args:
-        p: P-value of every node of the forest.
-        parent: Parent node of every node, -1 for a root.
-        alpha: BH level within each family.
+        p: P-value per gene.
+        order: Genes in increasing order of p.
+        groups: Cluster (0..m-1) per gene.
+        sizes: Genes per cluster.
 
     Returns:
-        Boolean mask of the rejected nodes (at every level).
+        P-value per cluster.
     """
-    p, parent = np.asarray(p, dtype=float), np.asarray(parent)
-    # Children of each node are a contiguous block of the nodes ordered by parent
-    order = np.argsort(parent, kind="stable")
-    sorted_parent = parent[order]
-    rejected = np.zeros(len(p), dtype=bool)
-    families = [order[:np.searchsorted(sorted_parent, -1, side="right")]]
-    while families:
-        family = families.pop()
-        hits = family[bh(p[family], alpha=alpha)]
-        rejected[hits] = True
-        for node in hits:
-            low, high = np.searchsorted(sorted_parent, [node, node + 1])
-            if high > low:
-                families.append(order[low:high])
-    return rejected
+    seen, combined = np.zeros(len(sizes), np.int64), np.ones(len(sizes))
+    for gene in order:
+        group = groups[gene]
+        seen[group] += 1
+        combined[group] = min(combined[group], sizes[group] * p[gene] / seen[group])
+    return combined
+
+
+@njit(cache=True)
+def tree_bh(p, order, groups, sizes, selected, level):
+    """Second level of TreeBH (Bogomolov et al. 2021): BH inside every selected cluster. The first level is BH at q
+    over the Simes p-values of the m clusters; with R of them selected, level is q R / m.
+
+    Args:
+        p, order, groups, sizes: As in simes.
+        selected: Boolean mask of the clusters selected at the first level.
+        level: BH level inside each selected cluster.
+
+    Returns:
+        Number of genes kept per cluster: its r smallest p-values, for the largest r with p_(r) <= level r / s.
+    """
+    seen, kept = np.zeros(len(sizes), np.int64), np.zeros(len(sizes), np.int64)
+    for gene in order:
+        group = groups[gene]
+        seen[group] += 1
+        if selected[group] and p[gene] <= level * seen[group] / sizes[group]:
+            kept[group] = seen[group]
+    return kept
+
+
+@njit(cache=True)
+def guaranteed_genes(p, order, groups, n_groups, n_genes, lam):
+    """All-Resolutions Inference (Rosenblatt et al. 2018) with the permutation-calibrated Simes template: a lower bound
+    on the associated genes of every cluster, all bounds valid at once with probability 1 - α.
+
+    It equals s - jer_bound(cluster) = max_r (r - ceil(d p_(r) / λ) + 1), at least 0, with the ceiling at least 1.
+
+    Args:
+        p, order, groups: As in simes; genes with p > λ s / d cannot change the bound and may be left out.
+        n_groups: Number of clusters.
+        n_genes: Number of genes d in the family.
+        lam: Calibrated λ of the gene p-values.
+
+    Returns:
+        Guaranteed number of associated genes per cluster.
+    """
+    seen, guaranteed = np.zeros(n_groups, np.int64), np.zeros(n_groups, np.int64)
+    for gene in order:
+        group = groups[gene]
+        seen[group] += 1
+        # First template index k with p <= λ k / d (the tolerance absorbs rounding when p lies on the template)
+        k = max(1, int(np.ceil(n_genes * p[gene] / lam - 1e-9)))
+        guaranteed[group] = max(guaranteed[group], seen[group] - k + 1)
+    return guaranteed
 
 
 def ebh(log_e, n_hypotheses=None, alpha=.10):

@@ -53,6 +53,8 @@ FOLDERS = {
     "heldout_top_k_pilot": "2_selection/E19_heldout_top_k/pilot",
     "global_null": "3_test/E20a_global_null",
     "global_null_pilot": "3_test/E20a_global_null/pilot",
+    "grouped_testing": "3_test/E20b_grouped_testing",
+    "grouped_testing_pilot": "3_test/E20b_grouped_testing/pilot",
 }
 
 

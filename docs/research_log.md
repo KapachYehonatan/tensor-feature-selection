@@ -1978,7 +1978,100 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
 - E20a run 3 used the sample-order rule, so its exact Mann-Whitney results differ slightly from the current code on the
   tied columns (that rule is also a valid permutation test). Run 4 (user, 2026-12-15): all of E20a again with the new
   code; run 3's parts are kept in `tables/parts_run3`. Expected: the other three tests reproduce run 3 exactly.
-  Result: (pending)
+- Run 4 result: 60 min at 48 cores, peak 21.8 GB per process; exact Mann-Whitney up to 912 s per cohort (run 3: 688 s),
+  the tie tables included. 251 checks, 0 mismatches.
+  - Asymptotic MW, pooled t and two-part: every row of every part file equals run 3.
+  - Exact MW, permutations: R changes in 10 of 209,790 pipeline × permutation rows, and never between 0 and ≥ 1.
+    Every verdict (FDR, JER, tail rule), the how-often × how-large medians and the claim test are unchanged (one
+    adjusted p moves in the fourth decimal).
+  - Exact MW, real labels: 12 of 210 discovery counts change by 1–4 (e.g. NielsenHB Identity + BH 204,315 → 204,316).
+- Conclusion: the tie rule does not change any E20a result; run 3's numbers in the E20a entry stand.
+
+## 2026-12-15 Is "how often × how large" only a smaller m?  [exploratory]
+- Scope (user): from now on only the exact Mann-Whitney ("Mann-Whitney") and the two-part test.
+- At a fixed p-value cut-off t the mean false share is t for every set (E20a: mean / t = 0.97–1.00 at t = 10⁻³), so the
+  argument would be empty there. With BH, V / m = (BH cut-off) / q, so the sets differ only through the cut-off.
+- *Derived here*, checked by simulation (200,000 draws, 400 blocks): for independent blocks of identical null columns,
+  with $\pi_g$ the share of the columns in block $g$, BH gives a mean false share of $q (1 - q)^{-2} \sum_g \pi_g^2$.
+  Merging each block into one column gives $q (1 - q)^{-2} / G$. The ratio is $1 + \mathrm{CV}^2$ of the block sizes;
+  P(R ≥ 1) = q in both. Equal blocks: m drops and nothing changes. BH on copies is BH with votes = block size.
+- Quick look (Mann-Whitney + BH, 15 cohorts, 999 permutations, SAL partition; `outputs/3_test/looks/2026-12-15_votes/`;
+  reproduces E20a exactly). Median ratios to Identity, raw features:
+
+  | Arm | m | How often | How large | Mean | Cohorts with a lower mean |
+  |---|---|---|---|---|---|
+  | Identity, random subset (m of SAL) | 141k | 1.21 | 0.84 | 1.02 | 2 |
+  | Identity p-values, one vote per cluster | 654k | 1.72 | 0.12 | 0.20 | 15 |
+  | One random member per cluster | 141k | 1.79 | 0.10 | 0.16 | 15 |
+  | SAL (cluster means) | 141k | 1.93 | 0.14 | 0.23 | 13 |
+  | SAL, votes = cluster size | 141k | 2.03 | 2.82 | 5.31 | 0 |
+
+- Reading: a smaller m does nothing; one vote per cluster gives the whole reduction, even with Identity's columns and
+  p-values; averaging adds nothing here (QinJ and WallenZD are above Identity only with cluster means).
+- Wrong prediction: SAL with votes = size was expected to equal Identity; it is 5× larger. Cluster members are
+  correlated, not identical, so the formula gives the mechanism, not the magnitude. SAL is still about 18× above
+  independent clusters: the dependence between clusters remains.
+- Verdict: keep (framing "one vote per cluster"). Not looked at: the two-part test, Bernoulli-join, any signal.
+
+## 2026-12-15 E20a without hierarchical BH  [engineering]
+- Change (user): hierarchical BH (H-FDR) is removed from the code, the tables and the figures; grouped testing replaces it
+  (E20b). `--plot-only` skips its saved rows; every other row of the E20a tables is unchanged (checked on 6 tables). The
+  H-FDR results above stay as a record; the code is in git (b8ceb76).
+- Figures (user): the survival curves no longer show the independent-columns reference.
+
+## 2026-12-15 E20b: Grouped testing with shared gene p-values  [experiment]
+- Question: with the same gene p-values, does each grouping keep its error level under shuffled labels, and does our
+  clustering do better than no grouping and than random grouping?
+- Spec (approved 2026-12-15; `experiments/grouped_testing.py`; definitions in `docs/stages/3_test.md`, "Grouped testing
+  (E20b)"):
+  - Groupings: Identity (baseline), signed average linkage r = 0.7, signed Bernoulli-join - bacteria, Bacteria collapse, Gene
+    collapse, Random clusters (average-linkage sizes, members shuffled within each bacterium, seed 42).
+  - Tests: Mann-Whitney (exact), two-part (exact). Procedures at q = 0.10: TreeBH and ARI, each read in clusters and in
+    genes.
+  - Fixed: 15 `COHORTS`, all samples, the 999 shuffles of E20a plus the real labels, cached all-samples partitions.
+  - Primary: P(any false discovery). Secondary: share of false discoveries, burst size (relative to independent genes),
+    guaranteed discoveries on the real labels.
+  - Decision rules per test: D1 each grouping and procedure keeps its level (mean over cohorts ≤ 0.10 + 2 SE, at most 1 of
+    15 above 0.119); D2 fewer false genes than Identity (TreeBH); D3 average linkage has smaller bursts than Random clusters
+    (TreeBH clusters); D4 average linkage gathers more guaranteed genes than Random clusters (ARI, real labels). D2–D4:
+    paired sign-flip over cohorts, p < 0.05 (D2 Westfall–Young adjusted).
+  - Pilot: JoS_2022 and LiJ_2017, all shuffles; passes if Identity + TreeBH equals E20a's Identity + BH (every shuffle,
+    real labels, λ) and a false gene occurs exactly with a false cluster.
+- Ran: pilot passed; full run on 15 cohorts at 48 cores, at most 1,223 s and 12.6 GB per cohort. 120 checks, 0
+  mismatches. No deviations from the spec; only a QQ-plot title was changed after the run.
+- Result (`outputs/3_test/E20b_grouped_testing/`; SAL = signed average linkage, SBJ = signed Bernoulli-join):
+  - **D1, valid: passes** for all 6 groupings, both procedures and both tests. No cohort is above 0.119 (largest 0.103,
+    SBJ + TreeBH, two-part).
+  - **D2, fewer false genes than Identity (TreeBH): passes** for all 5 groupings and both tests (adjusted p ≤ 0.008),
+    Random clusters included, so D2 alone is no evidence for our clustering.
+  - **D3, smaller bursts than Random clusters (TreeBH clusters): passes**, 15 of 15 cohorts, p = 0.0001 for both tests.
+    Median ratio SAL / Random 0.12 (Mann-Whitney), 0.06 (two-part).
+  - **D4, more guaranteed genes than Random clusters (ARI, real labels): passes**, p = 0.0002. Mann-Whitney 14 of 15
+    cohorts, median ratio 1.35; two-part 13 of 15 (the other two have none in either), 1.26.
+
+    Mann-Whitney, medians over cohorts; the last two columns are medians of the per-cohort ratio to Identity:
+
+    | Grouping | Error rate, TreeBH | Burst, TreeBH clusters | Burst, TreeBH genes | False genes, TreeBH | Guaranteed genes, ARI |
+    |---|---|---|---|---|---|
+    | Identity | 0.035 | 946 | 946 | 1 | 1 |
+    | Gene collapse | 0.040 | 795 | 909 | 0.87 | 1.00 |
+    | Bacteria collapse | 0.030 | 1.1 | 506 | 0.42 | 4.55 |
+    | Random clusters | 0.045 | 279 | 422 | 0.50 | 2.00 |
+    | SAL | 0.070 | 28 | 49 | 0.11 | 2.67 |
+    | SBJ | 0.068 | 11 | 20 | 0.04 | 4.02 |
+
+  - Descriptive: with TreeBH genes, SAL has fewer false genes than Random clusters in 15 of 15 cohorts (median ratio
+    0.21; two-part 0.10). On the real labels TreeBH guarantees fewer genes than Identity with every grouping: SAL 0.75 of
+    Identity (lower in all 15 cohorts) and 0.96 of Random clusters (higher in only 2 of 15). With ARI genes SAL's bursts
+    are larger than those of Random clusters (231 against 110): gathering correlated genes also enlarges a false count.
+- Conclusion: every grouping keeps its error level under shuffled labels. Membership matters, not only cluster size:
+  correlation clusters have about 8 times smaller TreeBH bursts than random clusters of the same sizes, and gather about a
+  third more guaranteed genes with ARI. With TreeBH the price is about a quarter fewer guaranteed genes than plain BH.
+- Limitations: FDR is tested only with no associated gene; power is unknown (E20c). A guaranteed count is a lower bound, not
+  power, and rests on the JER assumption. One random grouping (seed 42), not many. Larger clusters raise the ARI count by
+  themselves, so only SAL against Random clusters is a fair comparison there; SBJ has no random control of its own
+  sizes. False discoveries still come in bursts after clustering (28, against 1 for independent clusters).
+- Decision: (pending, user)
 
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
