@@ -1,5 +1,4 @@
 """Figures drawn from saved experiment tables only (never fits a method)."""
-from itertools import product
 import textwrap
 
 import matplotlib
@@ -1347,6 +1346,8 @@ def plot_false_rejection_tail(experiment, shares, methods, procedure=""):
             ax.set_ylim(y_floor, .2)
             ax.set(title=panel, xlabel="x (false discoveries / hypotheses)", ylabel="P(false discoveries ≥ x)")
             ax.grid(alpha=.2, which="both")
+        for ax in axes.ravel()[len(panels):]:
+            ax.set_visible(False)
         handles = [Line2D([], [], color=METHOD_COLORS[method], label=method) for method in methods]
         fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, bbox_to_anchor=(.5, 0))
         fig.suptitle(f"{test}{procedure}: how large are the false discoveries under shuffled labels? "
@@ -1370,7 +1371,7 @@ def plot_burst_size(experiment, counts, methods):
     Args:
         experiment: The Experiment.
         counts: One row per cohort, grouping, test, procedure and shuffle, gene level, with V.
-        methods: Grouping names in display order.
+        methods: Grouping names in display order; a grouping without one of the procedures has no bar in its panel.
     """
     procedures = list(dict.fromkeys(counts.procedure))
     for test in dict.fromkeys(counts.test):
@@ -1378,6 +1379,8 @@ def plot_burst_size(experiment, counts, methods):
         for ax, procedure in zip(axes, procedures):
             for position, method in enumerate(methods):
                 V = counts.V[counts.test.eq(test) & counts.procedure.eq(procedure) & counts.method.eq(method)]
+                if not len(V):
+                    continue
                 shares = 100 * pd.cut(V[V > 0], BURST_EDGES).value_counts(sort=False).to_numpy() / len(V)
                 ax.barh(position, shares, left=np.r_[0, np.cumsum(shares)[:-1]], color=BURST_SHADES, height=.65,
                         edgecolor="white", linewidth=.6)
@@ -1401,8 +1404,8 @@ def plot_burst_size(experiment, counts, methods):
         save_figure(fig, experiment, f"burst_size_{test_slug(test)}.png")
 
 
-def plot_false_discovery_density(experiment, counts, methods):
-    """E20b figure, one file per test: distribution of the number of false gene discoveries in one shuffle, TreeBH,
+def plot_false_discovery_density(experiment, counts, methods, procedure="TreeBH", suffix=""):
+    """E20b figure, one file per test: distribution of the number of false gene discoveries in one shuffle,
     given at least one, pooled over cohorts, one row per grouping. The x-axis is logarithmic and every bin doubles the
     number (1, 2-3, 4-7, ...), so all bins have the same width. The heights of a row add up to 1.
     Rows are ordered by the mean, smallest on top. Dotted lines: the 50%, 90% and 95% quantiles. Both given at
@@ -1411,8 +1414,10 @@ def plot_false_discovery_density(experiment, counts, methods):
 
     Args:
         experiment: The Experiment.
-        counts: One row per cohort, grouping, test and shuffle, TreeBH at the gene level, with V.
+        counts: One row per cohort, grouping, test and shuffle, gene level of one procedure per grouping, with V.
         methods: Grouping names.
+        procedure: Name of the procedure, for the title.
+        suffix: Added to the file name.
     """
     edges = 2 ** np.arange(int(np.log2(counts.V.max())) + 2)
     for test in dict.fromkeys(counts.test):
@@ -1436,47 +1441,13 @@ def plot_false_discovery_density(experiment, counts, methods):
         axes[-1].xaxis.set_major_formatter("{x:,.0f}")
         axes[-1].set_xlabel("False discoveries in one shuffle")
         fig.supylabel("Probability, given at least one false discovery", fontsize=10)
-        fig.suptitle(f"{test}, TreeBH: false discoveries under shuffled labels, {counts.dataset.nunique()} cohorts\n"
+        fig.suptitle(f"{test}, {procedure}: false discoveries under shuffled labels, {counts.dataset.nunique()} cohorts\n"
                      "(%): shuffles with a false discovery (FDR)", fontsize=11)
         fig.tight_layout()
-        save_figure(fig, experiment, f"false_discovery_density_{test_slug(test)}.png")
+        save_figure(fig, experiment, f"false_discovery_density{suffix}_{test_slug(test)}.png")
 
 
-def plot_guaranteed(experiment, real, methods):
-    """E20b figure, one file per test: the discoveries on the real labels that are guaranteed to be true (90%
-    confidence), one panel per procedure (row) and level (column), cohort point-ranges per grouping.
-
-    Args:
-        experiment: The Experiment.
-        real: One row per cohort, grouping, test, procedure and level, with guaranteed.
-        methods: Grouping names in display order.
-    """
-    procedures, levels = list(dict.fromkeys(real.procedure)), list(dict.fromkeys(real.level))
-    colors = [METHOD_COLORS[method] for method in methods]
-    for test in dict.fromkeys(real.test):
-        rng = np.random.default_rng(0)  # jitter of the cohort dots
-        fig, axes = plt.subplots(len(procedures), len(levels), figsize=(13, 3.6 * len(procedures) + .8), sharex=True,
-                                 sharey="col", squeeze=False)
-        for (row, procedure), (column, level) in product(enumerate(procedures), enumerate(levels)):
-            ax = axes[row, column]
-            part = real[real.test.eq(test) & real.procedure.eq(procedure) & real.level.eq(level)]
-            cohort_ranges(ax, [part.guaranteed[part.method.eq(method)].to_numpy() for method in methods],
-                          range(len(methods)), colors, .18, rng)
-            ax.set_yscale("symlog", linthresh=1)
-            ax.set_ylim(bottom=-.1)
-            ax.set(title=f"{procedure}, {level}", ylabel=f"Guaranteed {level}", xticks=range(len(methods)))
-            ax.set_xticklabels([wrap(method) for method in methods], fontsize=8)
-            ax.grid(axis="y", alpha=.2)
-        for ax in axes[-1]:
-            ax.set_xlabel("Grouping")
-        fig.suptitle(f"{test}: discoveries on the real labels that are guaranteed to be true (90% confidence), "
-                     f"{real.dataset.nunique()} cohorts\nsmall dots: cohorts; large dot and bar: median and quartiles; "
-                     "only groupings with equal cluster sizes (average linkage, random) compare directly", fontsize=11)
-        fig.tight_layout()
-        save_figure(fig, experiment, f"guaranteed_{test_slug(test)}.png")
-
-
-def plot_qq(experiment, qq, methods, tested="columns of each feature set"):
+def plot_qq(experiment, qq, methods, tested="columns of each feature set", suffix=""):
     """E20a and E20b figure, one file per test: QQ-plot of the null p-values against the uniform distribution, one panel per
     cohort, one line per feature set, on -log10 axes. Each point pairs a threshold t (observed quantile) with the
     share of null p-values at or below it (the uniform quantile with that probability); uniform p-values lie on the
@@ -1487,6 +1458,7 @@ def plot_qq(experiment, qq, methods, tested="columns of each feature set"):
         qq: One row per cohort, set, test and threshold (edge, at_or_below, total), pooled over shuffles.
         methods: Set names in display order.
         tested: What the p-values test, for the title.
+        suffix: Added to the file name.
     """
     datasets = list(dict.fromkeys(qq.dataset))
     n_columns = 5
@@ -1516,7 +1488,7 @@ def plot_qq(experiment, qq, methods, tested="columns of each feature set"):
                      "999 label permutations\nabove the dashed diagonal: more small p-values than uniform "
                      "(anti-conservative); below: conservative", fontsize=11)
         fig.tight_layout(rect=(0, .04, 1, 1))
-        save_figure(fig, experiment, f"qq_{test_slug(test)}.png")
+        save_figure(fig, experiment, f"qq{suffix}_{test_slug(test)}.png")
 
 
 def plot_p_density(experiment, qq, methods):

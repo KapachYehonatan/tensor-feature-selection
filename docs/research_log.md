@@ -2089,6 +2089,65 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   quantile of SAL is 4,320 (Mann-Whitney) and 1,253 (two-part).
 - Decision: (pending, user)
 
+## 2026-12-16 JER and ARI removed  [engineering]
+- Change (user): the JER bound is too loose for our use, so it is removed from the code, tables and figures of E20a and E20b.
+  ARI is the same bound ($a_k = s_k - \bar V(C_k)$), so it goes too, with rule D4 and the guaranteed discoveries. No
+  real-label figure replaces them; the numbers of discoveries stay in `real_labels.csv`. The results above stay as a
+  record; the code is in git (e8d52d8).
+- Check: all 13 E20a tables are unchanged apart from the dropped columns (`real_data_jer.csv` is now `real_labels.csv`).
+
+## 2026-12-16 E20b extension: TreeBH 2-level, root → bacterium → cluster → gene  [experiment]
+- Question: what does a bacteria level change: the error level, the size of the false discoveries, and whether our clusters
+  still do better than random ones?
+- Spec (approved 2026-12-16; `experiments/grouped_testing.py`; definitions in `docs/stages/3_test.md`, "TreeBH 2-level"):
+  - Variants: SAL, SBJ and Random clusters, with both tests, reported in bacteria, clusters and genes. Identity, Bacteria
+    collapse and Gene collapse are baselines with TreeBH only (user).
+  - Fixed: as E20b (15 cohorts, all samples, the same 999 shuffles and the real labels, q = 0.10, cached partitions).
+  - Rules per test: T1 each variant keeps its level (mean over cohorts ≤ 0.10 + 2 SE, at most 1 of 15 above 0.119); T2 false
+    genes, 2-level against TreeBH for the same grouping, two-sided; T3 SAL has smaller bursts than Random clusters, both
+    2-level (clusters). T2 and T3: paired sign-flip over cohorts, p < 0.05 (T2 Westfall–Young adjusted).
+  - Pilot: JoS_2022 and LiJ_2017; passes if TreeBH equals the saved E20b run in every shuffle and on the real labels, and
+    the three levels are wrong in the same shuffles.
+- Ran: pilot passed; full run on 15 cohorts at 48 cores, at most 1,186 s and 12.8 GB per cohort. 90 checks, 0 mismatches; TreeBH
+  equals the first run in every shuffle, on the real labels and in the QQ counts. No deviations from the spec.
+- Result (`outputs/3_test/E20b_grouped_testing/`):
+  - **T1, valid: passes** for all 3 variants and both tests; no cohort above 0.119 (largest 0.107, SAL, two-part).
+  - **T2, false genes against TreeBH: no difference** for SAL and SBJ (adjusted p 0.08 with Mann-Whitney, ≥ 0.44 with
+    two-part; lower in 7–8 of 15 cohorts). Random clusters: lower with Mann-Whitney (p = 0.006), not with two-part (0.09).
+  - **T3, smaller bursts than Random clusters: passes**, 15 of 15 cohorts, p = 0.0001 for both tests. Median ratio
+    SAL / Random 0.09 (Mann-Whitney), 0.07 (two-part); with TreeBH 0.12 and 0.06.
+
+    Shuffles pooled over the 15 cohorts; mean and quantiles given at least one false discovery:
+
+    | Test | Grouping | Procedure | FDR | False genes: mean | 90% | 95% | 99% | False clusters: mean |
+    |---|---|---|---|---|---|---|---|---|
+    | Mann-Whitney | SAL | TreeBH | 6.7% | 224 | 22 | 166 | 4,320 | 72 |
+    | Mann-Whitney | SAL | 2-level | 5.6% | 107 | 63 | 473 | 2,710 | 8.3 |
+    | Mann-Whitney | SBJ | TreeBH | 7.0% | 245 | 14 | 109 | 6,658 | 122 |
+    | Mann-Whitney | SBJ | 2-level | 5.6% | 107 | 59 | 563 | 2,580 | 7.3 |
+    | Mann-Whitney | Random | TreeBH | 4.7% | 917 | 1,807 | 3,903 | 14,192 | 522 |
+    | Mann-Whitney | Random | 2-level | 4.0% | 472 | 1,794 | 2,719 | 4,635 | 70 |
+    | Two-part | SAL | TreeBH | 7.4% | 52 | 4 | 12 | 1,253 | 19 |
+    | Two-part | SAL | 2-level | 6.1% | 42 | 4 | 28 | 1,503 | 2.8 |
+    | Two-part | SBJ | TreeBH | 7.4% | 86 | 4 | 8 | 1,573 | 52 |
+    | Two-part | SBJ | 2-level | 6.1% | 44 | 5 | 31 | 1,461 | 2.1 |
+    | Two-part | Random | TreeBH | 6.2% | 292 | 144 | 1,189 | 5,075 | 173 |
+    | Two-part | Random | 2-level | 5.2% | 205 | 527 | 1,491 | 3,394 | 29 |
+
+  - Descriptive, per cohort: the mean share of false *clusters* is lower than with TreeBH in 15 of 15 cohorts for every
+    variant and test (median ratio 0.13–0.27). A false discovery is also less frequent in 10–13 of 15 cohorts.
+  - Descriptive: all variants have fewer false genes than Bacteria collapse in 15 of 15 cohorts (median ratio SAL 0.16
+    and 0.10, SBJ 0.17 and 0.15, Random 0.78 and 0.78; Mann-Whitney and two-part).
+  - Real labels (counts, truth unknown): SAL 2-level keeps a median 0.88 of TreeBH's genes and 0.72 of its clusters with
+    Mann-Whitney (two-part 0.88 and 0.82).
+- Conclusion: the bacteria level keeps the error level and cuts the number of false clusters about 4–8 times, but not the
+  number of false genes: fewer false clusters are selected, each with more genes. Our clusters still have about 10 times
+  smaller bursts than random ones, so the gain from the membership does not come from the bacteria.
+- Limitations: no associated gene, so FDR with signal and power are unknown (E20c). The comparison of false clusters was not a
+  pre-specified rule. The pooled mean of false genes halves with Mann-Whitney, but only because the few largest bursts
+  shrink (99% quantile); the 90% and 95% quantiles rise.
+- Decision: (pending, user)
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real

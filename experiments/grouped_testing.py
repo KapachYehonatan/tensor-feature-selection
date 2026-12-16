@@ -2,13 +2,12 @@
 
 Every gene is tested once (exact Mann-Whitney and exact two-part test). All methods share those p-values; a grouping
 only decides which genes form a cluster: Identity, the two collapses, signed average linkage r = 0.7, signed
-Bernoulli-join, and random clusters (average-linkage sizes, members shuffled within each bacterium). Two procedures at
-q = 0.10, each reported in clusters and in genes:
-- TreeBH: BH over the clusters' Simes p-values, then BH inside each selected cluster;
-- ARI: a guaranteed number of associated genes for every cluster, from the permutation-calibrated Simes template.
+Bernoulli-join, and random clusters (average-linkage sizes, members shuffled within each bacterium). At q = 0.10:
+- TreeBH, for every grouping: BH over the clusters' Simes p-values, then BH inside each selected cluster;
+- TreeBH 2-level, for the three groupings with clusters inside bacteria: bacteria, clusters and genes, BH at each step.
 
-With shuffled labels every discovery is false: error rate P(V >= 1), share of false discoveries, burst size. On the real
-labels: the discoveries guaranteed by the JER bound.
+With shuffled labels every discovery is false: error rate P(V >= 1), share of false discoveries, burst size. The
+discoveries on the real labels are only counted. The first run also held ARI and the JER bound (dropped on 2026-12-16).
 
 Spec: docs/research_log.md, E20b; definitions: docs/stages/3_test.md, "Grouped testing (E20b)".
 """
@@ -31,19 +30,19 @@ from experiments.nested_pipelines import METHODS
 from experiments.nested_prediction import CORES
 from experiments.runner import fit_clusters
 from methods.clustering import FeatureContext
-from methods.correction import guaranteed_genes, jer_bound, jer_calibrate, simes, simes_lambda, step_up, tree_bh
+from methods.correction import simes, step_up, tree_bh, tree_bh_2_level
 from methods.preprocessing import prevalence_filter
 from methods.statistical_tests import mann_whitney_exact, two_part_exact
 from reporting.plots import (plot_burst_size, plot_false_discovery_density, plot_false_rejection_tail, plot_global_null,
-                             plot_guaranteed, plot_qq)
+                             plot_qq)
 
 TESTS = {"Mann-Whitney": mann_whitney_exact, "two-part": two_part_exact}  # in E20a: "<name> exact"
 LINKAGE, RANDOM = "Signed average ρ² r = 0.7", "Random clusters"
 GROUPINGS = [*METHODS, RANDOM]
-LEVELS = ("clusters", "genes")
-# Mean number of false discoveries given at least one, for independent genes: BH, and ARI (simulated, both levels)
-BURST_REFERENCE = {"TreeBH": 1 / (1 - ALPHA) ** 2, "ARI": 1.05}
-LAMBDA_CAP = .5  # ARI keeps the gene p-values that can matter for λ up to this (E20a: at most 0.35)
+TWO_LEVEL = (LINKAGE, "Signed Bernoulli-join - bacteria", RANDOM)  # clusters nested in bacteria; the others: baselines
+PROCEDURES = {"TreeBH": ("clusters", "genes"), "TreeBH 2-level": ("clusters", "genes", "bacteria")}  # with its levels
+VARIANTS = [(name, "TreeBH") for name in GROUPINGS] + [(name, "TreeBH 2-level") for name in TWO_LEVEL]
+BURST_REFERENCE = 1 / (1 - ALPHA) ** 2  # mean number of false discoveries of BH given at least one, independent genes
 KEYS = ["dataset", "method", "test", "procedure", "level"]
 EXPERIMENT = replace(global_null.EXPERIMENT, name="grouped_testing")
 
@@ -68,7 +67,7 @@ def shuffle_within(labels, blocks, seed=SEED):
 
 
 def cohort_task(dataset, experiment):
-    """Both procedures for every grouping and test on every label row of one cohort.
+    """Every grouping, procedure and test on every label row of one cohort.
 
     Args:
         dataset: Dataset name.
@@ -76,8 +75,8 @@ def cohort_task(dataset, experiment):
 
     Returns:
         counts (one row per grouping, test, procedure, level and shuffle: V false discoveries among n_units), qq (per
-        grouping and test: null cluster p-values at or below each QQ edge), real (per grouping, test, procedure and
-        level: the discoveries on the real labels, their JER bound and the guaranteed ones).
+        grouping, test and procedure: null p-values at or below each QQ edge, of the clusters for TreeBH and of the
+        bacteria for TreeBH 2-level), real (per grouping, test, procedure and level: the discoveries on the real labels).
     """
     start = time.time()
     data = load(dataset)
@@ -86,7 +85,7 @@ def cohort_task(dataset, experiment):
     context = FeatureContext(axes=data.feature_axes[kept])
     X = data.X[:, kept].tocsr()
     n_genes = X.shape[1]
-    # The real labels are the last row: they join the λ calibration bank and are left out of every null summary
+    # The real labels are the last row, left out of every null summary
     Y = label_permutations(data.y, dataset + "/full_data", N_SHUFFLES, SEED)
     Y = np.vstack([Y, np.asarray(data.y, dtype=Y.dtype)[None, :]])
     n_rows = N_SHUFFLES + 1
@@ -99,71 +98,57 @@ def cohort_task(dataset, experiment):
     for name in GROUPINGS:
         groups = np.unique(labels[name], return_inverse=True)[1]
         groupings[name] = groups, np.bincount(groups)
-    largest = max(sizes.max() for _, sizes in groupings.values())
-    small_p = LAMBDA_CAP * largest / n_genes  # a larger gene p-value cannot change any guaranteed number
+    # Bacteria 0..B-1: the bacterium of each cluster, clusters per bacterium
+    bacteria = np.unique(context.axes[:, 0], return_inverse=True)[1]
+    parents = {}
+    for name in TWO_LEVEL:
+        groups, sizes = groupings[name]
+        parent = np.empty(len(sizes), dtype=int)
+        parent[groups] = bacteria
+        assert np.array_equal(parent[groups], bacteria), f"{name}: a cluster spans several bacteria"
+        parents[name] = parent, np.bincount(parent)
 
     counts, qq, real = [], [], []
     for test_name, prepare in TESTS.items():
         test_start = time.time()
         test = prepare(X, workers=experiment.workers)
-        V = {(name, procedure, level): np.zeros(n_rows, dtype=int)
-             for name in GROUPINGS for procedure in BURST_REFERENCE for level in LEVELS}
-        gene_lambda, cluster_lambda = np.empty(n_rows), {name: np.empty(n_rows) for name in GROUPINGS}
-        below = {name: np.zeros(len(QQ_EDGES), dtype=np.int64) for name in GROUPINGS}
-        small = []  # per label row: the genes with a small p-value, sorted by it, and these p-values
-        found = {}  # real labels: p-values of the selected clusters and of the kept genes, per grouping
+        V = {(*variant, level): np.zeros(n_rows, dtype=int) for variant in VARIANTS for level in PROCEDURES[variant[1]]}
+        below = {variant: np.zeros(len(QQ_EDGES), dtype=np.int64) for variant in VARIANTS}
         for first in range(0, n_rows, BATCH):
             for row, p in enumerate(test(Y[first:first + BATCH]), start=first):
                 order = np.argsort(p)
-                gene_lambda[row] = simes_lambda(p)
-                n_small = np.searchsorted(p[order], small_p, side="right")
-                small.append((order[:n_small].astype(np.int32), p[order[:n_small]]))
                 for name, (groups, sizes) in groupings.items():
+                    # TreeBH
                     P = simes(p, order, groups, sizes)
-                    cluster_lambda[name][row] = simes_lambda(P)
                     hits = step_up(P, ALPHA)
                     selected = np.zeros(len(sizes), dtype=bool)
                     selected[hits] = True
-                    level = ALPHA * len(hits) / len(sizes)
-                    genes_kept = tree_bh(p, order, groups, sizes, selected, level)
+                    level = np.full(len(sizes), ALPHA * len(hits) / len(sizes))
                     V[name, "TreeBH", "clusters"][row] = len(hits)
-                    V[name, "TreeBH", "genes"][row] = genes_kept.sum()
+                    V[name, "TreeBH", "genes"][row] = tree_bh(p, order, groups, sizes, selected, level).sum()
                     if row < N_SHUFFLES:
-                        below[name] += p_value_cdf(P, QQ_EDGES)
-                    else:
-                        in_list = selected[groups] & (p <= level * genes_kept[groups] / sizes[groups])
-                        assert in_list.sum() == genes_kept.sum()
-                        found[name] = P[hits], p[in_list]
+                        below[name, "TreeBH"] += p_value_cdf(P, QQ_EDGES)
+                    # TreeBH 2-level
+                    if name in TWO_LEVEL:
+                        Q, n_bacteria, n_clusters, n_kept = tree_bh_2_level(p, order, groups, sizes, P, *parents[name],
+                                                                            ALPHA)
+                        V[name, "TreeBH 2-level", "bacteria"][row] = n_bacteria
+                        V[name, "TreeBH 2-level", "clusters"][row] = n_clusters
+                        V[name, "TreeBH 2-level", "genes"][row] = n_kept
+                        if row < N_SHUFFLES:
+                            below[name, "TreeBH 2-level"] += p_value_cdf(Q, QQ_EDGES)
 
-        # ARI: λ for each half of the shuffles from the other half, and for the real labels from all rows
-        half = N_SHUFFLES // 2
-        lam = np.empty(n_rows)
-        lam[:half] = jer_calibrate(gene_lambda[half:N_SHUFFLES], ALPHA)
-        lam[half:N_SHUFFLES] = jer_calibrate(gene_lambda[:half], ALPHA)
-        lam[-1] = jer_calibrate(gene_lambda, ALPHA)
-        assert lam.max() <= LAMBDA_CAP, f"λ = {lam.max():.3f} needs larger gene p-values than were kept"
-        for row, (genes, p) in enumerate(small):
-            for name, (groups, sizes) in groupings.items():
-                guaranteed = guaranteed_genes(p, np.arange(len(p)), groups[genes], len(sizes), n_genes, lam[row])
-                V[name, "ARI", "clusters"][row] = np.count_nonzero(guaranteed)
-                V[name, "ARI", "genes"][row] = guaranteed.sum()
-
-        for name, (groups, sizes) in groupings.items():
-            units = dict(clusters=len(sizes), genes=n_genes)
-            lambdas = dict(clusters=jer_calibrate(cluster_lambda[name], ALPHA), genes=lam[-1])
-            for procedure in BURST_REFERENCE:
-                for index, level in enumerate(LEVELS):
-                    key = dict(dataset=dataset, method=name, test=test_name, procedure=procedure, level=level,
-                               n_units=units[level])
-                    values = V[name, procedure, level]
-                    counts.append(pd.DataFrame(dict(**key, shuffle=np.arange(N_SHUFFLES), V=values[:N_SHUFFLES])))
-                    # TreeBH: discoveries minus their JER bound; every ARI discovery is already guaranteed
-                    bound = (jer_bound(found[name][index], units[level], lambdas[level]) if procedure == "TreeBH"
-                             else 0)
-                    real.append(dict(**key, jer_lambda=lambdas[level] if procedure == "TreeBH" else lam[-1],
-                                     discoveries=values[-1], jer_bound=bound, guaranteed=values[-1] - bound))
-            qq.append(pd.DataFrame(dict(dataset=dataset, method=name, test=test_name, edge=QQ_EDGES,
-                                        at_or_below=below[name], total=N_SHUFFLES * len(sizes))))
+        for name, procedure in VARIANTS:
+            units = dict(bacteria=bacteria.max() + 1, clusters=len(groupings[name][1]), genes=n_genes)
+            variant = dict(dataset=dataset, method=name, test=test_name, procedure=procedure)
+            for level in PROCEDURES[procedure]:
+                values = V[name, procedure, level]
+                key = dict(**variant, level=level, n_units=units[level])
+                counts.append(pd.DataFrame(dict(**key, shuffle=np.arange(N_SHUFFLES), V=values[:N_SHUFFLES])))
+                real.append(dict(**key, discoveries=values[-1]))
+            tested = units["clusters" if procedure == "TreeBH" else "bacteria"]
+            qq.append(pd.DataFrame(dict(**variant, edge=QQ_EDGES, at_or_below=below[name, procedure],
+                                        total=N_SHUFFLES * tested)))
         print(f"{dataset} {test_name}: {time.time() - test_start:.0f} s", flush=True)
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
     print(f"{dataset}: {time.time() - start:.0f} s, peak {peak:.1f} GB", flush=True)
@@ -185,50 +170,52 @@ def summarise(counts):
         V = part.V.to_numpy()
         rows.append(dict(zip(KEYS, key), n_units=part.n_units.iloc[0], rate=np.mean(V > 0),
                          mean_share=V.mean() / part.n_units.iloc[0],
-                         burst_size=burst_size(V, BURST_REFERENCE[key[3]]), max_V=V.max()))
+                         burst_size=burst_size(V, BURST_REFERENCE), max_V=V.max()))
     return pd.DataFrame(rows)
 
 
-def paired_tests(summary, real):
-    """The pre-specified comparisons over the cohorts, per test (paired sign-flip tests, Westfall-Young adjusted where
-    several groupings share one rule).
+def paired_tests(summary):
+    """The pre-specified comparisons over the cohorts, per test (two-sided paired sign-flip tests, Westfall-Young
+    adjusted where several groupings share one rule).
 
-    D2: false genes of TreeBH, each grouping against Identity (passes if lower). D3: log10 burst size of TreeBH in
-    clusters, average linkage against random clusters (lower). D4: log10(1 + guaranteed genes of ARI) on the real
-    labels, average linkage against random clusters (higher).
+    D2: false genes of TreeBH, each grouping against Identity. D3: log10 burst size of TreeBH in clusters, average
+    linkage against random clusters. T2: false genes, TreeBH 2-level against TreeBH for the same grouping. T3: as D3,
+    for TreeBH 2-level. D2, D3 and T3 pass if the result is "lower".
 
     Args:
         summary: Output of summarise.
-        real: One row per cohort and method on the real labels.
 
     Returns:
         DataFrame, one row per rule, test and comparison.
     """
     others = [name for name in GROUPINGS if name != "Identity"]
-    tree, ari = summary[summary.procedure.eq("TreeBH")], real[real.procedure.eq("ARI") & real.level.eq("genes")]
-    rules = [("D2, fewer false genes", tree[tree.level.eq("genes")].assign(value=lambda t: t.mean_share), others,
-              "Identity", -1),
-             ("D3, smaller bursts", tree[tree.level.eq("clusters")].assign(value=lambda t: np.log10(t.burst_size)),
-              [LINKAGE], RANDOM, -1),
-             ("D4, signal gathered", ari.assign(value=np.log10(1 + ari.guaranteed)), [LINKAGE], RANDOM, 1)]
     rows = []
-    for (rule, table, methods, baseline, sign), test in ((rule, test) for rule in rules for test in TESTS):
-        wide = table[table.test.eq(test)].pivot(index="dataset", columns="method", values="value")
-        # A cohort without any false discovery has no burst size
-        differences = wide[methods].sub(wide[baseline], axis=0).dropna()
-        raw_p, adjusted = westfall_young(differences.to_numpy())
-        for method, p, p_adjusted in zip(methods, raw_p, adjusted):
-            difference = differences[method]
-            rows.append(dict(rule=rule, test=test, method=method, baseline=baseline, n_cohorts=len(difference),
-                             mean_difference=difference.mean(), median_difference=difference.median(),
-                             cohorts_in_favour=int(np.sum(sign * difference > 0)), raw_p=p, adjusted_p=p_adjusted,
-                             passes=bool(p_adjusted < .05 and sign * difference.mean() > 0)))
-    return pd.DataFrame(rows)
+    for test in TESTS:
+        wide = lambda procedure, level, value: summary[
+            summary.test.eq(test) & summary.procedure.eq(procedure) & summary.level.eq(level)
+            ].pivot(index="dataset", columns="method", values=value)
+        share, share_2_level = [wide(procedure, "genes", "mean_share") for procedure in PROCEDURES]
+        burst, burst_2_level = [np.log10(wide(procedure, "clusters", "burst_size")) for procedure in PROCEDURES]
+        rules = [("D2, false genes", "Identity", share[others].sub(share["Identity"], axis=0)),
+                 ("D3, burst size", RANDOM, burst[[LINKAGE]].sub(burst[RANDOM], axis=0)),
+                 ("T2, false genes, 2-level", "TreeBH", share_2_level[list(TWO_LEVEL)] - share[list(TWO_LEVEL)]),
+                 ("T3, burst size, 2-level", RANDOM, burst_2_level[[LINKAGE]].sub(burst_2_level[RANDOM], axis=0))]
+        for rule, baseline, differences in rules:
+            differences = differences.dropna()  # a cohort without any false discovery has no burst size
+            raw_p, adjusted = westfall_young(differences.to_numpy())
+            for method, p, p_adjusted in zip(differences, raw_p, adjusted):
+                difference = differences[method]
+                result = "no difference" if p_adjusted >= .05 else "lower" if difference.mean() < 0 else "higher"
+                rows.append(dict(rule=rule, test=test, method=method, baseline=baseline, n_cohorts=len(difference),
+                                 mean_difference=difference.mean(), median_difference=difference.median(),
+                                 cohorts_lower=int(np.sum(difference < 0)), raw_p=p, adjusted_p=p_adjusted,
+                                 result=result))
+    return pd.DataFrame(rows).sort_values("rule", kind="stable")
 
 
 def checks(counts, real):
-    """Reproduction of E20a (Identity with BH: every shuffle, the real labels and λ), and the identity that a false
-    gene occurs exactly in the shuffles with a false cluster.
+    """Reproduction of E20a (Identity with BH: every shuffle and the real labels), and the identity that all levels of
+    a procedure have a false discovery in exactly the same shuffles.
 
     Args:
         counts: One row per method and shuffle.
@@ -241,20 +228,17 @@ def checks(counts, real):
     old_counts, old_real = [
         table[table.method.eq("Identity") & table.correction.eq("BH") & table.test.str.endswith(" exact")]
         .assign(test=lambda t: t.test.str.removesuffix(" exact"))
-        for table in (pd.read_csv(tables / "null_counts.csv.gz"), pd.read_csv(tables / "real_data_jer.csv"))]
+        for table in (pd.read_csv(tables / "null_counts.csv.gz"), pd.read_csv(tables / "real_labels.csv"))]
     identity_counts, identity_real = [table[table.method.eq("Identity") & table.procedure.eq("TreeBH")]
                                       for table in (counts, real)]
     shuffles = identity_counts.merge(old_counts[[*keys, "shuffle", "R"]], on=[*keys, "shuffle"], how="left")
-    labels = identity_real.merge(old_real[[*keys, "R", "jer_bound", "jer_lambda"]], on=keys, how="left",
-                                 suffixes=("", "_old"))
-    any_false = (counts.assign(any=counts.V > 0)
-                 .pivot(index=[*keys, "method", "procedure", "shuffle"], columns="level", values="any").reset_index())
+    labels = identity_real.merge(old_real[[*keys, "R"]], on=keys, how="left")
+    levels = (counts.assign(any=counts.V > 0).groupby([*keys, "method", "procedure", "shuffle"], sort=False)["any"]
+              .agg(["min", "max"]).reset_index())
     mismatches = {
         "Identity + TreeBH equals E20a's BH, shuffles": shuffles.assign(bad=shuffles.V != shuffles.R),
-        "Identity + TreeBH equals E20a's BH, real labels": labels.assign(
-            bad=(labels.discoveries != labels.R) | (labels.jer_bound != labels.jer_bound_old)),
-        "λ equals E20a's": labels.assign(bad=~np.isclose(labels.jer_lambda, labels.jer_lambda_old, rtol=1e-9)),
-        "a false gene iff a false cluster": any_false.assign(bad=any_false.clusters != any_false.genes)}
+        "Identity + TreeBH equals E20a's BH, real labels": labels.assign(bad=labels.discoveries != labels.R),
+        "all levels are wrong in the same shuffles": levels.assign(bad=levels["min"] != levels["max"])}
     return pd.concat([table.groupby(keys, sort=False).bad.sum().rename("mismatches").reset_index().assign(check=check)
                       for check, table in mismatches.items()], ignore_index=True)
 
@@ -289,11 +273,10 @@ def main():
     done = [dataset for dataset in args.datasets if part_name(dataset, "real").exists()]
     counts, qq, real = [pd.concat([pd.read_csv(part_name(dataset, kind)) for dataset in done], ignore_index=True)
                         for kind in ("counts", "qq", "real")]
-    real["fdp_bound"] = (real.jer_bound / real.discoveries).where(real.procedure.eq("TreeBH"))
     summary, checked = summarise(counts), checks(counts, real)
-    # The error rate is the same at both levels (checked), so each procedure gets one verdict
+    # The error rate is the same at all levels (checked), so each procedure gets one verdict
     rates = summary[summary.level.eq("clusters")].rename(columns=dict(procedure="correction"))
-    verdicts, tested = verdict(rates, "rate"), paired_tests(summary, real)
+    verdicts, tested = verdict(rates), paired_tests(summary)
     for name, table in {"null_counts.csv.gz": counts, "qq.csv.gz": qq, "real_labels.csv": real, "summary.csv": summary,
                         "checks.csv": checked, "validity.csv": verdicts, "paired_tests.csv": tested}.items():
         table.to_csv(experiment.tables / name, index=False)
@@ -305,11 +288,16 @@ def main():
     plot_global_null(experiment, rates, GROUPINGS, ALPHA)
     plot_false_rejection_tail(experiment, counts.assign(panel=counts.procedure + ", " + counts.level,
                                                         share=counts.V / counts.n_units), GROUPINGS)
-    plot_qq(experiment, qq, GROUPINGS, "clusters (Simes p-values) of each grouping")
+    plot_qq(experiment, qq[qq.procedure.eq("TreeBH")], GROUPINGS, "clusters (Simes p-values) of each grouping")
+    plot_qq(experiment, qq[qq.procedure.eq("TreeBH 2-level")], TWO_LEVEL,
+            "bacteria (Simes over their clusters) of each grouping", "_2_level")
     genes = counts[counts.level.eq("genes")]
     plot_burst_size(experiment, genes, GROUPINGS)
     plot_false_discovery_density(experiment, genes[genes.procedure.eq("TreeBH")], GROUPINGS)
-    plot_guaranteed(experiment, real, GROUPINGS)
+    # The 2-level variants next to the baselines, which have TreeBH only
+    plot_false_discovery_density(
+        experiment, genes[genes.procedure.eq("TreeBH 2-level") | ~genes.method.isin(TWO_LEVEL)], GROUPINGS,
+        "TreeBH 2-level (baselines: TreeBH)", "_2_level")
 
 
 if __name__ == "__main__":

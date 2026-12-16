@@ -5,10 +5,9 @@ Bernoulli-join - bacteria; mean aggregation, partitions fitted on all samples) �
 the exact Mann-Whitney and two-part tests of the 2026-12-14 method proposal) × correction at q = 0.10 (BH and BY on
 all columns). With permuted labels every column is null, so a pipeline's FDR is P(R >= 1) over the 999 permutations.
 Secondary: the tail calibration of the p-values by column prevalence; the size of the false rejections per hypothesis
-(V / m in columns, V_raw / p in raw features); the JER bound (Blanchard, Neuvial & Roquain 2020, Simes template,
-calibrated on the permutation bank) on every discovery set; and the claim test (each feature set against Identity on
-V_raw / p). The runs also held hierarchical BH on four trees, dropped on 2026-12-15 (replaced by TreeBH, E20b); their
-rows in tables/parts are skipped.
+(V / m in columns, V_raw / p in raw features); and the claim test (each feature set against Identity on V_raw / p).
+The runs also held hierarchical BH on four trees (dropped on 2026-12-15, replaced by TreeBH, E20b) and the JER bound
+(dropped on 2026-12-16, too loose); their rows and columns in tables/parts are skipped.
 
 Spec: docs/research_log.md, E20a; definitions: docs/stages/3_test.md, "Global null (E20a)".
 """
@@ -34,7 +33,7 @@ from experiments.runner import fit_clusters
 from methods.clustering import FeatureContext, represent
 from methods.clustering.aggregation import mean
 from evaluation.selection import westfall_young
-from methods.correction import jer_bound, jer_calibrate, simes_lambda, step_up
+from methods.correction import step_up
 from methods.preprocessing import prevalence_filter
 from methods.statistical_tests import (EXACT_MAX_NONZERO, mann_whitney, mann_whitney_exact, pooled_t_test,
                                        two_part_exact)
@@ -79,10 +78,10 @@ def cohort_task(dataset, experiment):
         experiment: The Experiment (prevalence settings, threads).
 
     Returns:
-        counts (one row per pipeline and shuffle: R, V_raw, the JER bound; n_columns is m, the family size),
+        counts (one row per pipeline and shuffle: R, V_raw; n_columns is m, the family size),
         calibration (one row per set, test, calibration cell and threshold: p-values at or below the threshold, summed
         over shuffles, and the number of columns), qq (per set and test: p-values at or below each QQ edge, over all
-        shuffles), real (per pipeline: the discovery set on the real labels and its JER bound), tails (one row per set,
+        shuffles), real (per pipeline: the discoveries on the real labels), tails (one row per set,
         test, cell, threshold and shuffle: the number of p-values at or below the threshold).
     """
     start = time.time()
@@ -92,8 +91,7 @@ def cohort_task(dataset, experiment):
     context = FeatureContext(axes=data.feature_axes[kept])
     X = data.X[:, kept].tocsr()
     Y = label_permutations(data.y, dataset + "/full_data", N_SHUFFLES, SEED)
-    # The real labels as one more row (last): they join the JER calibration bank (Hemerik & Goeman 2018) and give the
-    # real discovery sets; they are left out of every null summary
+    # The real labels as one more row (last), left out of every null summary
     Y = np.vstack([Y, np.asarray(data.y, dtype=Y.dtype)[None, :]])
     n_rows = N_SHUFFLES + 1
 
@@ -118,43 +116,30 @@ def cohort_task(dataset, experiment):
         keys = [(name, correction) for name in sets for correction in FLAT]
         R = {key: np.empty(n_rows, dtype=int) for key in keys}
         raw = {key: np.empty(n_rows, dtype=int) for key in keys}
-        found = {key: [None] * n_rows for key in keys}  # p-values of each discovery set, for the JER bound
-        statistics = {name: np.empty(n_rows) for name in sets}
         tail = {name: np.zeros((N_SHUFFLES, len(THRESHOLDS), cells), dtype=np.int64) for name in sets}
         below = {name: np.zeros(len(QQ_EDGES), dtype=np.int64) for name in sets}
         for first in range(0, n_rows, BATCH):
             P = {name: test(Y[first:first + BATCH]) for name, test in tests.items()}
             for name, p in P.items():
-                # Corrections, the JER statistic, and the tail counts per prevalence stratum
+                # Corrections, and the tail counts per prevalence stratum
                 for row, p_row in enumerate(p):
                     shuffle = first + row
-                    statistics[name][shuffle] = simes_lambda(p_row)
                     for correction, method in FLAT.items():
                         rejected = step_up(p_row, ALPHA, method)
                         R[name, correction][shuffle] = len(rejected)
                         raw[name, correction][shuffle] = sizes[name][rejected].sum()
-                        found[name, correction][shuffle] = p_row[rejected]
                 null = p[:max(0, N_SHUFFLES - first)]  # the permuted rows of this batch
                 below[name] += p_value_cdf(null, QQ_EDGES)
                 # Per permutation: null p-values at or below each threshold, per calibration cell
                 for index, threshold in enumerate(THRESHOLDS):
                     tail[name][first:first + len(null), index] = np.rint((null <= threshold) @ membership[name])
 
-        # JER: calibrate λ on the bank (999 permutations and the real labels), then bound each discovery set
         for name, correction in keys:
-            m = sets[name][0].shape[1]
-            lam = jer_calibrate(statistics[name], ALPHA)
-            bound = [jer_bound(p_found, m, lam) for p_found in found[name, correction]]
-            counts.append(pd.DataFrame(dict(dataset=dataset, method=name, test=test_name, correction=correction,
-                                            n_columns=m, n_raw=n_raw, jer_lambda=lam,
-                                            shuffle=np.arange(N_SHUFFLES), R=R[name, correction][:N_SHUFFLES],
-                                            V_raw=raw[name, correction][:N_SHUFFLES], jer_bound=bound[:N_SHUFFLES])))
-            # The real discovery set: R, its JER bound V̄, the FDP bound V̄ / R and the certified discoveries R - V̄
-            R_real, bound_real = R[name, correction][-1], bound[-1]
-            real.append(dict(dataset=dataset, method=name, test=test_name, correction=correction, n_columns=m,
-                             n_raw=n_raw, jer_lambda=lam, R=R_real, V_raw=raw[name, correction][-1],
-                             jer_bound=bound_real, jer_fdp_bound=bound_real / R_real if R_real else np.nan,
-                             certified=R_real - bound_real))
+            key = dict(dataset=dataset, method=name, test=test_name, correction=correction,
+                       n_columns=sets[name][0].shape[1], n_raw=n_raw)
+            counts.append(pd.DataFrame(dict(**key, shuffle=np.arange(N_SHUFFLES), R=R[name, correction][:N_SHUFFLES],
+                                            V_raw=raw[name, correction][:N_SHUFFLES])))
+            real.append(dict(**key, R=R[name, correction][-1], V_raw=raw[name, correction][-1]))
         calibration += [dict(dataset=dataset, method=name, test=test_name, stratum=STRATA[cell % len(STRATA)],
                              nonzero_samples=REGIONS[cell // len(STRATA)], threshold=threshold,
                              hits=tail[name][:, index, cell].sum(), n_columns=int(np.sum(strata[name] == cell)),
@@ -212,11 +197,10 @@ def null_rates(counts):
 
 
 def false_rejections(counts):
-    """Per cohort and pipeline: the size of the false rejections per hypothesis and the JER bound's behaviour.
+    """Per cohort and pipeline: the size of the false rejections per hypothesis.
 
     Under the global null V = R. V / m counts columns; V_raw / p counts the raw features inside them,
-    over the cohort's raw features, the same denominator for every set. The JER bound fails when it claims a true
-    discovery (V̄ < R); its FDP bound V̄ / R should be 1.
+    over the cohort's raw features, the same denominator for every set.
 
     Args:
         counts: One row per pipeline and shuffle.
@@ -225,13 +209,11 @@ def false_rejections(counts):
         DataFrame, one row per cohort and pipeline.
     """
     table = counts.assign(share=counts.R / counts.n_columns, raw_share=counts.V_raw / counts.n_raw,
-                          clump=counts.R >= CLUMP, jer_fails=counts.jer_bound < counts.R,
-                          jer_fdp=(counts.jer_bound / counts.R).where(counts.R > 0))
+                          clump=counts.R >= CLUMP)
     return (table.groupby(["dataset", "method", "test", "correction"])
             .agg(mean_V_over_m=("share", "mean"), mean_V_raw_over_p=("raw_share", "mean"),
-                 p_clump=("clump", "mean"), jer_failure=("jer_fails", "mean"),
-                 mean_jer_fdp_given_any=("jer_fdp", "mean"), jer_lambda=("jer_lambda", "first"))
-            .reset_index().assign(jer_lambda_over_alpha=lambda table: table.jer_lambda / ALPHA))
+                 p_clump=("clump", "mean"))
+            .reset_index())
 
 
 def how_often_how_large(counts):
@@ -283,40 +265,22 @@ def claim_test(rejections):
     return pd.DataFrame(rows)
 
 
-def verdict(rates, column):
-    """The decision rule on one per-cohort rate: mean over cohorts at most q + 2 SE, and at most one cohort above
-    0.119.
+def verdict(rates):
+    """The decision rule on the error rate: mean over cohorts at most q + 2 SE, and at most one cohort above 0.119.
 
     Args:
-        rates: One row per cohort and pipeline.
-        column: The rate (share of shuffles with a discovery, or the JER bound's failure rate).
+        rates: One row per cohort and pipeline, with rate, the share of shuffles with a discovery.
 
     Returns:
         DataFrame, one row per pipeline: mean, SE, cohorts above 0.119, maximum, verdict.
     """
-    table = (rates.groupby(["method", "test", "correction"])[column]
+    table = (rates.groupby(["method", "test", "correction"]).rate
              .agg(mean="mean", sd="std", n_cohorts="size", cohorts_above=lambda rate: int(np.sum(rate > COHORT_LIMIT)),
                   max="max")
              .reset_index())
     table["se"] = table.sd / np.sqrt(table.n_cohorts)
     holds = (table["mean"] <= ALPHA + 2 * table.se) & (table.cohorts_above <= 1)
     return table.assign(verdict=np.where(holds, "holds", "fails")).drop(columns="sd")
-
-
-def validity(rates, rejections):
-    """The decision rule per pipeline for its FDR, P(R >= 1), and for the JER bound's failure rate.
-
-    Args:
-        rates: Output of null_rates.
-        rejections: Output of false_rejections.
-
-    Returns:
-        DataFrame, one row per pipeline.
-    """
-    keys = ["method", "test", "correction"]
-    fdr = verdict(rates, "rate").rename(columns=lambda name: name if name in keys + ["n_cohorts"] else f"fdr_{name}")
-    jer = verdict(rejections, "jer_failure").drop(columns="n_cohorts")
-    return fdr.merge(jer.rename(columns=lambda name: name if name in keys else f"jer_{name}"), on=keys)
 
 
 def checks(counts):
@@ -434,8 +398,11 @@ def main():
     qq = pd.concat([pd.read_csv(part_name(dataset, "qq")) for dataset in done], ignore_index=True)
     qq.to_csv(experiment.tables / "qq.csv.gz", index=False)
     real = pd.concat([pd.read_csv(part_name(dataset, "real")) for dataset in done], ignore_index=True)
-    counts, real = [table[table.correction.isin(FLAT)] for table in (counts, real)]  # skip the saved H-FDR rows
-    real.to_csv(experiment.tables / "real_data_jer.csv", index=False)
+    # Skip the saved H-FDR rows and JER columns
+    dropped = ["jer_lambda", "jer_bound", "jer_fdp_bound", "certified"]
+    counts, real = [table[table.correction.isin(FLAT)].drop(columns=dropped, errors="ignore")
+                    for table in (counts, real)]
+    real.to_csv(experiment.tables / "real_labels.csv", index=False)
     counts.to_csv(experiment.tables / "null_counts.csv.gz", index=False)
     rates, (per_cohort, pooled) = null_rates(counts), tail_calibration(calibration)
     rates.to_csv(experiment.tables / "null_rates.csv", index=False)
@@ -447,7 +414,7 @@ def main():
     tail_verdicts = tail_validity(dispersion)
     tail_verdicts.to_csv(experiment.tables / "tail_validity.csv", index=False)
     rejections = false_rejections(counts)
-    verdicts, checked, claims = validity(rates, rejections), checks(counts), claim_test(rejections)
+    verdicts, checked, claims = verdict(rates), checks(counts), claim_test(rejections)
     verdicts.to_csv(experiment.tables / "validity.csv", index=False)
     checked.to_csv(experiment.tables / "checks.csv", index=False)
     rejections.to_csv(experiment.tables / "false_rejections.csv", index=False)

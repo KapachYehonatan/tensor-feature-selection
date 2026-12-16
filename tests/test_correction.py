@@ -1,5 +1,5 @@
-"""Stage 4: BH, BY and e-BH discovery sets, with untested hypotheses in the family; grouped testing (Simes, TreeBH,
-ARI) and burst size; held-out replication."""
+"""Stage 4: BH, BY and e-BH discovery sets, with untested hypotheses in the family; grouped testing (Simes, TreeBH
+with one and two grouping levels) and burst size; held-out replication."""
 import unittest
 
 import numpy as np
@@ -8,8 +8,7 @@ from scipy import sparse, stats
 from evaluation.correction import (bh_null_count, burst_size, held_out_p_values, p_value_cdf, replication_fold,
                                    replication_rate)
 from experiments.grouped_testing import shuffle_within
-from methods.correction import (bh, by, ebh, guaranteed_genes, jer_bound, jer_calibrate, simes, simes_lambda, step_up,
-                                tree_bh)
+from methods.correction import bh, by, ebh, simes, step_up, tree_bh, tree_bh_2_level
 
 
 class CorrectionTests(unittest.TestCase):
@@ -57,45 +56,14 @@ class CorrectionTests(unittest.TestCase):
                     np.testing.assert_array_equal(np.sort(hits), np.flatnonzero(mask))
                     self.assertTrue(np.all(np.diff(p[hits]) >= 0))
 
-    def test_simes_lambda_and_calibration_match_brute_force(self):
-        rng = np.random.default_rng(33)
-        for _ in range(200):
-            p = rng.uniform(size=rng.integers(1, 40)) ** rng.uniform(1, 4)
-            brute = min(len(p) * p_k / k for k, p_k in enumerate(np.sort(p), start=1))
-            self.assertAlmostEqual(simes_lambda(p, cap=1.), min(1., brute))
-            self.assertAlmostEqual(simes_lambda(p, cap=.3), min(.3, brute))
-        # Calibration: the largest bank value with at most floor(alpha B) values at or below it
-        bank = np.array([.5, .02, .3, .02, .9, .04, .7, .6, .8, .1])
-        self.assertEqual(jer_calibrate(bank, .2), .02)  # two values at or below .02
-        self.assertEqual(jer_calibrate(bank, .3), .04)
-        self.assertEqual(jer_calibrate(bank, .1), 0.)  # .02 is shared by two permutations
-
-    def test_jer_bound_matches_brute_force_and_holds_under_independence(self):
-        rng = np.random.default_rng(34)
-        for _ in range(200):
-            p, lam = rng.uniform(size=rng.integers(0, 15)) ** 3, rng.uniform(0, .5)
-            m = len(p) + 20
-            brute = min([len(p)] + [np.sum(p > lam * k / m) + k - 1 for k in range(1, m + 1)])
-            self.assertEqual(jer_bound(p, m, lam), brute)
-        # Independent uniform nulls: calibrate on one bank, then the bound on the BH set must fail (claim a true
-        # discovery) in at most about alpha of fresh draws; with alpha = 0.1 and 2000 draws, SE 0.007
-        m, alpha = 200, .1
-        lam = jer_calibrate([simes_lambda(row) for row in rng.uniform(size=(2000, m))], alpha)
-        failures = []
-        for row in rng.uniform(size=(2000, m)):
-            hits = step_up(row, .5)  # a liberal set, so that most draws have discoveries
-            failures.append(jer_bound(row[hits], m, lam) < len(hits))
-        self.assertLess(np.mean(failures), alpha + .025)
-        self.assertAlmostEqual(lam, alpha, delta=.03)  # Simes: λ_b is uniform under independence
-
     def test_grouped_procedures_match_brute_force(self):
         rng = np.random.default_rng(32)
         for _ in range(500):
             # Clusters of random sizes (many singletons) and p-values with ties and small values
             groups = np.unique(rng.integers(0, 12, rng.integers(1, 40)), return_inverse=True)[1]
-            sizes, d = np.bincount(groups), len(groups)
-            p = np.round(rng.uniform(size=d) ** rng.integers(1, 6), 3)
-            order, lam, q = np.argsort(p), rng.uniform(.05, .6), .2
+            sizes = np.bincount(groups)
+            p = np.round(rng.uniform(size=len(groups)) ** rng.integers(1, 6), 3)
+            order, q = np.argsort(p), .2
             members = [p[groups == group] for group in range(len(sizes))]
 
             # Simes: min over the sorted members of s p_(r) / r
@@ -105,28 +73,62 @@ class CorrectionTests(unittest.TestCase):
             # TreeBH: BH inside each selected cluster, and every selected cluster keeps a gene
             selected = bh(P, alpha=q)
             level = q * selected.sum() / len(sizes)
-            kept = tree_bh(p, order, groups, sizes, selected, level)
+            kept = tree_bh(p, order, groups, sizes, selected, np.full(len(sizes), level))
             expected = [bh(part, alpha=level).sum() if keep else 0 for part, keep in zip(members, selected)]
             np.testing.assert_array_equal(kept, expected)
             np.testing.assert_array_equal(kept > 0, selected)
-            # ARI: cluster size minus the JER bound; at least 1 exactly when the Simes p-value is at most λ s / d
-            guaranteed = guaranteed_genes(p, order, groups, len(sizes), d, lam)
-            np.testing.assert_array_equal(guaranteed, [len(part) - jer_bound(part, d, lam) for part in members])
-            np.testing.assert_array_equal(guaranteed > 0, P <= lam * sizes / d)
 
     def test_tree_bh_on_single_genes_is_bh(self):
         p = np.random.default_rng(37).uniform(size=200) ** 3
         groups, sizes, order = np.arange(200), np.ones(200, dtype=int), np.argsort(p)
         np.testing.assert_array_equal(simes(p, order, groups, sizes), p)
         selected = bh(p, alpha=.1)
-        np.testing.assert_array_equal(tree_bh(p, order, groups, sizes, selected, .1 * selected.mean()), selected)
+        level = np.full(200, .1 * selected.mean())
+        np.testing.assert_array_equal(tree_bh(p, order, groups, sizes, selected, level), selected)
 
-    def test_guaranteed_genes_on_the_template(self):
-        # Every p-value exactly on the template, p_(r) = λ r / d: each gene alone is worth 1, not rounded down to 0
-        d, lam = 999, .1234
-        p = lam * np.arange(1, d + 1) / d
-        self.assertEqual(guaranteed_genes(p, np.arange(d), np.zeros(d, dtype=int), 1, d, lam)[0], 1)
-        self.assertEqual(jer_bound(p, d, lam), d - 1)
+    def test_tree_bh_2_level_matches_brute_force(self):
+        rng, q, n_found = np.random.default_rng(40), .2, 0
+        simes_p = lambda values: min(len(values) * value / rank for rank, value in enumerate(np.sort(values), 1))
+        for _ in range(500):
+            # Genes in clusters, clusters in bacteria
+            groups = np.unique(rng.integers(0, 15, rng.integers(1, 60)), return_inverse=True)[1]
+            sizes = np.bincount(groups)
+            parents = np.unique(rng.integers(0, 5, len(sizes)), return_inverse=True)[1]
+            n_children = np.bincount(parents)
+            p = rng.uniform(size=len(groups)) ** rng.integers(1, 6)
+            order = np.argsort(p)
+            P = simes(p, order, groups, sizes)
+            result = tree_bh_2_level(p, order, groups, sizes, P, parents, n_children, q)
+
+            # Top down with plain BH masks
+            Q = np.array([simes_p(P[parents == bacterium]) for bacterium in range(len(n_children))])
+            bacteria, n_clusters, n_genes = bh(Q, alpha=q), 0, 0
+            for bacterium in np.flatnonzero(bacteria):
+                clusters = np.flatnonzero(parents == bacterium)
+                level = q * bacteria.mean()
+                kept = bh(P[clusters], alpha=level)
+                n_clusters += kept.sum()
+                for cluster in clusters[kept]:
+                    n_genes += bh(p[groups == cluster], alpha=level * kept.mean()).sum()
+            np.testing.assert_allclose(result[0], Q)
+            self.assertEqual(result[1:], (bacteria.sum(), n_clusters, n_genes))
+            self.assertIn(sum(count > 0 for count in result[1:]), (0, 3))  # all levels are empty, or none
+            n_found += n_genes > 0
+        self.assertTrue(100 < n_found < 500)  # both cases occur
+
+    def test_tree_bh_2_level_on_single_gene_clusters_is_tree_bh_on_bacteria(self):
+        rng = np.random.default_rng(41)
+        for _ in range(100):
+            p = rng.uniform(size=80) ** 3
+            bacteria = np.unique(rng.integers(0, 8, 80), return_inverse=True)[1]
+            order, sizes = np.argsort(p), np.bincount(bacteria)
+            Q, n_bacteria, n_clusters, n_genes = tree_bh_2_level(p, order, np.arange(80), np.ones(80, dtype=int), p,
+                                                                 bacteria, sizes, .1)
+            P = simes(p, order, bacteria, sizes)
+            selected = bh(P, alpha=.1)
+            kept = tree_bh(p, order, bacteria, sizes, selected, np.full(len(sizes), .1 * selected.mean()))
+            np.testing.assert_allclose(Q, P)
+            self.assertEqual((n_bacteria, n_clusters, n_genes), (selected.sum(), kept.sum(), kept.sum()))
 
     def test_burst_size(self):
         self.assertEqual(burst_size([0, 3, 0, 1, 0], 2.), 1.)  # mean of 3 and 1, over 2

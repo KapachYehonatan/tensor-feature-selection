@@ -68,12 +68,10 @@
   inside them; $p$: raw features after the prevalence filter.
 - $L_c$: the mean of $V^{\mathrm{raw}}_b / p$ over the permutations of cohort $c$ with $R_b \ge 1$ (how large false
   rejections are when they happen); the mean false-rejection share is $\hat P_c \, L_c$ (E20a).
-- JER bound (Blanchard, Neuvial & Roquain 2020): template $t_k(\lambda) = \lambda k / m$, permutation statistic
-  $\lambda_b$, calibrated $\lambda$, bound $\bar V(S)$ on the false discoveries in a set $S$
-  (`docs/stages/3_test.md`, E20a).
 - Grouped testing (`docs/stages/3_test.md`, E20b): $s_k$, the number of genes in cluster $C_k$ (in this section only, not
-  the effect statistic of stage 2); $P_k$, its Simes p-value; $R$, the clusters TreeBH selects; $r_k$, the genes it keeps in
-  $C_k$; $a_k$, the number of associated genes ARI guarantees in $C_k$; $B_0$, the mean number of false discoveries given
+  the effect statistic of stage 2); $P_k$, its Simes p-value; $R$, the number of clusters (TreeBH) or bacteria (TreeBH
+  2-level) selected at the top; $r_k$, the genes kept in $C_k$; $h = 1, \dots, M$, the bacteria; $m_h$, the clusters of
+  bacterium $h$; $Q_h$, its Simes p-value over its clusters; $R_h$, its selected clusters; $B_0$, the mean number of false discoveries given
   at least one, for independent genes (the unit of the burst size).
 - Exact tests (`docs/stages/3_test.md`): $\nu_k$, the number of non-zero samples of $z_k$ (`s` in code);
   $\nu_{\max} = 200$, the largest $\nu_k$ with an exact p-value; $J_k$, the cases among the non-zero samples;

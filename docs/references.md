@@ -522,10 +522,14 @@ the entry says checked.
 ## Procedures for E20b: TreeBH, ARI and alternatives (search 2026-12-15)
 Question: which procedures test groups of genes from shared gene p-values, and does BH hold for two-sided tests?
 Finding: TreeBH (FDR, selects clusters and then genes) and ARI (a guaranteed count for every cluster) answer different
-questions, and both are kept; BH can exceed its level for correlated two-sided tests, but only slightly.
+questions; ARI was run in E20b and removed on 2026-12-16 (bound too loose for our use); BH can exceed its level for correlated two-sided tests, but only slightly.
 - **Bogomolov et al. (2021)**, TreeBH (entry above, "Testing groups of features"). Their version for arbitrary dependence
   "is not required for many types of dependencies encountered in applications"; their microbiome example uses the same q
-  at every level (q = 0.05, 177 samples, 496 OTUs). Text checked (arXiv 1705.07529).
+  at every level (q = 0.05, 177 samples, 496 OTUs). Text checked (arXiv 1705.07529). For more than two levels (checked
+  2026-12-16): a parent's p-value is Simes over the p-values of its *direct children*, "working up from the bottom level of
+  the tree"; BH in a family runs at q times the selected shares of the families of its ancestors (eq. 5). Theorem 3: with
+  Simes and the same q at every level, the selective FDR is at most q at every level if the p-values of the finest level
+  are PRDS.
 - **Rosenblatt, Finos, Weeda, Solari & Goeman (2018)**, all-resolutions inference, *NeuroImage* (pubmed 30056198): a lower
   bound on the number of active voxels in every brain cluster at once, so clusters can be chosen after seeing the data.
   Abstract checked.

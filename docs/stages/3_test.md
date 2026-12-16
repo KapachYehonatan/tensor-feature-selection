@@ -129,37 +129,8 @@ a near-vertical cliff: it is not uniform and has no diagonal like a QQ-plot. The
 effect of discrete p-values and positive dependence. The law (`evaluation/correction.py: bh_null_count`) gives the
 reference of the burst size in E20b; it is no longer drawn (2026-12-15).
 
-**JER bound** (Blanchard, Neuvial & Roquain 2020; *known*). The Simes template $t_k(\lambda) = \lambda k / m$,
-$k = 1, \dots, m$, is calibrated by permutation. On permutation $b$ the template breaks (some $k$ with at least $k$
-p-values at or below $t_k$) iff $\lambda \ge \lambda_b$, with
-
-$$
-\lambda_b = \min_k \frac{m \, p^{(b)}_{(k)}}{k}
-$$
-
-and $\lambda$ is the largest value with at most $\lfloor \alpha B \rfloor$ of the $\lambda_b$ at or below it
-($\alpha = 0.10$; the evaluated permutation is part of the bank, as on real data). Then, with probability at least
-$1 - \alpha$, for every set $S$ of hypotheses at once,
-
-$$
-\bar V(S) = \min_k \left( \#\{ i \in S : p_i > t_k(\lambda) \} + k - 1 \right)
-$$
-
-bounds the false discoveries in $S$, and $\bar V(S) / \lvert S \rvert$ bounds its FDP. It is applied to every pipeline's
-discovery set $D$. Under independence $\lambda_b$ is uniform (Simes), so
-$\lambda \approx \alpha$. Both positive dependence and conservative (discrete) p-values raise $\lambda$, and
-anti-conservative p-values lower it, so $\lambda / \alpha$ is not a pure dependence index.
-Under the global null the bound fails iff $\bar V(D) < R$, i.e. it claims a true discovery. *Derived here:* a failure
-needs the template to break, $\lambda_D \le \lambda$ with $\lambda_D \ge \lambda_b$ the same statistic over $D$ only,
-so with the evaluated permutation in the bank the failure rate is at most $\lfloor \alpha B \rfloor / B \le \alpha$
-by construction. In E20a the check therefore verifies the code; whether the bound is tight is a question for E20c.
-
-**JER on the real labels.** As in the paper's use, the bound is applied once to each pipeline's discovery set on
-the real labels, with $\lambda$ calibrated on the bank of the 999 permutations plus the real labels (Hemerik & Goeman
-2018: the observed labelling belongs to the bank). Reported per cohort × pipeline (`real_data_jer.csv`): $R$,
-$\bar V(D)$, the FDP bound $\bar V(D)/R$ and the certified discoveries $R - \bar V(D)$. Descriptive: the real truth is
-unknown, so these numbers are not checked here (E20c, planted signal, will check the bound). The null summaries
-($\hat P_c$, κ, the QQ-plot, false-rejection sizes) use the 999 permutations only.
+The JER bound (Blanchard, Neuvial & Roquain 2020) was also computed on every discovery set. It was too loose for our use
+and was removed on 2026-12-16 (research log).
 
 ## Exact permutation tests for sparse columns (method proposal, 2026-12-14)
 **Why.** The asymptotic Mann-Whitney p-values are too small in the far tail for sparse columns in unbalanced cohorts
@@ -275,34 +246,43 @@ $$
 r_k = \max \left\{ r : p_{(r)} \le \frac{q R}{m} \, \frac{r}{s_k} \right\}
 $$
 
-**ARI** (all-resolutions inference, Rosenblatt et al. 2018; permutation version Andreella et al. 2023). With $\lambda$
-calibrated as in "JER bound" above on the $d$ gene p-values, the guaranteed number of associated genes of $C_k$ is, with
-the ceiling taken as at least 1 and $a_k$ as at least 0,
-
-$$
-a_k = \max_{1 \le r \le s_k} \left( r - \left\lceil \frac{d \, p_{(r)}}{\lambda} \right\rceil + 1 \right)
-$$
-
-This is $s_k - \bar V(C_k)$ (*derived here*; 0 mismatches in 3,000 random cases, and in `tests/test_correction.py`).
-
-**Four methods:** each procedure is read at two levels.
-
-| Method | Discoveries | Claim | Guarantee (*known*) |
+| Level | Discoveries | Claim | Guarantee (*known*) |
 |---|---|---|---|
-| TreeBH, clusters | the $R$ selected clusters | some gene of the cluster is associated | FDR over clusters at most $q$, under PRDS |
-| TreeBH, genes | the $\sum_k r_k$ kept genes | this gene is associated | FDR over genes, averaged over the selected clusters, at most $q$, under PRDS |
-| ARI, clusters | the clusters with $a_k \ge 1$ | some gene of the cluster is associated | with probability 0.90 no claim is wrong |
-| ARI, genes | the count $\sum_k a_k$ | at least $a_k$ genes of $C_k$ are associated | with probability 0.90 no count is too high |
+| Clusters | the $R$ selected clusters | some gene of the cluster is associated | FDR over clusters at most $q$, under PRDS |
+| Genes | the $\sum_k r_k$ kept genes | this gene is associated | FDR over genes, averaged over the selected clusters, at most $q$, under PRDS |
 
-Limiting cases and identities (*derived here*, checked on every shuffle):
-- Identity: both levels coincide; TreeBH is BH on the genes, and it reproduces E20a's Identity + BH.
-- Under the global null both levels of a procedure are wrong in the same shuffles. TreeBH: a selected cluster has
-  $P_k \le q R / m$, which is the condition for its inner BH to keep at least one gene. ARI: $\sum_k a_k \ge 1$ iff some
-  $a_k \ge 1$. So each procedure has one error rate per grouping.
-- ARI claims a cluster, $a_k \ge 1$, iff $P_k \le \lambda s_k / d$: a threshold proportional to the cluster's size.
+**TreeBH 2-level** (2026-12-16): the tree root → bacterium → cluster → gene, for the groupings whose clusters lie inside one
+bacterium: average linkage, Bernoulli-join and Random clusters (`tree_bh_2_level`). Identity and the two collapses are the
+baselines and have TreeBH only. Bacteria $h = 1, \dots, M$ (163–277 per cohort); bacterium $h$ holds $m_h$ clusters. Its
+p-value is Simes over the p-values of *its clusters*, not over its genes (the definition of Bogomolov et al. 2021), with
+$P_{(1)} \le P_{(2)} \le \dots$ the sorted cluster p-values of bacterium $h$:
+
+$$
+Q_h = \min_{1 \le r \le m_h} \frac{m_h \, P_{(r)}}{r}
+$$
+
+Then BH runs from the top down, each time at $q$ times the selected shares of the steps above:
+
+| Step | BH over | Level | Keeps |
+|---|---|---|---|
+| Bacteria | $Q_1, \dots, Q_M$ | $q$ | $R$ bacteria |
+| Clusters, inside each selected bacterium | its $m_h$ values $P_k$ | $q R / M$ | $R_h$ clusters |
+| Genes, inside each selected cluster | its $s_k$ values $p_j$ | $q \, (R / M) \, (R_h / m_h)$ | $r_k$ genes |
+
+So the clusters compete inside their bacterium instead of in one list of $m$, and a bacterium counts once however many
+clusters it has. *Known* (their Theorem 3): with Simes p-values and the same $q$ at every step, the selective FDR is at most $q$
+at each level, under PRDS of the gene p-values. Below the top it is an average over the selected parents, not the FDR of
+the pooled list.
+
+Limiting cases and identities (*derived here*, checked on every shuffle or in `tests/test_correction.py`):
+- Identity: both levels of TreeBH coincide; it is BH on the genes, and it reproduces E20a's Identity + BH.
+- Under the global null all levels of a procedure are wrong in the same shuffles: a selected node has a Simes p-value at
+  most the level of the BH inside it, which is the condition for that BH to keep at least one child. So each procedure
+  has one error rate per grouping.
+- With single-gene clusters, TreeBH 2-level equals TreeBH with the bacteria as clusters (Bacteria collapse).
 
 **Shuffled labels.** $V_b$ is the number of discoveries on shuffle $b$ ($B = 999$), all false; $N$ is the number of
-units ($m$ clusters or $d$ genes).
+units ($m$ clusters, $d$ genes or $M$ bacteria).
 - M1, error rate (primary): $\hat P = \#\{ b : V_b \ge 1 \} / B$.
 - M2, false discoveries: the mean of $V_b / N$, and the survival curve $P(V_b / N \ge x)$ pooled over cohorts.
 - M3, burst size: the mean number of false discoveries when there is at least one, relative to independent genes,
@@ -311,43 +291,40 @@ $$
 \mathrm{burst} = \frac{1}{B_0} \, \frac{\sum_b V_b}{\#\{ b : V_b \ge 1 \}}
 $$
 
-with $B_0 = (1 - q)^{-2} = 1.235$ for TreeBH (*derived here* from the Finner–Roters law above, large $N$) and 1.05 for ARI
-(simulated, both levels). A value of 1 means no burstiness; 10 identical copies of every gene give about 10. The mean
-splits exactly: mean $V_b$ = $\hat P \times B_0 \times$ burst.
+with $B_0 = (1 - q)^{-2} = 1.235$ (*derived here* from the Finner–Roters law above, large $N$), used
+at every level. A value of 1 means no burstiness; 10 identical copies of every gene give about 10. The mean splits exactly: mean $V_b$ = $\hat P \times B_0 \times$ burst.
 
-For ARI, $\lambda$ is calibrated on one half of the shuffles and evaluated on the other half, then swapped. With one
-common bank $\hat P$ would be 0.10 by construction.
-
-**Real labels.** M4, guaranteed discoveries: for TreeBH, the discoveries minus their JER bound $\bar V$ (cluster p-values
-with a cluster-level $\lambda$ for clusters; gene p-values with the gene-level $\lambda$ for genes; each $\lambda$ from all
-shuffles and the real labels); for ARI, the discoveries themselves. FDP bound (TreeBH): $\bar V$ over the discoveries.
+**Real labels.** Only the number of discoveries is saved (`real_labels.csv`); the truth is unknown.
 
 **Decision rules** (per test, fixed before the run).
 
 | Rule | Metric | Comparison | Passes if |
 |---|---|---|---|
-| D1, valid | M1, TreeBH and ARI | each grouping on its own | mean over cohorts at most 0.10 + 2 SE, and at most 1 of 15 cohorts above 0.119 |
+| D1, valid | M1, TreeBH | each grouping on its own | mean over cohorts at most 0.10 + 2 SE, and at most 1 of 15 cohorts above 0.119 |
 | D2, fewer false genes | M2, TreeBH genes | each grouping against Identity | paired sign-flip over cohorts, Westfall–Young adjusted p < 0.05, and lower |
 | D3, smaller bursts | M3, TreeBH clusters, log10 | average linkage against Random clusters | paired sign-flip p < 0.05, and lower |
-| D4, signal gathered | M4, ARI genes, log10(1 + count) | average linkage against Random clusters | paired sign-flip p < 0.05, and higher |
+| T1, valid, 2-level | M1 | each grouping on its own | as D1 |
+| T2, effect of the bacteria level | M2, genes | 2-level against TreeBH, same grouping | two-sided paired sign-flip, Westfall–Young adjusted p < 0.05; the direction is reported |
+| T3, smaller bursts, 2-level | M3, clusters, log10 | average linkage against Random clusters, both 2-level | paired sign-flip p < 0.05, and lower |
 
-D3 and D4 compare only groupings with equal cluster sizes: merging clusters by itself lowers the number of false clusters
-and never lowers $\sum_k a_k$. A cohort without a false discovery has no burst size and is left out of D3.
+D3 and T3 compare only groupings with equal cluster sizes: merging clusters by itself lowers the number of false clusters. A
+cohort without a false discovery has no burst size and is left out. The first run also had D4, on ARI (removed).
 
 **Figures** (one file per test, `outputs/3_test/E20b_grouped_testing/figures/`).
-- `null_rate_by_pipeline`: M1, one point per cohort. One group per procedure, because both levels have the same error rate.
+- `null_rate_by_pipeline`: M1, one point per cohort. One group per procedure, because all its levels have the same error rate.
 - `false_rejection_tail`: the survival curves of M2. `qq`: the null cluster p-values $P_k$ against uniform, per cohort.
-- `burst_size`: gene level, TreeBH and ARI, shuffles pooled over cohorts. The length of a bar is the share of shuffles with
-  a false discovery; the number on it is the plain mean of $V_b$ given $V_b \ge 1$, **not divided by $B_0$**.
+- `burst_size`: gene level, one panel per procedure, shuffles pooled over cohorts. The length of a bar is the share of
+  shuffles with a false discovery; the number on it is the plain mean of $V_b$ given $V_b \ge 1$, **not divided by $B_0$**.
 - `false_discovery_density`: TreeBH genes, shuffles pooled over cohorts: the distribution of $V_b$ given $V_b \ge 1$, in bins
   that double (1, 2–3, 4–7, ...), with the 50%, 90% and 95% quantiles. Rows are ordered by the mean, smallest on top. The
   percentage under a name is the share of all shuffles with a false discovery, which is the FDR here, because under
   shuffled labels every discovery is false.
-- `guaranteed`: M4, one point per cohort.
+- `false_discovery_density_2_level`: the same for the three 2-level variants, next to the baselines with TreeBH.
+- `qq_2_level`: the null bacterium p-values $Q_h$ against uniform, per cohort.
 
 M3 with $B_0$, per cohort, stays the metric of `summary.csv` and of D3. $B_0$ is one constant per procedure, so it cancels in
 every comparison of groupings. The pooled means give more weight to cohorts with large bursts, so they differ from the
 medians over cohorts in the research log.
 
-**Assumptions.** TreeBH: PRDS, checked by D1 only where no gene is associated. ARI: the p-values of the unassociated genes
-behave under the real labels as under shuffled ones. FDR and power with associated genes need a known truth (E20c).
+**Assumptions.** TreeBH: PRDS, checked by D1 and T1 only where no gene is associated. FDR and power with
+associated genes need a known truth (E20c).
