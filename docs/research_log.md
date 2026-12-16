@@ -2071,6 +2071,22 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   power, and rests on the JER assumption. One random grouping (seed 42), not many. Larger clusters raise the ARI count by
   themselves, so only SAL against Random clusters is a fair comparison there; SBJ has no random control of its own
   sizes. False discoveries still come in bursts after clustering (28, against 1 for independent clusters).
+- Figures changed after the run (user, 2026-12-16; descriptive, no table or verdict changed): the burst figure shows the gene
+  level only and the plain mean without $B_0$; new `false_discovery_density_<test>.png` (definitions in
+  `docs/stages/3_test.md`, "Figures"). TreeBH genes, shuffles pooled over the 15 cohorts; mean and quantiles of the number
+  of false genes given at least one:
+
+  | Grouping | Mann-Whitney: FDR | Mean | 50% | 90% | 95% | Two-part: FDR | Mean | 50% | 90% | 95% |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | SAL | 6.7% | 224 | 1 | 22 | 166 | 7.4% | 52 | 1 | 4 | 12 |
+  | SBJ | 7.0% | 245 | 1 | 14 | 109 | 7.4% | 86 | 1 | 4 | 8 |
+  | Bacteria collapse | 3.5% | 691 | 11 | 2,219 | 2,959 | 4.5% | 306 | 1 | 1,254 | 2,042 |
+  | Random clusters | 4.7% | 917 | 2 | 1,807 | 3,903 | 6.2% | 292 | 1 | 144 | 1,189 |
+  | Gene collapse | 3.9% | 1,564 | 3 | 3,439 | 6,883 | 5.0% | 617 | 1 | 1,562 | 2,900 |
+  | Identity | 3.9% | 1,777 | 7 | 4,197 | 7,090 | 5.0% | 669 | 1 | 1,945 | 3,338 |
+
+  SAL and SBJ have a false discovery more often than Identity, but rarely a large one. Large bursts remain: the 99%
+  quantile of SAL is 4,320 (Mann-Whitney) and 1,253 (two-part).
 - Decision: (pending, user)
 
 ## Open questions (ranked)

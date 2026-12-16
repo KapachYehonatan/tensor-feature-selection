@@ -334,5 +334,20 @@ shuffles and the real labels); for ARI, the discoveries themselves. FDP bound (T
 D3 and D4 compare only groupings with equal cluster sizes: merging clusters by itself lowers the number of false clusters
 and never lowers $\sum_k a_k$. A cohort without a false discovery has no burst size and is left out of D3.
 
+**Figures** (one file per test, `outputs/3_test/E20b_grouped_testing/figures/`).
+- `null_rate_by_pipeline`: M1, one point per cohort. One group per procedure, because both levels have the same error rate.
+- `false_rejection_tail`: the survival curves of M2. `qq`: the null cluster p-values $P_k$ against uniform, per cohort.
+- `burst_size`: gene level, TreeBH and ARI, shuffles pooled over cohorts. The length of a bar is the share of shuffles with
+  a false discovery; the number on it is the plain mean of $V_b$ given $V_b \ge 1$, **not divided by $B_0$**.
+- `false_discovery_density`: TreeBH genes, shuffles pooled over cohorts: the distribution of $V_b$ given $V_b \ge 1$, in bins
+  that double (1, 2–3, 4–7, ...), with the 50%, 90% and 95% quantiles. Rows are ordered by the mean, smallest on top. The
+  percentage under a name is the share of all shuffles with a false discovery, which is the FDR here, because under
+  shuffled labels every discovery is false.
+- `guaranteed`: M4, one point per cohort.
+
+M3 with $B_0$, per cohort, stays the metric of `summary.csv` and of D3. $B_0$ is one constant per procedure, so it cancels in
+every comparison of groupings. The pooled means give more weight to cohorts with large bursts, so they differ from the
+medians over cohorts in the research log.
+
 **Assumptions.** TreeBH: PRDS, checked by D1 only where no gene is associated. ARI: the p-values of the unassociated genes
 behave under the real labels as under shuffled ones. FDR and power with associated genes need a known truth (E20c).
