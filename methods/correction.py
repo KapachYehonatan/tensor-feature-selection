@@ -132,7 +132,8 @@ def tree_bh_2_level(p, order, groups, sizes, P, parents, n_children, alpha=.10):
         alpha: Target level of every step.
 
     Returns:
-        Q (p-value per bacterium), and the number of bacteria, clusters and genes kept.
+        Q (p-value per bacterium), the number of selected bacteria, the boolean mask of the selected clusters, and the
+        number of genes kept per cluster.
     """
     cluster_order = np.argsort(P)
     Q = simes(P, cluster_order, parents, n_children)
@@ -145,8 +146,63 @@ def tree_bh_2_level(p, order, groups, sizes, P, parents, n_children, alpha=.10):
     # Inside the selected clusters: the bacterium's level times its share of selected clusters
     cluster_level = (level * kept / n_children)[parents]
     cluster_selected = selected[parents] & (P <= cluster_level)
-    genes_kept = tree_bh(p, order, groups, sizes, cluster_selected, cluster_level)
-    return Q, len(hits), np.count_nonzero(cluster_selected), genes_kept.sum()
+    return Q, len(hits), cluster_selected, tree_bh(p, order, groups, sizes, cluster_selected, cluster_level)
+
+
+# Focused BH (E21): one discovery per cluster, represented by its lead gene, the one with the smallest p-value. A
+# threshold t keeps the clusters whose lead p-value is at most t, so only the lead p-values matter.
+@njit(cache=True)
+def cluster_leads(p, groups, n_clusters):
+    """Smallest gene p-value of every cluster.
+
+    Args:
+        p: P-value per gene.
+        groups: Cluster (0..n_clusters-1) per gene.
+        n_clusters: Number of clusters.
+
+    Returns:
+        Lead p-value per cluster.
+    """
+    leads = np.ones(n_clusters)
+    for gene in range(len(p)):
+        leads[groups[gene]] = min(leads[groups[gene]], p[gene])
+    return leads
+
+
+def focused_bh(leads, n_genes, alpha=.10):
+    """Focused BH (Katsevich, Sabatti & Bogomolov 2023) with the filter "one gene per cluster": the largest t with
+    n_genes t / (clusters with a gene at p <= t) <= alpha. With single-gene clusters it is BH.
+
+    Args:
+        leads: Lead p-value per cluster (output of cluster_leads).
+        n_genes: Number of tested genes.
+        alpha: Target FDR level.
+
+    Returns:
+        Threshold t = alpha C / n_genes for the C kept clusters, those with a lead p-value at most t (no further lead
+        lies below it, or C would be larger). -1 if there are none.
+    """
+    candidates = np.sort(leads[leads <= alpha])
+    passing = np.flatnonzero(candidates <= alpha * np.arange(1, len(candidates) + 1) / n_genes)
+    return alpha * (passing[-1] + 1) / n_genes if len(passing) else -1.
+
+
+def focused_bh_permutation(hits, expected, edges, alpha=.10):
+    """Permutation Focused BH: as focused_bh, with the expected number of false clusters at t estimated by the mean
+    number of clusters hit under shuffled labels. The thresholds are limited to a grid.
+
+    Args:
+        hits: Label vectors × thresholds, the clusters with a gene at p <= t.
+        expected: Mean hits over the shuffled labels, per threshold (or one row per label vector).
+        edges: The increasing thresholds t.
+        alpha: Target FDR level.
+
+    Returns:
+        Threshold t per label vector, -1 if it has no discovery.
+    """
+    passing = (hits > 0) & (expected <= alpha * hits)
+    last = passing.shape[1] - 1 - np.argmax(passing[:, ::-1], axis=1)
+    return np.where(passing.any(axis=1), edges[last], -1.)
 
 
 def ebh(log_e, n_hypotheses=None, alpha=.10):

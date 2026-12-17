@@ -55,6 +55,8 @@ FOLDERS = {
     "global_null_pilot": "3_test/E20a_global_null/pilot",
     "grouped_testing": "3_test/E20b_grouped_testing",
     "grouped_testing_pilot": "3_test/E20b_grouped_testing/pilot",
+    "focused_bh": "3_test/E21_focused_bh",
+    "focused_bh_pilot": "3_test/E21_focused_bh/pilot",
 }
 
 

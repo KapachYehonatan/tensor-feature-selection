@@ -8,7 +8,8 @@ from scipy import sparse, stats
 from evaluation.correction import (bh_null_count, burst_size, held_out_p_values, p_value_cdf, replication_fold,
                                    replication_rate)
 from experiments.grouped_testing import shuffle_within
-from methods.correction import bh, by, ebh, simes, step_up, tree_bh, tree_bh_2_level
+from methods.correction import (bh, by, cluster_leads, ebh, focused_bh, focused_bh_permutation, simes, step_up, tree_bh,
+                                tree_bh_2_level)
 
 
 class CorrectionTests(unittest.TestCase):
@@ -98,22 +99,27 @@ class CorrectionTests(unittest.TestCase):
             p = rng.uniform(size=len(groups)) ** rng.integers(1, 6)
             order = np.argsort(p)
             P = simes(p, order, groups, sizes)
-            result = tree_bh_2_level(p, order, groups, sizes, P, parents, n_children, q)
+            Q_found, n_bacteria, clusters_kept, genes_kept = tree_bh_2_level(p, order, groups, sizes, P, parents,
+                                                                             n_children, q)
 
             # Top down with plain BH masks
             Q = np.array([simes_p(P[parents == bacterium]) for bacterium in range(len(n_children))])
-            bacteria, n_clusters, n_genes = bh(Q, alpha=q), 0, 0
+            bacteria, expected_clusters = bh(Q, alpha=q), np.zeros(len(sizes), dtype=bool)
+            expected_genes = np.zeros(len(sizes), dtype=int)
             for bacterium in np.flatnonzero(bacteria):
                 clusters = np.flatnonzero(parents == bacterium)
                 level = q * bacteria.mean()
                 kept = bh(P[clusters], alpha=level)
-                n_clusters += kept.sum()
+                expected_clusters[clusters[kept]] = True
                 for cluster in clusters[kept]:
-                    n_genes += bh(p[groups == cluster], alpha=level * kept.mean()).sum()
-            np.testing.assert_allclose(result[0], Q)
-            self.assertEqual(result[1:], (bacteria.sum(), n_clusters, n_genes))
-            self.assertIn(sum(count > 0 for count in result[1:]), (0, 3))  # all levels are empty, or none
-            n_found += n_genes > 0
+                    expected_genes[cluster] = bh(p[groups == cluster], alpha=level * kept.mean()).sum()
+            np.testing.assert_allclose(Q_found, Q)
+            self.assertEqual(n_bacteria, bacteria.sum())
+            np.testing.assert_array_equal(clusters_kept, expected_clusters)
+            np.testing.assert_array_equal(genes_kept, expected_genes)
+            np.testing.assert_array_equal(genes_kept > 0, clusters_kept)  # all levels are empty, or none
+            self.assertEqual(n_bacteria > 0, clusters_kept.any())
+            n_found += clusters_kept.any()
         self.assertTrue(100 < n_found < 500)  # both cases occur
 
     def test_tree_bh_2_level_on_single_gene_clusters_is_tree_bh_on_bacteria(self):
@@ -122,13 +128,47 @@ class CorrectionTests(unittest.TestCase):
             p = rng.uniform(size=80) ** 3
             bacteria = np.unique(rng.integers(0, 8, 80), return_inverse=True)[1]
             order, sizes = np.argsort(p), np.bincount(bacteria)
-            Q, n_bacteria, n_clusters, n_genes = tree_bh_2_level(p, order, np.arange(80), np.ones(80, dtype=int), p,
-                                                                 bacteria, sizes, .1)
+            Q, n_bacteria, clusters, genes = tree_bh_2_level(p, order, np.arange(80), np.ones(80, dtype=int), p,
+                                                             bacteria, sizes, .1)
             P = simes(p, order, bacteria, sizes)
             selected = bh(P, alpha=.1)
             kept = tree_bh(p, order, bacteria, sizes, selected, np.full(len(sizes), .1 * selected.mean()))
             np.testing.assert_allclose(Q, P)
-            self.assertEqual((n_bacteria, n_clusters, n_genes), (selected.sum(), kept.sum(), kept.sum()))
+            self.assertEqual((n_bacteria, clusters.sum(), genes.sum()), (selected.sum(), kept.sum(), kept.sum()))
+
+    def test_focused_bh_matches_brute_force(self):
+        rng, q, n_found = np.random.default_rng(42), .2, 0
+        for _ in range(500):
+            groups = np.unique(rng.integers(0, 12, rng.integers(1, 40)), return_inverse=True)[1]
+            p = np.maximum(np.round(rng.uniform(size=len(groups)) ** rng.integers(1, 6), 3), 1e-4)  # with ties
+            clusters_hit = lambda t: len(np.unique(groups[p <= t]))
+            leads = cluster_leads(p, groups, groups.max() + 1)
+            np.testing.assert_array_equal(leads, [p[groups == group].min() for group in range(groups.max() + 1)])
+            # Every p-value tried as threshold
+            allowed = [t for t in p if t <= q * clusters_hit(t) / len(p)]
+            threshold = focused_bh(leads, len(p), q)
+            np.testing.assert_array_equal(p <= threshold, p <= max(allowed, default=-1))
+            # A subset of BH on the genes, and equal to it without clusters
+            self.assertTrue(np.all(bh(p, alpha=q)[p <= threshold]))
+            np.testing.assert_array_equal(p <= focused_bh(p, len(p), q), bh(p, alpha=q))
+            n_found += threshold > 0
+        self.assertTrue(100 < n_found < 500)  # both cases occur
+
+    def test_focused_bh_permutation_matches_brute_force(self):
+        rng, q, n_found = np.random.default_rng(43), .2, 0
+        edges = np.logspace(-5, 0, 60)
+        for _ in range(100):
+            groups = np.unique(rng.integers(0, 12, 40), return_inverse=True)[1]
+            P = rng.uniform(size=(8, 40)) ** rng.integers(1, 4, size=(8, 1))  # label vectors × genes
+            hits = np.array([p_value_cdf(cluster_leads(p, groups, groups.max() + 1), edges) for p in P])
+            counted = np.array([[len(np.unique(groups[p <= t])) for t in edges] for p in P])
+            np.testing.assert_array_equal(hits, counted)
+            thresholds = focused_bh_permutation(hits, hits.mean(axis=0), edges, q)
+            for row, threshold in zip(counted, thresholds):
+                allowed = [t for t, hit, mean in zip(edges, row, counted.mean(axis=0)) if hit and mean <= q * hit]
+                self.assertEqual(threshold, max(allowed, default=-1))
+                n_found += threshold > 0
+        self.assertTrue(50 < n_found < 750)  # both cases occur
 
     def test_burst_size(self):
         self.assertEqual(burst_size([0, 3, 0, 1, 0], 2.), 1.)  # mean of 3 and 1, over 2

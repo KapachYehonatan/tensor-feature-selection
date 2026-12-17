@@ -328,3 +328,62 @@ medians over cohorts in the research log.
 
 **Assumptions.** TreeBH: PRDS, checked by D1 and T1 only where no gene is associated. FDR and power with
 associated genes need a known truth (E20c).
+
+## Focused BH (E21)
+BH counts every rejected gene as a discovery, so copies of one signal count many times. Focused BH (Katsevich, Sabatti &
+Bogomolov 2023) is a separate correction: a filter removes redundant rejections *while* the p-value threshold is chosen, so
+the FDR holds for the list that is kept. Filtering after BH has no such guarantee. Here the filter keeps one gene per
+cluster (`experiments/focused_bh.py`; `focused_bh`, `focused_bh_permutation` in `methods/correction.py`).
+
+**Setup.** As in E20b: $d$ genes, each tested once, shared p-values, the same groupings, $q = 0.10$. $N_{\mathrm{c}}(t)$ is the
+number of clusters with at least one gene at $p_j \le t$; each is represented by its lead gene. The procedure takes the largest
+$t$ at which the estimated false share of the kept list is at most $q$.
+
+**Focused BH** expects at most $d t$ false genes and counts each as one false discovery:
+
+$$
+\frac{d \, t}{N_{\mathrm{c}}(t)} \le q
+$$
+
+**Permutation Focused BH** counts false clusters directly, with the mean $\bar N_{\mathrm{c}}(t)$ of $N_{\mathrm{c}}(t)$ over the
+shuffled labels:
+
+$$
+\frac{\bar N_{\mathrm{c}}(t)}{N_{\mathrm{c}}(t)} \le q
+$$
+
+It is evaluated on a grid of 20 thresholds per decade from $10^{-12}$ to 1. A shuffle is compared with all 999 shuffles, itself included;
+the real labels are compared with the 999 shuffles and themselves.
+
+**What is known**
+- *Known* (their Theorem 1): Focused BH controls the FDR of the kept list under PRDS if the filter is monotone. One gene per cluster is
+  monotone: more rejected genes never hit fewer clusters. The permutation version has no proof: its estimate is right on
+  average at a fixed $t$, but $t$ is chosen after looking.
+- *Derived here*, checked on every shuffle: Focused BH rejects a subset of BH's genes, so its error rate is at most that of
+  Identity with BH; with Identity the two are equal. With clusters of equal size it is BH over the clusters with Bonferroni
+  p-values $s_k \min_j p_j$, which are never below Simes.
+- *Derived here*, checked on 500 toy data sets: the permutation version is BH over the clusters, with p-value
+  $\bar N_{\mathrm{c}}(t) / m$ at $t$ = the lead p-value.
+
+**Levels.** Clusters: the kept lead genes, the list the guarantee is about. Genes: all genes at $p_j \le t$, to compare with E20b.
+Both are wrong in the same shuffles.
+
+**Decision rules** (per test, fixed before the run; metrics M1–M3 as in E20b).
+
+| Rule | Metric | Comparison | Passes if |
+|---|---|---|---|
+| F1, valid | M1 | each grouping, both versions | mean over cohorts at most 0.10 + 2 SE, and at most 1 of 15 cohorts above 0.119 |
+| F2, against TreeBH | M2, clusters | Permutation Focused BH against TreeBH, average linkage and Bernoulli-join | two-sided paired sign-flip, Westfall–Young adjusted p < 0.05; the direction is reported |
+| F3, smaller bursts | M3, clusters, log10 | average linkage against Random clusters, Permutation Focused BH | paired sign-flip p < 0.05, and lower |
+
+**Redundancy on the real labels** (descriptive). The list of a method is the lead genes of its discovered clusters in increasing
+order of $p$.
+- Top-K NNR (`docs/stages/notation.md`), K = 10 to 1,000, primary K = 50. All procedures use this order, so Top-K differs
+  mainly between groupings.
+- Redundancy reduction of stage 1, $1 - (\lambda - 1) / (\lambda_0 - 1)$, on the whole list, with $\lambda_0$ of plain BH's list.
+  It also depends on how strict the list is: the most significant genes all follow the labels, hence each other, so a short list
+  has a high $\lambda$. It is read together with the number of discoveries; $\lambda$ at equal K is saved in `redundancy.csv`.
+
+**Figures** (`outputs/3_test/E21_focused_bh/figures/`). `null_rate_by_pipeline`, `false_rejection_tail`, `burst_size` and
+`false_discovery_density_focused` / `_permutation` as in E20b; `topk_redundancy`: Top-K NNR against K per cohort;
+`redundancy_summary`: both measures over the cohorts.

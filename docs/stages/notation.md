@@ -73,6 +73,8 @@
   2-level) selected at the top; $r_k$, the genes kept in $C_k$; $h = 1, \dots, M$, the bacteria; $m_h$, the clusters of
   bacterium $h$; $Q_h$, its Simes p-value over its clusters; $R_h$, its selected clusters; $B_0$, the mean number of false discoveries given
   at least one, for independent genes (the unit of the burst size).
+- Focused BH (`docs/stages/3_test.md`, E21): $N_{\mathrm{c}}(t)$, the number of clusters with at least one gene at $p_j \le t$;
+  $\bar N_{\mathrm{c}}(t)$, its mean over the shuffled labels; lead gene of a cluster: its gene with the smallest p-value.
 - Exact tests (`docs/stages/3_test.md`): $\nu_k$, the number of non-zero samples of $z_k$ (`s` in code);
   $\nu_{\max} = 200$, the largest $\nu_k$ with an exact p-value; $J_k$, the cases among the non-zero samples;
   $Q_k$, the sum of their ranks within the non-zeros; $\eta_\nu(a)$, the hypergeometric law of $J_k$;

@@ -1375,7 +1375,8 @@ def plot_burst_size(experiment, counts, methods):
     """
     procedures = list(dict.fromkeys(counts.procedure))
     for test in dict.fromkeys(counts.test):
-        fig, axes = plt.subplots(1, len(procedures), figsize=(13, 4.8), sharex=True, sharey=True)
+        fig, axes = plt.subplots(1, len(procedures), figsize=(4.6 * len(procedures) + 3.8, 4.8), sharex=True,
+                                 sharey=True)
         for ax, procedure in zip(axes, procedures):
             for position, method in enumerate(methods):
                 V = counts.V[counts.test.eq(test) & counts.procedure.eq(procedure) & counts.method.eq(method)]
@@ -1489,6 +1490,93 @@ def plot_qq(experiment, qq, methods, tested="columns of each feature set", suffi
                      "(anti-conservative); below: conservative", fontsize=11)
         fig.tight_layout(rect=(0, .04, 1, 1))
         save_figure(fig, experiment, f"qq{suffix}_{test_slug(test)}.png")
+
+
+def plot_topk_redundancy_curves(experiment, nnr, methods, procedure):
+    """E21 figure, one file per test: Top-K NNR of the discoveries on the real labels against K, one panel per cohort, one
+    line per grouping. A line ends at the last K with that many discoveries. Dotted: the chance level (median over the
+    groupings).
+
+    Args:
+        experiment: The Experiment.
+        nnr: One row per cohort, test, grouping and K, with value and chance.
+        methods: Grouping names in display order.
+        procedure: Name of the procedure, for the title.
+    """
+    datasets = list(experiment.datasets)
+    n_columns = min(5, len(datasets))
+    n_rows = -(-len(datasets) // n_columns)
+    for test in dict.fromkeys(nnr.test):
+        fig, axes = plt.subplots(n_rows, n_columns, figsize=(3.2 * n_columns, 2.9 * n_rows + .8), sharex=True, sharey=True,
+                                 squeeze=False)
+        for ax, dataset in zip(axes.ravel(), datasets):
+            part = nnr[nnr.dataset.eq(dataset) & nnr.test.eq(test)]
+            for method in methods:
+                line = part[part.method.eq(method)].sort_values("K")
+                # Identity is wider, since Gene collapse often covers it
+                ax.plot(line.K, line.value, marker="o", markersize=3.5, lw=4 if method == "Identity" else 1.4,
+                        color=METHOD_COLORS[method])
+            chance = part.groupby("K").chance.median()
+            ax.plot(chance.index, chance, color="black", lw=1, ls=":")
+            ax.set(xscale="log", ylim=(0, 1))
+            ax.set_title(dataset, fontsize=9)
+            ax.grid(alpha=.2)
+            if part.empty:
+                ax.text(.5, .5, "fewer than 10 discoveries", transform=ax.transAxes, ha="center", fontsize=8)
+        for ax in axes.ravel()[len(datasets):]:
+            ax.set_visible(False)
+        for ax in axes[-1]:
+            ax.set_xlabel("K (most significant discoveries)")
+        for ax in axes[:, 0]:
+            ax.set_ylabel("Top-K NNR")
+        handles = [Line2D([], [], color=METHOD_COLORS[method], marker="o", markersize=3.5, label=method)
+                   for method in methods]
+        handles.append(Line2D([], [], color="black", lw=1, ls=":", label="chance level"))
+        fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, bbox_to_anchor=(.5, 0))
+        fig.suptitle(f"{test}, {procedure}: redundancy of the Top-K discoveries on the real labels (lower is better)",
+                     fontsize=11)
+        fig.tight_layout(rect=(0, .25 / (n_rows + 1), 1, 1))
+        save_figure(fig, experiment, f"topk_redundancy_{test_slug(test)}.png")
+
+
+def plot_redundancy_summary(experiment, lists, methods, procedures, k):
+    """E21 figure, one file per test: redundancy of the discovery lists on the real labels, cohort point-ranges per
+    procedure and grouping. Left: Top-K NNR. Right: redundancy reduction of the whole list against plain BH's list.
+
+    Args:
+        experiment: The Experiment.
+        lists: One row per cohort, test, grouping and procedure, with nnr and reduction.
+        methods: Grouping names in display order.
+        procedures: Procedure names in display order.
+        k: The K of nnr.
+    """
+    slot = .8 / len(methods)
+    offsets = (np.arange(len(methods)) - (len(methods) - 1) / 2) * slot
+    colors = [METHOD_COLORS[method] for method in methods]
+    panels = [("nnr", f"Top-{k} NNR (lower is better)", "Near-copies among the most significant discoveries"),
+              ("reduction", "Redundancy reduction (higher is better)", "Whole list, against plain BH's list (= 0)")]
+    for test in dict.fromkeys(lists.test):
+        rng = np.random.default_rng(0)  # jitter of the cohort dots
+        fig, axes = plt.subplots(1, 2, figsize=(13, 4.8))
+        for ax, (column, label, title) in zip(axes, panels):
+            for group, procedure in enumerate(procedures):
+                part = lists[lists.test.eq(test) & lists.procedure.eq(procedure)]
+                values = [part.loc[part.method.eq(method), column].dropna().to_numpy() for method in methods]
+                cohort_ranges(ax, values, group + offsets, colors, .25 * slot, rng)
+            for boundary in np.arange(.5, len(procedures) - .5):
+                ax.axvline(boundary, color="#e0e0e0", lw=.8, zorder=0)
+            ax.set_xticks(range(len(procedures)))
+            ax.set_xticklabels(procedures)
+            ax.set(xlim=(-.5, len(procedures) - .5), xlabel="Procedure", ylabel=label, title=title)
+            ax.grid(axis="y", alpha=.2)
+        axes[0].set_ylim(0, 1)
+        axes[1].axhline(0, color="gray", lw=.8, ls="--")
+        fig.legend(handles=method_handles(methods), loc="lower center", ncol=len(methods), frameon=False,
+                   bbox_to_anchor=(.5, 0))
+        fig.suptitle(f"{test}: redundancy of the discoveries on the real labels\nsmall dots: cohorts; large dot and bar: "
+                     "median and quartiles", fontsize=11)
+        fig.tight_layout(rect=(0, .06, 1, 1))
+        save_figure(fig, experiment, f"redundancy_summary_{test_slug(test)}.png")
 
 
 def plot_p_density(experiment, qq, methods):

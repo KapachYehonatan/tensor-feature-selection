@@ -578,3 +578,56 @@ on the multiplicity side (Tarone, Heyse, discrete BH).
   30(1), 220–238. The exact law of the number of BH rejections under the global null with independent p-values,
   used as the reference of the burst size in E20b (`bh_null_count`). From memory;
   the formula was checked here by simulation (m = 20, 300) and by hand (m = 2).
+
+## Redundant discoveries, and power from not testing the same signal twice (search 2026-12-16)
+Question: does the multiple-testing literature treat redundancy inside a discovery set, and does testing a repeated
+signal once give power? Searched: filtered rejection sets; duplicated hypotheses; GWAS locus-level FDR and LD; topological
+FDR; scan statistics; resampling FDR; weights; tree aggregation; group knockoffs; unique patterns in bacterial GWAS;
+co-abundant gene groups. Finding: redundancy is a known problem, stated mostly as "what is one discovery?". The power
+gain is clear for FWER (Bonferroni pays for every copy); for BH, no source was found that says when it exists (absence
+from these searches, not proof of novelty).
+- **Derived here.** BH's p-value threshold is $q R / m$. With clusters of exact copies, testing each cluster once raises it only
+  if the share of selected clusters exceeds the share of selected genes, i.e. if signals sit in smaller clusters than noise.
+  Toy check (2,000 clusters of exact copies, 200 signals with shift 3, q = 0.10, 400 draws), clusters found / share of false
+  clusters, BH on genes against BH on clusters: signals in large clusters (20 against 4 copies) 0.88 / 0.256 against
+  0.72 / 0.091; equal sizes 0.72 / 0.090 for both; signals in small clusters (1 against 6) 0.45 / 0.019 against 0.72 / 0.091.
+  Bonferroni gains in all three (0.09–0.10 against 0.18–0.19).
+- **Our data (E20b tables, real labels, TreeBH).** Share of selected clusters over Identity's share of selected genes, median over
+  cohorts: average linkage 0.64 (Mann-Whitney) and 0.44 (two-part), below 1 in 13 of 15 and 11 of 13 cohorts; signed
+  Bernoulli-join 0.51 for both; random clusters 1.11 and 1.29. So our clusterings make BH stricter, not more lenient.
+- **Brzyski et al. (2017)** (entry above; preprint read in part). Grouping the rejections after BH "results in inflation of the
+  relevant FDR". Their fix: one representative SNP per cluster, chosen by p-value, then BH at level $q \lvert S \rvert / M$, so
+  with the thresholds of BH on all M SNPs: the choice is paid for. Control of the full procedure is shown by simulation only.
+  They quote Siegmund & Zhang: many correct rejections at one location "can inflate the denominator".
+- **Siegmund, Zhang & Yakir (2011).** False discovery rate for scanning statistics. *Biometrika* 98(4), 979–985. Neighbouring
+  rejections count as one discovery; FDR over these groups. Checked (abstract).
+- **Chumbley & Friston (2009)**, *NeuroImage* 44, 62–70; **Chumbley, Worsley, Flandin & Friston (2010)**, *NeuroImage* 49. FDR of
+  voxels is not FDR of activations: an example with a voxel FDR of about 5% and a region FDR above 80%. Checked (search
+  excerpts).
+- **Finner & Roters (2001).** On the false discovery rate and expected type I errors. *Biometrical J.* 43. "Cheating with FDR":
+  adding hypotheses that are surely rejected loosens the threshold for the rest. Checked through citing papers only.
+- **Katsevich, Sabatti & Bogomolov (2023).** Filtering the rejection set while preserving FDR control. *JASA* 118(541), 165–176
+  (arXiv 1809.01792; first part read). Focused BH: the largest t with $m t / \lvert F(R(t)) \rvert \le q$, F the filter that removes
+  redundant rejections. Valid for monotone filters under PRDS; a permutation version has no proof. Always rejects a subset
+  of BH: non-redundancy costs power. **Bogomolov & Nandi (2025)**, arXiv 2509.15444: weights win part of it back.
+- **Organ, Kenney & Gu (2026)**, arXiv 2603.02160 and 2606.20514 (read in part). Nested clusters of correlated predictors; a rejected
+  cluster counts $1 / \lvert C \rvert$ discoveries (generalized FDR); conditional nulls ("no true predictor in the cluster"). Gains
+  power because single correlated predictors mask each other. At most 604 predictors.
+- **Spector & Janson (2025)** and **Gablenz & Sabatti** (entries above): disjoint regions, each with a signal, so that no signal is
+  counted twice; the first Bayesian, the second with knockoff e-values.
+- **Meinshausen, Maathuis & Bühlmann (2011).** Asymptotic optimality of the Westfall–Young permutation procedure for multiple testing
+  under dependence. *Ann. Statist.* 39(6) (doi 10.1214/11-AOS946; arXiv 1106.2068). Permutation max-T adapts to dependence and
+  reaches the oracle threshold under block dependence: copies cost nothing and no clustering is needed. FWER only. Checked
+  (abstract).
+- **Yekutieli & Benjamini (1999)**; **Reiner, Yekutieli & Benjamini (2003)**; **Romano, Shaikh & Wolf (2008)**, *Test*. FDR procedures
+  that resample the joint law of the statistics; more powerful in their simulations, under extra assumptions. Checked
+  (abstracts). **Fithian & Lei (2022)**, dBH, *Ann. Statist.* 50(6) (arXiv 2007.10438): uniformly better than BH under PRDS, but
+  needs a known dependence model. Checked (abstract).
+- **pyseer** (bacterial GWAS, documentation read): suggests Bonferroni over the number of *unique* presence / absence patterns,
+  not over all k-mers. The closest practice to ours, exact copies only and FWER.
+- **Minot & Willis (2019)** (entry above): co-abundant gene groups to reduce dimension; no statement on FDR power found.
+- **Li, Sung & Xie (2023)**, DART, *JMLR* 24(169) (first part read). Combines p-values up a distance tree; power comes from adding up
+  weak signals, not from fewer tests. Needs nearly independent p-values, so not for near-copies.
+- **Benjamini & Heller (2007)** (entry above): power from averaging inside clusters (search excerpt; the paper was not readable).
+- **Dai & Barber (2016); Chu et al. (2023)** (entries above): group knockoffs. Conditional nulls, so a cluster that only repeats
+  another is null. Grouping correlated features restores the power that single-feature knockoffs lose.

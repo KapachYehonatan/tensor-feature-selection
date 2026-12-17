@@ -66,6 +66,45 @@ def shuffle_within(labels, blocks, seed=SEED):
     return shuffled
 
 
+def prepare_cohort(dataset, experiment):
+    """The genes, label rows and groupings of one cohort (shared with E21).
+
+    Args:
+        dataset: Dataset name.
+        experiment: The Experiment (prevalence settings, threads).
+
+    Returns:
+        X (samples × genes, csr), Y (label rows × samples: the shuffles, then the real labels), groupings (name ->
+        cluster 0..m-1 per gene, genes per cluster), parents (two-level groupings: name -> bacterium 0..B-1 per
+        cluster, clusters per bacterium).
+    """
+    data = load(dataset)
+    rows = np.arange(len(data.y))
+    kept = prevalence_filter(data.X, experiment.prevalence, experiment.min_samples)
+    context = FeatureContext(axes=data.feature_axes[kept])
+    # The real labels are the last row, left out of every null summary
+    Y = label_permutations(data.y, dataset + "/full_data", N_SHUFFLES, SEED)
+    Y = np.vstack([Y, np.asarray(data.y, dtype=Y.dtype)[None, :]])
+
+    # Groupings on all samples (label-free)
+    labels = {name: fit_clusters(data, "full", rows, kept, clustering, context, experiment)[0][:, column]
+              for name, (clustering, column) in METHODS.items()}
+    labels[RANDOM] = shuffle_within(labels[LINKAGE], context.axes[:, 0])
+    groupings = {}
+    for name in GROUPINGS:
+        groups = np.unique(labels[name], return_inverse=True)[1]
+        groupings[name] = groups, np.bincount(groups)
+    bacteria = np.unique(context.axes[:, 0], return_inverse=True)[1]
+    parents = {}
+    for name in TWO_LEVEL:
+        groups, sizes = groupings[name]
+        parent = np.empty(len(sizes), dtype=int)
+        parent[groups] = bacteria
+        assert np.array_equal(parent[groups], bacteria), f"{name}: a cluster spans several bacteria"
+        parents[name] = parent, np.bincount(parent)
+    return data.X[:, kept].tocsr(), Y, groupings, parents
+
+
 def cohort_task(dataset, experiment):
     """Every grouping, procedure and test on every label row of one cohort.
 
@@ -79,34 +118,8 @@ def cohort_task(dataset, experiment):
         bacteria for TreeBH 2-level), real (per grouping, test, procedure and level: the discoveries on the real labels).
     """
     start = time.time()
-    data = load(dataset)
-    rows = np.arange(len(data.y))
-    kept = prevalence_filter(data.X, experiment.prevalence, experiment.min_samples)
-    context = FeatureContext(axes=data.feature_axes[kept])
-    X = data.X[:, kept].tocsr()
-    n_genes = X.shape[1]
-    # The real labels are the last row, left out of every null summary
-    Y = label_permutations(data.y, dataset + "/full_data", N_SHUFFLES, SEED)
-    Y = np.vstack([Y, np.asarray(data.y, dtype=Y.dtype)[None, :]])
-    n_rows = N_SHUFFLES + 1
-
-    # Groupings on all samples (label-free): cluster 0..m-1 per gene, genes per cluster
-    labels = {name: fit_clusters(data, "full", rows, kept, clustering, context, experiment)[0][:, column]
-              for name, (clustering, column) in METHODS.items()}
-    labels[RANDOM] = shuffle_within(labels[LINKAGE], context.axes[:, 0])
-    groupings = {}
-    for name in GROUPINGS:
-        groups = np.unique(labels[name], return_inverse=True)[1]
-        groupings[name] = groups, np.bincount(groups)
-    # Bacteria 0..B-1: the bacterium of each cluster, clusters per bacterium
-    bacteria = np.unique(context.axes[:, 0], return_inverse=True)[1]
-    parents = {}
-    for name in TWO_LEVEL:
-        groups, sizes = groupings[name]
-        parent = np.empty(len(sizes), dtype=int)
-        parent[groups] = bacteria
-        assert np.array_equal(parent[groups], bacteria), f"{name}: a cluster spans several bacteria"
-        parents[name] = parent, np.bincount(parent)
+    X, Y, groupings, parents = prepare_cohort(dataset, experiment)
+    n_genes, n_rows = X.shape[1], N_SHUFFLES + 1
 
     counts, qq, real = [], [], []
     for test_name, prepare in TESTS.items():
@@ -130,16 +143,16 @@ def cohort_task(dataset, experiment):
                         below[name, "TreeBH"] += p_value_cdf(P, QQ_EDGES)
                     # TreeBH 2-level
                     if name in TWO_LEVEL:
-                        Q, n_bacteria, n_clusters, n_kept = tree_bh_2_level(p, order, groups, sizes, P, *parents[name],
-                                                                            ALPHA)
+                        Q, n_bacteria, kept_clusters, kept_genes = tree_bh_2_level(p, order, groups, sizes, P,
+                                                                                   *parents[name], ALPHA)
                         V[name, "TreeBH 2-level", "bacteria"][row] = n_bacteria
-                        V[name, "TreeBH 2-level", "clusters"][row] = n_clusters
-                        V[name, "TreeBH 2-level", "genes"][row] = n_kept
+                        V[name, "TreeBH 2-level", "clusters"][row] = np.count_nonzero(kept_clusters)
+                        V[name, "TreeBH 2-level", "genes"][row] = kept_genes.sum()
                         if row < N_SHUFFLES:
                             below[name, "TreeBH 2-level"] += p_value_cdf(Q, QQ_EDGES)
 
         for name, procedure in VARIANTS:
-            units = dict(bacteria=bacteria.max() + 1, clusters=len(groupings[name][1]), genes=n_genes)
+            units = dict(bacteria=len(parents[LINKAGE][1]), clusters=len(groupings[name][1]), genes=n_genes)
             variant = dict(dataset=dataset, method=name, test=test_name, procedure=procedure)
             for level in PROCEDURES[procedure]:
                 values = V[name, procedure, level]
@@ -189,27 +202,41 @@ def paired_tests(summary):
         DataFrame, one row per rule, test and comparison.
     """
     others = [name for name in GROUPINGS if name != "Identity"]
-    rows = []
+    rules = []
     for test in TESTS:
         wide = lambda procedure, level, value: summary[
             summary.test.eq(test) & summary.procedure.eq(procedure) & summary.level.eq(level)
             ].pivot(index="dataset", columns="method", values=value)
         share, share_2_level = [wide(procedure, "genes", "mean_share") for procedure in PROCEDURES]
         burst, burst_2_level = [np.log10(wide(procedure, "clusters", "burst_size")) for procedure in PROCEDURES]
-        rules = [("D2, false genes", "Identity", share[others].sub(share["Identity"], axis=0)),
-                 ("D3, burst size", RANDOM, burst[[LINKAGE]].sub(burst[RANDOM], axis=0)),
-                 ("T2, false genes, 2-level", "TreeBH", share_2_level[list(TWO_LEVEL)] - share[list(TWO_LEVEL)]),
-                 ("T3, burst size, 2-level", RANDOM, burst_2_level[[LINKAGE]].sub(burst_2_level[RANDOM], axis=0))]
-        for rule, baseline, differences in rules:
-            differences = differences.dropna()  # a cohort without any false discovery has no burst size
-            raw_p, adjusted = westfall_young(differences.to_numpy())
-            for method, p, p_adjusted in zip(differences, raw_p, adjusted):
-                difference = differences[method]
-                result = "no difference" if p_adjusted >= .05 else "lower" if difference.mean() < 0 else "higher"
-                rows.append(dict(rule=rule, test=test, method=method, baseline=baseline, n_cohorts=len(difference),
-                                 mean_difference=difference.mean(), median_difference=difference.median(),
-                                 cohorts_lower=int(np.sum(difference < 0)), raw_p=p, adjusted_p=p_adjusted,
-                                 result=result))
+        rules += [
+            ("D2, false genes", test, "Identity", share[others].sub(share["Identity"], axis=0)),
+            ("D3, burst size", test, RANDOM, burst[[LINKAGE]].sub(burst[RANDOM], axis=0)),
+            ("T2, false genes, 2-level", test, "TreeBH", share_2_level[list(TWO_LEVEL)] - share[list(TWO_LEVEL)]),
+            ("T3, burst size, 2-level", test, RANDOM, burst_2_level[[LINKAGE]].sub(burst_2_level[RANDOM], axis=0))]
+    return compare(rules)
+
+
+def compare(rules):
+    """Two-sided paired sign-flip tests over the cohorts, Westfall-Young adjusted within each rule and test.
+
+    Args:
+        rules: List of (rule, test, baseline, differences), differences a cohorts × methods DataFrame.
+
+    Returns:
+        DataFrame, one row per rule, test and method, with the result "lower", "higher" or "no difference".
+    """
+    rows = []
+    for rule, test, baseline, differences in rules:
+        differences = differences.dropna()  # a cohort without any false discovery has no burst size
+        raw_p, adjusted = westfall_young(differences.to_numpy())
+        for method, p, p_adjusted in zip(differences, raw_p, adjusted):
+            difference = differences[method]
+            result = "no difference" if p_adjusted >= .05 else "lower" if difference.mean() < 0 else "higher"
+            rows.append(dict(rule=rule, test=test, method=method, baseline=baseline, n_cohorts=len(difference),
+                             mean_difference=difference.mean(), median_difference=difference.median(),
+                             cohorts_lower=int(np.sum(difference < 0)), raw_p=p, adjusted_p=p_adjusted,
+                             result=result))
     return pd.DataFrame(rows).sort_values("rule", kind="stable")
 
 

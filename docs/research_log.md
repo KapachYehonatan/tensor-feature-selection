@@ -2148,6 +2148,92 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   shrink (99% quantile); the 90% and 95% quantiles rise.
 - Decision: (pending, user)
 
+## 2026-12-16 E21: Focused BH, keeping one discovery per cluster  [experiment]
+- Question: does Focused BH (Katsevich, Sabatti & Bogomolov 2023) keep the error rate at q = 0.10 when its filter is our
+  clustering, how many false discoveries does it make compared with TreeBH, and how redundant are its discoveries on the real
+  labels?
+- Why: BH counts every gene, so copies of one signal count many times (literature search of 2026-12-16, `docs/references.md`).
+  Focused BH is a separate correction whose FDR holds for the list kept after the filter. A planted signal is postponed (user).
+- Spec (approved 2026-12-16; `experiments/focused_bh.py`; definitions in `docs/stages/3_test.md`, "Focused BH (E21)"):
+  - Filter: one gene per cluster, the lead gene. Groupings: Identity (no filter), Bacteria collapse, Gene collapse, SAL, SBJ,
+    and Random clusters (control, shuffled labels only). Tests: Mann-Whitney, two-part.
+  - Versions: Focused BH (expects $d t$ false genes at threshold t) and Permutation Focused BH (expects the mean number of
+    clusters hit under shuffled labels; no proof). Compared with TreeBH and TreeBH 2-level of E20b.
+  - Fixed: as E20b (15 cohorts, all samples, the same 999 shuffles and the real labels, cached partitions).
+  - Rules per test: F1 each grouping and version keeps its level (mean over cohorts ≤ 0.10 + 2 SE, at most 1 of 15 above
+    0.119); F2 share of false clusters, Permutation Focused BH against TreeBH, SAL and SBJ, two-sided; F3 SAL has smaller
+    bursts than Random clusters, Permutation Focused BH (clusters). F2, F3: paired sign-flip over cohorts, p < 0.05 (F2
+    Westfall–Young adjusted).
+  - Real labels, descriptive: Top-K NNR (K = 10–1,000, primary 50) and redundancy reduction of the whole list against plain BH's
+    list. No rule: one gene per cluster lowers redundancy partly by construction.
+  - Pilot: JoS_2022 and LiJ_2017; passes if, in every shuffle and on the real labels, Identity with Focused BH equals BH, no
+    grouping rejects more genes than BH with Focused BH, clusters and genes are wrong in the same shuffles, and the TreeBH lists
+    have the sizes of E20b.
+- Ran: pilot passed (16 checks, 0 mismatches); full run on 15 cohorts at 48 cores, at most 715 s and 16.0 GB per cohort. 120
+  checks, 0 mismatches. Addition after the pilot, outside the rules: λ at equal K is saved too (see limitations).
+- Result (`outputs/3_test/E21_focused_bh/`):
+  - **F1, valid: passes** for all 6 groupings, both versions and both tests. Largest cohort 0.099 (Bacteria collapse, two-part).
+  - **F2, false clusters, Permutation Focused BH against TreeBH:** SBJ lower (adjusted p = 0.008 and 0.013, 10 and 11 of 15
+    cohorts, median ratio 0.77 and 0.71; Mann-Whitney and two-part); SAL no difference (p = 0.24 and 0.15).
+  - **F3, smaller bursts than Random clusters: passes**, 15 of 15 cohorts, p = 0.0001 for both tests; median ratio 0.24 and 0.14.
+
+    Error rate, and mean number of false clusters given at least one (shuffles pooled over the cohorts):
+
+    | Test | Grouping | TreeBH | Focused BH | Permutation Focused BH | TreeBH 2-level |
+    |---|---|---|---|---|---|
+    | Mann-Whitney | SAL | 6.7%, 72 | 2.9%, 24 | 7.2%, 72 | 5.6%, 8.3 |
+    | Mann-Whitney | SBJ | 7.0%, 122 | 2.8%, 27 | 7.9%, 80 | 5.6%, 7.3 |
+    | Mann-Whitney | Random | 4.7%, 522 | 3.1%, 165 | 6.1%, 303 | 4.0%, 70 |
+    | Mann-Whitney | Identity | 3.9%, 1,777 | 3.9%, 1,777 | 5.3%, 1,323 | – |
+    | Two-part | SAL | 7.4%, 19 | 4.4%, 4.1 | 8.5%, 13 | 6.1%, 2.8 |
+    | Two-part | SBJ | 7.4%, 52 | 4.3%, 5.8 | 8.9%, 28 | 6.1%, 2.1 |
+    | Two-part | Random | 6.2%, 173 | 4.5%, 47 | 6.5%, 89 | 5.2%, 29 |
+    | Two-part | Identity | 5.0%, 669 | 5.0%, 669 | 5.5%, 651 | – |
+
+  - Real labels (counts, truth unknown; median ratio to TreeBH over cohorts with at least 50 TreeBH discoveries): clusters found by
+    Focused BH 0.43 (SAL, both tests), 0.41 and 0.39 (SBJ); by Permutation Focused BH 0.98 and 0.93 (SAL), 0.94 and 0.90 (SBJ).
+  - Real labels, Top-50 NNR of Permutation Focused BH, medians over the cohorts that reach 50 with all four (14 and 12): Identity 0.76
+    and 0.74, Gene collapse 0.74 and 0.74, SAL 0.49 and 0.47, SBJ 0.47 and 0.48. SAL is below Identity in 14 of 14 and 12 of 12
+    cohorts, SBJ in 13 and 12. The procedure hardly changes it. Chance level about 0.02. λ at K = 50: Identity 110, SAL 41, SBJ 36
+    (Mann-Whitney).
+  - Redundancy reduction of the whole list, medians: about 0.3–0.4 for SAL and SBJ with TreeBH and Permutation Focused BH, about
+    0 or below with Focused BH (–0.14 to 0.02).
+- Conclusion: Focused BH is valid here but strict: with our clusterings it keeps less than half of TreeBH's clusters. The permutation
+  version keeps its level under shuffled labels and finds about as many clusters as TreeBH, so neither version clearly adds to TreeBH. The
+  lower redundancy comes from the clustering, not from the correction.
+- Limitations: the level of the permutation version is shown only with no associated gene, and it has no proof. The redundancy
+  reduction of the whole list also depends on its length: the most significant genes all follow the labels, hence each other, so
+  a short strict list has a high λ; Focused BH's low values are partly this. One gene per cluster lowers redundancy partly by
+  construction. Small cohorts are unstable: in LiJ_2017 (Mann-Whitney) BH finds 60 genes and the permutation version none. The
+  threshold grid (20 per decade) rounds p-values up by at most 12%.
+- Decision: (pending, user)
+
+## 2026-12-17 Does TreeBH reduce the redundancy of its discoveries?  [exploratory]
+- Question: on the real labels, are the top discoveries of the E20b pipelines less redundant than plain BH's? Groupings:
+  Identity, Bacteria collapse, Gene collapse (TreeBH; with Identity it is BH); Random clusters, SAL, SBJ (TreeBH 2-level).
+- Measure: Top-50 NNR (mean over the 50 most significant discoveries of the largest Spearman ρ² with another one; chance
+  level about 0.03), for two lists per pipeline: TreeBH's gene list (every kept gene, by p-value), and one lead gene per
+  discovered cluster (E21's lists; Random clusters computed here). A cohort counts only with at least 50 discoveries.
+- Look (15 cohorts, both tests; `outputs/3_test/looks/2026-12-17_redundancy_e20b/`, code in the scratchpad). The kept genes and
+  clusters match E21's saved counts in every cohort. Means over cohorts (Mann-Whitney / two-part):
+
+  | Grouping (procedure) | Gene list | One lead per cluster |
+  |---|---|---|
+  | Identity (BH) | 0.74 / 0.75 | 0.74 / 0.75 |
+  | Bacteria collapse (TreeBH) | 0.76 / 0.75 | 0.34 / 0.31 (7 cohorts) |
+  | Gene collapse (TreeBH) | 0.74 / 0.75 | 0.74 / 0.75 |
+  | Random clusters (TreeBH 2-level) | 0.76 / 0.76 | 0.74 / 0.74 |
+  | SAL (TreeBH 2-level) | 0.76 / 0.75 | 0.49 / 0.47 |
+  | SBJ (TreeBH 2-level) | 0.76 / 0.75 | 0.50 / 0.48 |
+
+- Reading: TreeBH's Top-50 genes are BH's Top-50 (at least 40 of 50 shared, nearly always all 50): the most significant
+  genes select their clusters and pass BH inside them. So TreeBH does not lower the redundancy of the top discoveries; its gain is
+  in counting (fewer false clusters, smaller bursts; E20b). Only reporting one gene per cluster lowers it, and only with clusters
+  that hold the near-copies: SAL and SBJ remove about a third, random clusters of the same sizes nothing.
+- The redundancy reduction of the whole list (E21) was dropped here: it depends on the list length (a short, strict list has a
+  high λ), so it ranks TreeBH 2-level's short lists below BH's for that reason.
+- Not looked at: K other than 50, whether a lead gene's near-copies really share its SAL cluster.
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real
