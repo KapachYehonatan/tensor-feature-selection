@@ -132,9 +132,8 @@ runs an all-samples pass (no CV: partition, Top-K and metric on all samples, as 
 setsid nohup .venv/bin/python -m experiments.run_limited experiments.heldout_top_k --cpus 48 > /dev/null 2>&1 < /dev/null &
 ```
 
-`experiments.discovery_redundancy` (E22, descriptive) measures the redundancy of the discoveries against shuffled labels, and the
-similarity within and between the clusters behind them. It writes two figures, `discovery_redundancy.png` and
-`cluster_similarity.png`. Finished cohorts are kept in `tables/parts/`; `--pilot` writes to `pilot/` and `--plot-only` redraws:
+`experiments.discovery_redundancy` (E22, descriptive) measures the redundancy of the discoveries against shuffled labels and
+writes one figure, `discovery_redundancy.png`. Finished cohorts are kept in `tables/parts/`; `--pilot` writes to `pilot/` and `--plot-only` redraws:
 ```bash
 setsid nohup .venv/bin/python -m experiments.run_limited experiments.discovery_redundancy --cpus 48 > /dev/null 2>&1 < /dev/null &
 ```

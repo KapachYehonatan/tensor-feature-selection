@@ -1263,53 +1263,6 @@ def plot_discovery_redundancy(experiment, table, metrics, methods, k):
     save_figure(fig, experiment, "discovery_redundancy.png")
 
 
-def plot_cluster_similarity(experiment, table, measures, methods, reference):
-    """E22 main figure 2: similarity within and between clusters per method, and the trade-off between the two with the
-    reference method cut at several levels.
-
-    Args:
-        experiment: The Experiment.
-        table: One row per cohort and partition: method, level (NaN unless a cut of the reference) and the measures.
-        measures: Measure -> axis label: within clusters, between clusters.
-        methods: Method name -> tick label, in display order.
-        reference: Name of the reference method.
-    """
-    groupings, cuts = table[table.level.isna()], table[table.level.notna()]
-    rng = np.random.default_rng(0)  # jitter of the cohort dots
-    fig, axes = plt.subplots(1, len(measures) + 1, figsize=(4.9 * (len(measures) + 1), 4.9))
-    notes = ("higher = tighter clusters", "lower = more distinct clusters")
-    for ax, (measure, label), note in zip(axes, measures.items(), notes):
-        method_panel(ax, groupings.assign(value=groupings[measure]), methods, label, rng)
-        ax.set_title(note, fontsize=10, pad=14)
-
-    # Trade-off: medians over cohorts, the cuts of the reference as a curve
-    ax = axes[-1]
-    within, between = measures
-    curve = cuts.groupby("level")[[within, between]].median()
-    ax.plot(curve[within], curve[between], "-o", color=METHOD_COLORS[reference], ms=5, zorder=1,
-            label=f"{methods[reference]} cut at r = {curve.index.min():g} to {curve.index.max():g}")
-    for level, point in curve.iterrows():
-        ax.annotate(f"{level:g}", point, xytext=(-4, -13), textcoords="offset points", ha="center", fontsize=8)
-    for name, tick in methods.items():
-        if name == reference:
-            continue
-        points = groupings.loc[groupings.method.eq(name), [within, between]]
-        low, median, high = points.quantile([.25, .5, .75]).to_numpy()
-        ax.errorbar(*median, xerr=np.column_stack([median - low, high - median])[:1].T,
-                    yerr=np.column_stack([median - low, high - median])[1:].T, fmt="o", ms=7, color=METHOD_COLORS[name],
-                    markeredgecolor="black", markeredgewidth=.8, label=tick.replace("\n", " "))
-    ax.set_xlabel(measures[within], fontsize=9)
-    ax.set_ylabel(measures[between], fontsize=9)
-    ax.set_title("trade-off; bottom right = better", fontsize=10, pad=14)
-    ax.grid(alpha=.2)
-    ax.legend(fontsize=8)
-    fig.suptitle("Similarity within and between clusters, from the genes themselves (all samples)\n"
-                 "Dots: cohorts; large dot and bar: median and quartiles. Adjusted RV: 0 = chance, 1 = same signal.",
-                 fontsize=11)
-    fig.tight_layout()
-    save_figure(fig, experiment, "cluster_similarity.png")
-
-
 def test_slug(test):
     """File-name form of a test name ("Mann-Whitney" -> "mann_whitney")."""
     return test.lower().replace("-", "_").replace(" ", "_")

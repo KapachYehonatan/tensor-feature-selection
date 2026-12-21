@@ -1,16 +1,13 @@
-"""E22 (descriptive): are the discoveries of a method redundant, and how similar are the clusters behind them?
+"""E22 (descriptive): are the discoveries of a method redundant?
 
-All samples, no tests between methods. Two main figures:
-- discovery_redundancy: the Top-20 lead genes (one per discovered cluster, real labels). Mean pairwise and nearest-neighbour
-  |rho|, plain and given y, minus the cohort's null mean: the Top-20 genes by p-value under each label shuffle.
-- cluster_similarity: rho^2 within clusters and the adjusted RV coefficient between clusters, from the genes themselves
-  (no cluster mean), with signed average linkage (SAL) cut at several levels r as a reference curve.
+All samples, no tests between methods. One main figure, discovery_redundancy: the Top-20 lead genes (one per discovered
+cluster, real labels). Mean pairwise and nearest-neighbour |rho|, plain and given y, minus the cohort's null mean: the
+Top-20 genes by p-value under each label shuffle.
 
-Spec: docs/research_log.md, E22; definitions: docs/stages/1_clustering.md and docs/stages/3_test.md.
+Spec: docs/research_log.md, E22; definitions: docs/stages/3_test.md.
 """
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import replace
-from functools import partial
 import argparse
 import resource
 import time
@@ -19,61 +16,21 @@ import numpy as np
 import pandas as pd
 
 from datasets.catalog import COHORTS
-from datasets.loading import load
-from evaluation.clustering import cluster_similarity
 from evaluation.selection import list_correlations
 from experiments import grouped_testing
 from experiments.focused_bh import tree_clusters
 from experiments.global_null import BATCH, N_SHUFFLES
 from experiments.grouped_testing import LINKAGE, RANDOM, TESTS, TWO_LEVEL, prepare_cohort
 from experiments.nested_prediction import CORES
-from methods.clustering.agglomerative import average_levels, per_bacterium
-from methods.clustering.aggregation import standardized_ranks
-from methods.preprocessing import prevalence_filter
-from reporting.plots import plot_cluster_similarity, plot_discovery_redundancy
+from reporting.plots import plot_discovery_redundancy
 
 SBJ = "Signed Bernoulli-join - bacteria"
 LABELS = {"Identity": "Identity", "Bacteria collapse": "Bacteria\ncollapse", "Gene collapse": "Gene\ncollapse",
           RANDOM: "Random\nclusters", LINKAGE: "SAL", SBJ: "SBJ"}  # display order
-LEVELS = (.3, .4, .5, .6, .7, .8, .9)  # merge levels r of the SAL curve
 TOP_K = (20, 50)  # 20 is drawn
 REDUNDANCY = {"mean_abs": "Mean pairwise |ρ|", "nnr_abs": "Nearest-neighbour |ρ|",
               "mean_abs_given_y": "Mean pairwise |ρ| given y", "nnr_abs_given_y": "Nearest-neighbour |ρ| given y"}
-SIMILARITY = {"within": "Within-cluster ρ² (per gene)", "rv_adjusted": "Adjusted RV between clusters (per pair of genes)"}
 EXPERIMENT = replace(grouped_testing.EXPERIMENT, name="discovery_redundancy")
-
-
-def similarity_rows(dataset, X, groupings, experiment):
-    """Similarity within and between the clusters of every grouping, and of SAL cut at every level.
-
-    Args:
-        dataset: Dataset name.
-        X: Samples × genes matrix.
-        groupings: Name -> (cluster 0..m-1 per gene, genes per cluster).
-        experiment: The Experiment (prevalence settings).
-
-    Returns:
-        DataFrame, one row per partition (level: r of the SAL cuts, NaN for the other groupings).
-    """
-    data = load(dataset)
-    kept = prevalence_filter(data.X, experiment.prevalence, experiment.min_samples)
-    bacteria = data.feature_axes[kept][:, 0]
-    # One SAL tree per bacterium, cut at every level
-    cuts = per_bacterium(X, bacteria, partial(average_levels, signed=True), [LEVELS] * len(np.unique(bacteria)))
-    cuts = {f"Signed average ρ² r = {level:g}": cuts[:, i] for i, level in enumerate(LEVELS)}
-    saved = groupings[LINKAGE][0]
-    n_pairs = len(np.unique(np.column_stack((cuts[LINKAGE], saved)), axis=0))
-    assert n_pairs == len(np.unique(saved)) == len(np.unique(cuts[LINKAGE])), "the cut at r = 0.7 is not the saved SAL"
-
-    ranks = standardized_ranks(X.toarray())
-    # SAL at r = 0.7 appears twice: as a grouping and as a point of the curve
-    partitions = [(name, np.nan, groups) for name, (groups, _) in groupings.items()]
-    partitions += [(name, level, groups) for (name, groups), level in zip(cuts.items(), LEVELS)]
-    return pd.DataFrame([dict(dataset=dataset, method=name, level=level,
-                              compression=len(np.unique(groups)) / len(groups),
-                              largest_cluster=np.unique(groups, return_counts=True)[1].max(),
-                              **cluster_similarity(ranks, groups))
-                         for name, level, groups in partitions]).astype(dict(level=float))
 
 
 def top_k_rows(X, genes, y, key):
@@ -140,12 +97,10 @@ def cohort_task(dataset, experiment):
     """
     start = time.time()
     X, Y, groupings, parents = prepare_cohort(dataset, experiment)
-    similarity = similarity_rows(dataset, X, groupings, experiment)
-    print(f"{dataset} clusters: {time.time() - start:.0f} s", flush=True)
     redundancy, null = redundancy_rows(dataset, X, Y, groupings, parents, experiment)
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
     print(f"{dataset}: {time.time() - start:.0f} s, peak {peak:.1f} GB", flush=True)
-    return dict(cluster_similarity=similarity, redundancy_null=null, redundancy=redundancy)
+    return dict(redundancy_null=null, redundancy=redundancy)
 
 
 def against_null(redundancy, null):
@@ -165,32 +120,9 @@ def against_null(redundancy, null):
     return table.assign(difference=table.real - table.null_mean)
 
 
-def sbj_against_sal(similarity):
-    """SBJ against SAL in the same cohort, with SAL interpolated between its levels to SBJ's within-cluster rho^2 or to
-    its number of clusters.
-
-    Args:
-        similarity: Rows of similarity_rows.
-
-    Returns:
-        DataFrame: dataset, matched (the quantity held equal), measure, sbj, sal, relative (sbj / sal - 1).
-    """
-    rows = []
-    for dataset, cohort in similarity.groupby("dataset"):
-        sbj = cohort[cohort.method.eq(SBJ)].iloc[0]
-        sal = cohort.dropna(subset=["level"]).sort_values("level")
-        for matched, other in (("within", "compression"), ("compression", "within")):
-            assert sal[matched].min() <= sbj[matched] <= sal[matched].max(), f"{dataset}: SBJ is outside SAL's levels"
-            for measure in ("rv_adjusted", "rv_adjusted_unweighted", other, "level"):
-                rows.append(dict(dataset=dataset, matched=matched, measure=measure, sbj=sbj[measure],
-                                 sal=np.interp(sbj[matched], sal[matched], sal[measure])))
-    table = pd.DataFrame(rows)
-    return table.assign(relative=table.sbj / table.sal - 1)
-
-
 def main():
     """Command line: run the missing cohorts (unless --plot-only; finished ones are kept in tables/parts), then summarise
-    and draw the two figures."""
+    and draw the figure."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", default=list(COHORTS), help="Cohorts (default: the 15).")
     parser.add_argument("--processes", type=int, default=4, help="Cohorts run at once (each up to about 31 GB).")
@@ -215,24 +147,16 @@ def main():
     # Gather the finished cohorts
     done = [dataset for dataset in args.datasets if finished(dataset)]
     gather = lambda kind: pd.concat([pd.read_csv(part_name(dataset, kind)) for dataset in done], ignore_index=True)
-    similarity = gather("cluster_similarity")
     redundancy = against_null(gather("redundancy"), gather("redundancy_null"))
-    matched = sbj_against_sal(similarity)
-    for name, table in dict(cluster_similarity=similarity, redundancy=redundancy, sbj_against_sal=matched).items():
-        table.to_csv(experiment.tables / f"{name}.csv", index=False)
+    redundancy.to_csv(experiment.tables / "redundancy.csv", index=False)
 
     # Medians over cohorts
     pd.set_option("display.width", 250)
     print(f"{len(done)} cohorts")
     print(redundancy.pivot_table(index=["K", "test", "metric"], columns="method", values="difference",
                                  aggfunc="median")[list(LABELS)].round(3).to_string())
-    print(similarity.groupby("method")[["compression", "largest_cluster", *SIMILARITY, "rv_adjusted_unweighted"]].median().round(4).to_string())
-    print(matched.groupby(["matched", "measure"]).agg(
-        sbj=("sbj", "median"), sal=("sal", "median"), relative=("relative", "median"),
-        sbj_higher=("relative", lambda values: int((values > 0).sum())), n=("relative", "count")).round(4).to_string())
 
     plot_discovery_redundancy(experiment, redundancy[redundancy.K.eq(TOP_K[0])], REDUNDANCY, LABELS, TOP_K[0])
-    plot_cluster_similarity(experiment, similarity, SIMILARITY, LABELS, LINKAGE)
 
 
 if __name__ == "__main__":
