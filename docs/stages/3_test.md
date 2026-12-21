@@ -387,3 +387,25 @@ order of $p$.
 **Figures** (`outputs/3_test/E21_focused_bh/figures/`). `null_rate_by_pipeline`, `false_rejection_tail`, `burst_size` and
 `false_discovery_density_focused` / `_permutation` as in E20b; `topk_redundancy`: Top-K NNR against K per cohort;
 `redundancy_summary`: both measures over the cohorts.
+
+## Redundancy of the lead genes against the cohort's null (E22)
+Code: `evaluation/selection.py: list_correlations`, `experiments/discovery_redundancy.py`. Figure: `discovery_redundancy.png`.
+
+**List.** The lead genes of a method's discovered clusters on the real labels, in increasing order of $p$; Top-K with K = 20
+(50 is saved). A cohort counts only if the list has at least K genes.
+
+**Metrics.** $\rho_{kl}$ is the Spearman correlation of listed genes $k$ and $l$, and $\rho_{yk}$ that of gene $k$ with $y$. Given $y$,
+it is replaced by the partial correlation, which removes what the two genes share only through $y$:
+
+$$
+\rho_{kl \cdot y} = \frac{\rho_{kl} - \rho_{yk} \rho_{yl}}{\sqrt{(1 - \rho_{yk}^2)(1 - \rho_{yl}^2)}}
+$$
+
+- Mean pairwise: the mean of $\lvert \rho_{kl} \rvert$ over the pairs of the list.
+- Nearest neighbour: the mean over $l$ of $\max_{k \ne l} \lvert \rho_{kl} \rvert$.
+- Both again with $\rho_{kl \cdot y}$. Four metrics in total, each between 0 and 1 (1 = copies).
+
+**Null.** Under each of the 999 label shuffles, the K genes with the smallest p-values (no clustering) are scored against those
+shuffled labels. Reported: the real value minus the cohort's null mean, so 0 = as redundant as the most significant genes under
+shuffled labels. The null matches the selection, not the strength: the plain versions rise with the association with $y$, the
+versions given $y$ do not (checked on toy data for independent genes).

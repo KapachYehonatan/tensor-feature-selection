@@ -2234,6 +2234,185 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   high λ), so it ranks TreeBH 2-level's short lists below BH's for that reason.
 - Not looked at: K other than 50, whether a lead gene's near-copies really share its SAL cluster.
 
+## 2026-12-17 Redundancy of the discovery lists against a selection-matched null  [exploratory]
+- Question: are the top discoveries more redundant than the most significant genes under shuffled labels, and do the
+  listed genes give the same information about y? Literature search first (`docs/references.md`, "Is a discovery set more
+  redundant than its shared association with y explains?"): no set-level test exists, and the earlier chance level (each
+  column shuffled independently) leaves out the correlation that selection on y creates.
+- Lists (real labels): one lead gene per discovered cluster, ordered by p, Top-K with K = 20 (primary; Bacteria collapse
+  reaches it in 10 cohorts against 7 at K = 50) and K = 50. Identity (BH), Bacteria collapse and Gene collapse (TreeBH), Random
+  clusters, SAL and SBJ (TreeBH 2-level); Mann-Whitney and two-part. A cohort counts only if the list has at least K discoveries.
+- Null (user): Identity's Top-K genes by p-value under each of the 999 stored shuffles, scored against those shuffled labels.
+  One null per cohort, test and K, shared by all lists.
+- Metrics, each in a Pearson (raw values) and a Spearman (ranks) version:
+  1. mean $\rho_{kl}^2$ over the pairs of the list;
+  2. NNR;
+  3. evidence gain of $z_l$ given $z_k$: $(f^2(\{k, l\}) - f^2(\{k\})) / f^2(\{l\})$, with $f^2 = R^2 / (1 - R^2)$ of
+     the linear regression of $y$ on the features, computed from the three correlations. For binary $y$, $f^2$ is
+     proportional to Mahalanobis $D^2$, so it adds up over features uncorrelated within class. 1 = independent evidence, 0 = a
+     copy, above 1 = complementary. Summed over the list as a ratio of sums: 3a given each feature's nearest neighbour,
+     3b over all pairs.
+- Metric 3 design history: the user asked for a partial-correlation metric, first Shapley-style over subsets. The plan then used
+  the first-order partial correlation share $\rho^2_{y l \cdot k} / \rho^2_{yl}$. Its behaviour test failed (toy, n = 200,
+  d = 2,000, Top-K by AUROC, 20 replicates). For independent evidence it gave 0.97, 0.83 and 0.69 as the AUROC rose (null, 0.71,
+  0.85), so a list with stronger features would look more redundant. The evidence gain gave 1.01 in all three cases, 0.64 for blocks
+  of copies (3a: 0.06) and 16 for a complementary pair. It was adopted (user). Its nearest-neighbour version (3a) is biased low:
+  0.73–0.81 for independent evidence, because the neighbour is picked by its largest sample correlation. The shuffle null contains
+  the same bias. Checked against brute-force OLS on a toy example: exact.
+- Look (`outputs/3_test/looks/2026-12-17_redundancy_vs_null/`; code in the scratchpad). The discovered clusters equal E20b's
+  saved counts in all 180 lists. The Spearman NNR at K = 50 equals the 2026-12-17 look (147 lists, difference ≤ 2e-6).
+  Run time at most 308 s per cohort.
+- The final metrics ($\lvert \rho \rvert$, plain and given y) and the main figure are in E22 (2026-12-20). This entry keeps the first version
+  and why it changed.
+
+  Spearman, K = 20, medians over cohorts (in brackets: cohorts with the real value below their own null mean / cohorts):
+
+  | List | NNR, Mann-Whitney | NNR, two-part | 3b evidence, Mann-Whitney | 3b evidence, two-part |
+  |---|---|---|---|---|
+  | Null (median) | 0.42 | 0.36 | 0.79 | 0.88 |
+  | Identity (BH) | 0.76 (0/15) | 0.76 (0/13) | 0.37 (15/15) | 0.35 (13/13) |
+  | Gene collapse | 0.75 (0/14) | 0.76 (0/13) | 0.39 (14/14) | 0.35 (13/13) |
+  | Random clusters | 0.72 (0/14) | 0.74 (0/13) | 0.33 (14/14) | 0.34 (13/13) |
+  | SAL | 0.48 (2/13) | 0.44 (1/13) | 0.54 (12/13) | 0.57 (13/13) |
+  | SBJ | 0.44 (7/13) | 0.41 (3/13) | 0.57 (12/13) | 0.61 (13/13) |
+  | Bacteria collapse | 0.31 (7/10) | 0.23 (8/10) | 0.76 (6/10) | 0.79 (9/10) |
+
+  Pearson gives the same order, and so does K = 50. With Pearson, SAL and SBJ have a mean $\rho^2$ about at the null (0.11–0.15
+  against 0.11–0.13). Metric 3a orders the lists like 3b (Spearman, Mann-Whitney: Identity 0.11, SAL 0.23, SBJ 0.28, Bacteria
+  collapse 0.37; null 0.36).
+- Reading:
+  - The lead genes of Identity, Gene collapse and Random clusters are more redundant than the null mean in every cohort and on
+    every metric (Spearman). Single cohorts are less clear, because the null varies a lot between shuffles: Identity lies inside
+    the 5–95% null range in 6/15 (Mann-Whitney) and 4/13 (two-part) cohorts for NNR, and in 7/15 and 1/13 for 3b.
+    Their top genes largely repeat one signal: each adds about a third of its own evidence given one other listed gene
+    (3b about 0.35), and about a tenth given its nearest neighbour.
+  - SAL and SBJ bring the correlation metrics close to the null but not the evidence. Their leads still add only 0.54–0.61 of
+    their evidence, against 0.79–0.88 for the null, in 12–13 of 13 cohorts. So the leads of different clusters are less
+    correlated, but they still largely carry the same information about y.
+  - Bacteria collapse is below the null on NNR and close to it on the other metrics. Its leads come from different bacteria.
+- Caveat: the null is matched on selection, not on effect size. The real lists' mean $\rho^2(z_l, y)$ is about 2.5–6 times the
+  null's (Spearman, K = 20: 0.10–0.19 against 0.03–0.07), and shared association raises the correlation metrics with effect size
+  (2026-12-17 toy: NNR 0.08 at AUROC 0.71, 0.32 at 0.90). Metrics 1–2 are therefore biased against the real lists. Metric 3 is
+  not: its independent-evidence value is 1 at every effect size.
+- From metric 3 to E22's metrics (user, 2026-12-20). Metric 3 was hard to read, so it was replaced by metrics 1 and 2 on the partial
+  correlation $\rho_{kl \cdot y}$ of two listed genes given y (definition: `docs/stages/3_test.md`), first squared, then as
+  $\lvert \rho_{kl \cdot y} \rvert$.
+  - Why metric 3b disagrees (it puts SAL and SBJ clearly on the redundant side of the null). 3b was recomputed with its parts
+    switched off: all genes equally strong, and the sign of $\rho_{kl \cdot y}$ ignored. Real minus null, median over cohorts
+    (Spearman, K = 20; Mann-Whitney / two-part):
+
+  | List | 3b | 3b, equal strengths | 3b, sign ignored | mean $\lvert \rho_{kl \cdot y} \rvert$ | mean $\rho_{kl \cdot y}^2$ |
+  |---|---|---|---|---|---|
+  | SAL | -0.25 / -0.30 | -0.26 / -0.34 | -0.20 / -0.24 | 0.14 / 0.17 | 0.04 / 0.05 |
+  | SBJ | -0.22 / -0.27 | -0.21 / -0.32 | -0.14 / -0.21 | 0.08 / 0.11 | -0.00 / 0.03 |
+
+    - Strength does not explain the gap. Sign explains about 20–35% of it: the null lists have 29–37% negative (complementary)
+      pairs (genes oriented by their association with y), SAL and SBJ 0–10%.
+    - The rest is the scale. In SAL and SBJ 51–55% of the pairs have a mild correlation (0.1–0.5), against 27% in the null,
+      where a few strong pairs sit among near-zero ones. Squaring hides mild correlation; 3b and $\lvert \rho \rvert$ do not.
+    - Reading: SAL and SBJ remove the near-copies, down to about the null level, but a broad mild correlation given y remains,
+      above the null. So "SAL and SBJ are at the null" holds only on the squared scale.
+- Not looked at: whether the evidence overlap of SAL leads is within a bacterium or between bacteria; conditioning on more than
+  one other feature; gene lists (they equal BH's Top-K; 2026-12-17 look).
+
+## 2026-12-20 E22: Redundancy of the discovery set, and similarity of the clusters behind it  [experiment, descriptive]
+- Questions: (1) are the discoveries of a method more redundant than the most significant genes under shuffled labels? (2) how similar are
+  the genes within and between its clusters? The earlier stage 1 metrics (fidelity, redundancy reduction) measure the cluster mean, which
+  is no longer tested, so (2) needs metrics on the genes themselves.
+- Origin: the metrics were chosen with the user in exploratory steps (2026-12-17 look; literature searches of 2026-12-17 and 2026-12-20 in
+  `docs/references.md`) on these same cohorts. Descriptive: no tests, no decision rule.
+- Spec (`experiments/discovery_redundancy.py`; definitions in `docs/stages/3_test.md` and `docs/stages/1_clustering.md`):
+  - Fixed: 15 cohorts, all samples, Mann-Whitney and two-part tests, q = 0.10, the 999 stored shuffles.
+  - Methods: Identity, Bacteria collapse, Gene collapse (TreeBH); Random clusters, SAL, SBJ (TreeBH 2-level).
+  - Figure 1, `discovery_redundancy.png`: mean pairwise and nearest-neighbour $\lvert \rho \rvert$ of the Top-20 lead genes, plain and
+    given y, minus the cohort's null mean (Top-20 genes by p-value under each shuffle). K = 50 in the table.
+  - Figure 2, `cluster_similarity.png`: mean within-cluster $\rho^2$ per gene, and the adjusted RV coefficient between clusters (0 = chance),
+    averaged with weights $\lvert A \rvert \lvert B \rvert$, so every pair of genes counts equally (user, 2026-12-20; first version: every pair of
+    clusters equally, also for pairs of the same bacterium, panel removed). SAL cut at r = 0.3 to 0.9 from one tree is the reference curve.
+- Behaviour tests (toy data):
+  - Given y: independent genes stay at chance at every strength (mean 0.06, nearest neighbour 0.15–0.16). The plain versions rise with strength.
+  - Cluster metrics (expectations fixed before): 6 of 7 cases pass. Plain RV rises with noise for perfectly separated clusters (0.005 to
+    0.026) and is 0.67 for unrelated noise sets of 400 genes; the adjusted RV stays at 0, so it is the one used.
+  - Failed case: a cluster split in two should give 0.013 at every noise level, but gives 0.008 at high noise. Self-pairs weigh more in small,
+    loose clusters, so RV understates their similarity (singletons are the extreme).
+  - Weighted RV (signals of 400, 40 and 5 genes, expectations fixed before): 5 of 5 pass. True clusters and pure noise at chance; a large signal split
+    in two gives its share of the gene pairs at every noise level. Not covered: a weak background shared by all genes, which matters below.
+- Ran: 15 cohorts, 4 at once on 48 cores, under 40 min (at most 848 s and 31.3 GB per cohort). Checks: the 301 real lists and 59,940 null lists equal the
+  same-day exploratory run exactly, and so do the within $\rho^2$ and the unweighted RV (≤ 1e-15). The SAL cut at r = 0.7 equals the saved SAL.
+- Result 1, redundancy minus null (`outputs/3_test/E22_discovery_redundancy/`). K = 20, medians over cohorts, Mann-Whitney / two-part (in
+  brackets: cohorts above their null mean / cohorts with at least 20 discoveries):
+
+  | List | Mean | Nearest neighbour | Mean given y | Nearest neighbour given y |
+  |---|---|---|---|---|
+  | Identity (BH) | 0.38 (15/15) / 0.50 (13/13) | 0.28 (15/15) / 0.35 (13/13) | 0.28 (15/15) / 0.47 (13/13) | 0.28 (15/15) / 0.34 (13/13) |
+  | Gene collapse | 0.37 (14/14) / 0.50 (13/13) | 0.30 (14/14) / 0.34 (13/13) | 0.29 (14/14) / 0.47 (13/13) | 0.30 (14/14) / 0.33 (13/13) |
+  | Random clusters | 0.38 (14/14) / 0.44 (13/13) | 0.26 (14/14) / 0.31 (13/13) | 0.33 (14/14) / 0.42 (13/13) | 0.25 (14/14) / 0.30 (13/13) |
+  | SAL | 0.21 (12/13) / 0.21 (13/13) | 0.13 (13/13) / 0.14 (13/13) | 0.14 (11/13) / 0.17 (13/13) | 0.12 (11/13) / 0.13 (12/13) |
+  | SBJ | 0.22 (13/13) / 0.20 (13/13) | 0.06 (11/13) / 0.11 (11/13) | 0.08 (9/13) / 0.11 (12/13) | 0.02 (8/13) / 0.07 (10/13) |
+  | Bacteria collapse | 0.08 (6/10) / 0.02 (7/10) | −0.04 (4/10) / −0.02 (5/10) | −0.06 (4/10) / −0.03 (4/10) | −0.14 (3/10) / −0.06 (2/10) |
+
+- Result 2, clusters. Medians over cohorts:
+
+  | Partition | Clusters / genes | Within $\rho^2$ | Adjusted RV (per pair of genes) | Unweighted (per pair of clusters) |
+  |---|---|---|---|---|
+  | Identity | 1.00 | 1.00 | 0.0086 | 0.0086 |
+  | Bacteria collapse | 0.0004 | 0.35 | 0.0290 | 0.0148 |
+  | Gene collapse | 0.69 | 0.78 | 0.0174 | 0.0103 |
+  | Random clusters | 0.20 | 0.50 | 0.0257 | 0.0133 |
+  | SAL, r = 0.9 | 0.58 | 0.95 | 0.0088 | 0.0091 |
+  | SAL, r = 0.7 | 0.20 | 0.74 | 0.0106 | 0.0067 |
+  | SAL, r = 0.5 | 0.06 | 0.57 | 0.0136 | 0.0040 |
+  | SAL, r = 0.3 | 0.01 | 0.43 | 0.0191 | 0.0026 |
+  | SBJ | 0.20 | 0.62 | 0.0134 | 0.0059 |
+
+  SBJ against SAL in the same cohort, SAL interpolated to SBJ's within $\rho^2$ (r = 0.59, 0.48–0.72; `sbj_against_sal.csv`): weighted RV +2% (median;
+  SBJ higher in 9/15), unweighted +19% (14/15). SBJ uses 1.65 times as many clusters (more in 15/15).
+- Reading:
+  - Clustering by correlation lowers the redundancy of the discoveries; merging at random or by gene does not. Comparing medians, SAL removes
+    43–65% of Identity's excess over the null and SBJ 41–94%, depending on the metric and test. SAL stays above the null, SBJ less clearly.
+  - SBJ's lead genes have lower medians than SAL's on the nearest-neighbour and given-y metrics, but not consistently within
+    cohorts: lower in 6–9 of 13, median paired difference −0.04 to +0.01.
+  - SBJ against SAL depends on the weights. Per pair of genes they are equal at equal tightness; per pair of clusters SBJ is less distinct. So the
+    difference lies in the small clusters and leftover single genes. In neither version does Leiden show an advantage over average linkage.
+  - At r = 0.7, SAL is tighter than SBJ (14/15) and has the lower weighted RV (13/15).
+  - **The weighted RV does not measure redundancy reduction.** It falls as the partition gets finer, and Identity is best on both metrics, so there is no
+    trade-off left and "no clustering" wins. Reason (derived): merging removes only the most similar pairs from the mean $\rho^2$ between clusters, so that
+    mean falls; the RV still rises because it is divided by the within similarity, which falls with looser clusters. It can compare methods at
+    equal within $\rho^2$, but not choose r or show that clustering helps. The unweighted RV keeps the trade-off (0.0091 to 0.0026 along r).
+- Limitations: figure 1's null matches the selection, not the strength, and the plain versions rise with strength. Both cluster metrics use
+  Spearman on abundances, which SAL optimises and SBJ (detections) does not. Not tested: whether the *discoveries* of SAL at a lower r are as
+  little redundant as SBJ's.
+
+## 2026-12-20 Signed Bernoulli average linkage (SBAL) tested and dropped  [experiment, descriptive; dropped]
+- Question: SAL and SBJ differ in the correlation (Spearman on abundances or $\phi$ on detections) and in the algorithm (average linkage or
+  Leiden). SBAL = SAL fitted on detections (`X > 0`), r = 0.7, separates the two. Same setting as E22.
+- Result (medians over 15 cohorts, SAL / SBAL / SBJ): nearly SAL's clusters (ARI 0.83), only finer (clusters / genes 0.20 / 0.26 / 0.20). Fidelity
+  0.73 / 0.76 / 0.66, GO lift 1.55 / 1.53 / 1.28. Its discoveries are more redundant than SAL's: nearest neighbour minus null 0.13 / 0.16 / 0.06
+  (Mann-Whitney; above SAL in 13/13 cohorts) and 0.14 / 0.19 / 0.11 (two-part; 11/13). Error rate under shuffled labels similar (medians 0.056–0.071).
+- Reading: SBJ's lower medians do not come from $\phi$; with average linkage, $\phi$ raises redundancy.
+- Decision (user): dropped; its code was removed before any commit. Tables and figures: `outputs/archive/bernoulli_linkage_2026-12-20/`.
+
+## 2026-12-20 A redundancy measure on which Identity is bad: the nearest gene outside the cluster  [exploratory]
+- Question (user): the adjusted RV favours Identity (E22). Which correlation measure shows that clustering removes redundancy? Literature:
+  `docs/references.md`, "Measuring how much redundancy a clustering removes".
+- Candidate: Hennig's separation index on $\rho^2$: for each gene the largest $\rho^2$ with a gene outside its cluster, averaged over genes. Lower = better.
+  Merging can only lower it, so Identity is the worst partition by construction, as it is the best on within-cluster $\rho^2$.
+- Toy (40 blocks of 20, weak shared factor; expectations fixed before): as expected. Identity 0.87, random clusters 0.87, blocks split in two 0.87, true blocks 0.08.
+- Look (`outputs/1_clustering/looks/2026-12-20_nearest_outside/`; code in the scratchpad): 15 cohorts, 2,000 random genes each against all genes. Medians:
+  Identity 0.79, Gene collapse 0.79, Random clusters 0.78, SAL 0.66, SBJ 0.56, Bacteria collapse 0.47; shuffled samples 0.11. SAL and SBJ are below Random
+  clusters in 15/15, SBJ below SAL in 14/15.
+- Biases and nulls (user question; 1,000 random genes, one random partition per method). $S$ = the measure, $S_0$ = its value with shuffled samples (0.11),
+  $S_{\mathrm{rand}}$ = its value for random clusters with the method's own sizes, shuffled within bacteria.
+  $S_{\mathrm{adj}} = (S_{\mathrm{rand}} - S) / (S_{\mathrm{rand}} - S_0)$: 0 = no better than random clusters of the same sizes, 1 = only chance correlation left.
+  Medians over 15 cohorts: Identity 0, Bacteria collapse 0 (both by construction), Gene collapse 0.01, SAL 0.17, SBJ 0.21 (above SAL in 14/15).
+- Same data used twice (BoktorJC_2023, NishiwakiH_2024). With no dependence (every gene shuffled) SAL and SBJ merge at most one pair, so there is no bias.
+  On real data there is: clusters fitted on one half of the samples and measured on the other half keep only 41% and 54% of the same-half reduction
+  (Identity minus method) for SAL, 70% and 83% for SBJ. The loss mixes optimism with clusters estimated from half the samples. SBJ stays below SAL.
+- Status (user, 2026-12-20): set aside. Held-out evaluation makes sense in general, but our genes are sparse: on a held-out part many are almost only
+  zeros, so their correlations there are unstable and not representative. The split above required only 3 detections per half, so part of its
+  loss may come from this. No simple correction is known. E22's figure 2 still shows the adjusted RV, with the limitation stated there.
+- Not settled: SBJ's clusters are looser, so SBJ against SAL needs SAL cut at several r, at equal within-cluster $\rho^2$. Not implemented in the repo.
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real

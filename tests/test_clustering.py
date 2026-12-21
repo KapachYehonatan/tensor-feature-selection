@@ -5,8 +5,8 @@ import numpy as np
 from scipy import sparse, stats
 from scipy.cluster.hierarchy import linkage
 
-from evaluation.clustering import (feature_fidelity, fidelity, go_lift, go_null, inflation, information_content,
-                                   member_mean_correlation,
+from evaluation.clustering import (cluster_similarity, feature_fidelity, fidelity, go_lift, go_null, inflation,
+                                   information_content, member_mean_correlation,
                                    redundancy_reduction, simgic, simgic_weights)
 from methods.clustering import (AverageLinkage, AxisCollapse, BacteriumJoin, BernoulliJoin, BlockCoClustering,
                                 ClusterMerge, CorrelationJoin, FeatureContext, Identity, LatentComponentJoin,
@@ -559,6 +559,35 @@ class SignedAverageLinkageTests(unittest.TestCase):
         self.assertEqual(len(np.unique(signed[4:])), 1)
         self.assertNotEqual(signed[0], signed[4])
 
+
+
+class ClusterSimilarityTests(unittest.TestCase):
+    def test_matches_brute_force(self):
+        rng = np.random.default_rng(35)
+        n, d = 30, 60
+        values = rng.normal(size=(n, 4))[:, rng.integers(0, 4, d)] + rng.normal(size=(n, d))
+        labels = np.where(np.arange(d) < 35, 100, rng.integers(0, 12, d))  # one cluster larger than n
+        rho2 = stats.spearmanr(values).statistic ** 2
+        groups = [np.flatnonzero(labels == label) for label in np.unique(labels)]
+        excess = np.array([[rho2[np.ix_(a, b)].mean() - 1 / (n - 1) for b in groups] for a in groups])
+        rv = excess / np.sqrt(np.outer(np.diag(excess), np.diag(excess)))
+        pairs = ~np.eye(len(groups), dtype=bool)
+        sizes = np.array([len(genes) for genes in groups])
+        result = cluster_similarity(standardized_ranks(values), labels, chunk=7)
+        self.assertAlmostEqual(result["within"], np.mean([rho2[j, labels == labels[j]].mean() for j in range(d)]))
+        self.assertAlmostEqual(result["rv_adjusted"], np.average(rv[pairs], weights=np.outer(sizes, sizes)[pairs]))
+        self.assertAlmostEqual(result["rv_adjusted_unweighted"], rv[pairs].mean())
+
+    def test_known_cases(self):
+        rng = np.random.default_rng(36)
+        ranks = standardized_ranks(np.repeat(rng.normal(size=(50, 3)), 4, axis=1))  # 3 signals, 4 copies of each
+        # Singletons: within = 1, and the RV of two genes is their rho^2 above chance
+        identity = cluster_similarity(ranks, np.arange(12))
+        self.assertAlmostEqual(identity["within"], 1)
+        self.assertAlmostEqual(identity["rv_adjusted"], (inflation(ranks) / 49 - 1 / 49) / (1 - 1 / 49))
+        self.assertAlmostEqual(identity["rv_adjusted"], identity["rv_adjusted_unweighted"])
+        # One signal split in two clusters: RV = 1
+        self.assertAlmostEqual(cluster_similarity(ranks[:, :4], np.array([0, 0, 0, 1]))["rv_adjusted"], 1)
 
 
 class MemberMeanCorrelationTests(unittest.TestCase):

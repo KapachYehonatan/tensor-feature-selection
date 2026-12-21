@@ -631,3 +631,235 @@ from these searches, not proof of novelty).
 - **Benjamini & Heller (2007)** (entry above): power from averaging inside clusters (search excerpt; the paper was not readable).
 - **Dai & Barber (2016); Chu et al. (2023)** (entries above): group knockoffs. Conditional nulls, so a cluster that only repeats
   another is null. Grouping correlated features restores the power that single-feature knockoffs lose.
+
+## Is a discovery set more redundant than its shared association with y explains? (search 2026-12-17)
+Question: is there a test or measure of whether a selected or discovered set is more redundant (correlated) than its common
+association with the outcome explains, and how is that baseline defined? Searched: statistics (partial correlation, tests of a
+diagonal residual covariance, conditional permutation, selection formulas), feature selection (relevance and redundancy, Markov
+blankets, information criteria, stability under correlation), genomics (gene-set tests, co-expression of DE genes, GWAS conditional
+analysis, LD contrast, network connectivity of GWAS genes), psychometrics (local independence), neuroscience (signal and noise
+correlations), ecology and microbiome networks (shared environmental response). Volume and page numbers are from memory unless the
+entry says checked.
+
+Finding:
+- No test was found that asks whether a discovered set is more redundant than its shared association with y explains, nor a
+  comparison of procedures on such a measure (absence from these searches, not proof).
+- The baseline itself is defined the same way in every field that has one: redundancy beyond shared association is the dependence
+  left *given y*: within-class, residual or partial correlation; "noise correlation" in neuroscience; residual correlation in
+  ecology and psychometrics. The null is that the features are independent (or uncorrelated) within each class. It is used in three
+  ways: correlation computed within class or on residuals; each feature shuffled within each class, which keeps its association with
+  y and removes the rest ("shuffled" responses in neuroscience; exact under the null); or comparison with sets matched on a nuisance
+  (DAPPLE; $Q_3$ against its mean).
+- Two other notions must not be confused with it: redundancy *for predicting y* (a feature adds nothing given another: Markov
+  blanket, GWAS conditional analysis), whose null is the opposite end; and information-theoretic redundancy (interaction information,
+  synergy), which counts the shared association itself as redundancy.
+
+Derived here: if $z_k$ and $z_l$ are uncorrelated within each class, the law of total covariance gives
+$\mathrm{Cov}(z_k, z_l) = \mathrm{Var}(y) \delta_k \delta_l$, with $\delta_k$ the difference of the class means of $z_k$, so for any
+marginal laws (Pearson)
+
+$$
+\rho_{kl} = \rho(z_k, y) \rho(z_l, y)
+$$
+
+which is the statement that the partial correlation of $z_k$ and $z_l$ given $y$ is 0. Shared association alone therefore gives at
+most $\rho_{kl}^2 \le \min(\rho(z_k, y)^2, \rho(z_l, y)^2)$.
+- Toy check (`shared_assoc_nnr.py`, scratchpad; n = 200 with 100 cases, 50 lognormal columns independent given y, seed 42): mean
+  $\rho_{kl}$ 0.070 against the predicted 0.070 at AUROC 0.71, 0.186 against 0.188 at AUROC 0.90. The Spearman NNR of the 50 columns
+  rises with the effect: 0.04, 0.08, 0.15, 0.32 at AUROC 0.61, 0.71, 0.79, 0.90, while our chance level (independent shuffles)
+  stays at 0.03. With 60% zeros (AUROC at most 0.57) the NNR stays at chance.
+- Identity's Top-50 on all samples (E19 `all_samples.csv`) has mean AUROC 0.60–0.90 over cohorts, median 0.72. Conjecture: shared
+  association explains about 0.05 of the Top-50 NNR of about 0.75 in a typical cohort and up to about 0.3 in the strongest
+  (QinN_2014). The chance level we report does not contain this part, and it grows with the effect sizes of the set.
+- Direction (known): independence given y is the right null when y is a common cause of the features (the disease changes the
+  microbiome). If the features cause y and samples are drawn by class, conditioning on y makes independent causes dependent within
+  each class (Berkson, collider bias), so the within-class correlation is not 0 even without redundancy.
+
+Statistics:
+- **Lan, Luo, Tsai, Wang & Yang (2015).** Testing the diagonality of a large covariance matrix in a regression setting. *J. Bus.
+  Econ. Stat.* 33(1), 76–86. Tests whether the residual covariance after regressing out covariates is diagonal, with p large; null:
+  every residual off-diagonal is 0. Assumes a linear model and moment conditions; a Frobenius-type (sum) statistic, weak against a
+  few large correlations (arXiv 1809.03105). Fit: with y as the only covariate its null is exactly "no redundancy beyond shared
+  association", but the null is false for almost any set of our genes (co-abundance inside a bacterium), so it would reject for
+  every set and does not compare two sets. Checked (abstract and search summaries).
+- **Cai & Jiang (2011).** Limiting laws of coherence of random matrices with applications to testing covariance structure and
+  construction of compressed sensing matrices. *Ann. Statist.* 39(3), 1496–1525. Coherence, the largest absolute off-diagonal
+  sample correlation, has a Gumbel limit under independence: a max-type test of a diagonal covariance. Assumes i.i.d. samples and
+  moment conditions. Fit: the max-type relative of NNR; within class it tests the same null, with the same problem. Checked
+  (abstract). **Schott (2005); Leung & Drton (2018)** (entries above, "λ and dependence statistics") are the sum-type tests,
+  Pearson and rank.
+- **Within-class permutation** (known; stratified permutation): for a binary y, shuffling a feature's values within each class is
+  exact under independence given y, because each class's values are then exchangeable. **Berrett, Wang, Barber & Samworth (2020)**,
+  The conditional permutation test for independence while controlling for confounders, *JRSS B* 82(1), 175–197 (arXiv 1807.05405),
+  extend it to a continuous conditioning variable through an approximate law of X given Z. Fit: no model; keeps the zeros, the
+  class sizes and each feature's association with y. It is our chance level with the shuffle restricted to each class. Checked
+  (abstract).
+- **Pearson (1903); Lawley (1943)** selection formulas: under multivariate normality, how selection on one variable changes the
+  correlations of the others (range restriction). The normal-theory form of correlation induced through a selection variable; not
+  for sparse columns. Checked (secondary sources).
+
+Feature selection:
+- **Guyon & Elisseeff (2003).** An introduction to variable and feature selection. *JMLR* 3, 1157–1182. Toy examples:
+  "presumably redundant" variables can improve class separation; "perfectly correlated variables are truly redundant", but "very
+  high variable correlation does not mean absence of variable complementarity". Not a test. Checked (secondary summary only).
+- **Koller & Sahami (1996)**, Toward optimal feature selection, *ICML*; **Yu & Liu (2004)**, Efficient feature selection via analysis
+  of relevance and redundancy, *JMLR* 5, 1205–1224 (FCBF). A feature is redundant if a more relevant one is an approximate Markov
+  blanket for it; FCBF removes $z_l$ when a more relevant $z_k$ has $\mathrm{SU}(z_k, z_l) \ge \mathrm{SU}(z_l, y)$ (SU: normalized
+  mutual information). A heuristic, no null. Derived here: in correlation terms, $\lvert \rho_{kl} \rvert \ge \lvert \rho(z_l, y)
+  \rvert$ cannot hold under independence given y unless $\lvert \rho(z_k, y) \rvert = 1$ or $z_l$ is unrelated to y, so the rule
+  flags only pairs that shared association cannot explain: a crude form of the baseline. Fit: SU needs discretized columns; one pair
+  at a time. Checked (abstract; the SU rule from memory).
+- **Brown, Pocock, Zhao & Luján (2012).** Conditional likelihood maximisation: a unifying framework for information theoretic
+  feature selection. *JMLR* 13, 27–66. mRMR, JMI, CMIM and others as approximations of one criterion whose redundancy part has a
+  term $I(z_k; z_l)$ and a class-conditional term $I(z_k; z_l \mid y)$ (from memory; check before citing). The class-conditional term
+  is the dependence beyond shared association; their difference (interaction information) is positive under independence given y,
+  so these criteria count shared association as redundancy for prediction. Selection criteria, no null. Fit: mutual information of
+  sparse columns needs binning (as in E19). Checked (abstract).
+- **Friedman, Geiger & Goldszmidt (1997).** Bayesian network classifiers. *Mach. Learn.* 29, 131–163. TAN adds to naive Bayes a tree
+  of feature dependences, chosen on the class-conditional mutual information (from memory): again the dependence given y. Not a
+  test. Checked (abstract).
+- **Zuber & Strimmer (2009).** Gene ranking and biomarker discovery under correlation. *Bioinformatics* 25(20), 2700–2707 (arXiv
+  0902.0751). CAT score: t-scores decorrelated by the inverse square root of the pooled *within-class* correlation (shrinkage
+  estimate); the squares sum to Hotelling's $T^2$. A ranking that discounts redundant genes, with redundancy measured within class;
+  not a test. Fit: needs a within-class correlation matrix, possible inside a discovery set, not over all genes. Checked (abstract).
+  Known, the linear-discriminant view: two standardized features with equal shift $\delta$ and within-class correlation $r$ have
+  Mahalanobis $D^2 = 2 \delta^2 / (1 + r)$, so with $r = 0$ the evidence adds fully and shared association alone is not redundancy.
+- **Sechidis, Papangelou, Nogueira, Weatherall & Brown (2020).** On the stability of feature selection in the presence of feature
+  correlations. *ECML PKDD 2019* (doi 10.1007/978-3-030-46150-8_20). Stability across runs that counts a correlated substitute as
+  partial agreement; about stability, not redundancy within a set. Checked (abstract).
+
+Genomics:
+- **Wu & Smyth (2012).** Camera: a competitive gene set test accounting for inter-gene correlation. *NAR* 40(17), e133. Estimates
+  the mean inter-gene correlation of a set from the residuals of the linear model (group effect removed) and inflates the variance
+  of the set statistic with it. Not a redundancy test, but the standard estimate of gene-gene dependence in gene-set testing removes
+  the shared group effect first. Assumes a linear model and one mean correlation per set. Fit: a mean, not a nearest-neighbour
+  statistic. Checked (abstract; residual estimation from a secondary copy).
+- **Tibshirani & Wasserman (2006).** Correlation-sharing for detection of differential gene expression. arXiv math/0608061. Assumes
+  that differentially expressed genes stay correlated after the treatment effect is removed, and reports the mean absolute residual
+  correlation of genes with $\lvert T \rvert > c$; uses it to borrow strength, not to test it. The closest to "residual redundancy
+  of a discovery set" found. Checked (search summary).
+- **Co-expression across pooled conditions** (known in practice): mean shifts between conditions create gene-gene correlation, so
+  networks are built within condition or with the condition regressed out (WGCNA practice; Hsieh et al. 2023, *Bioinformatics*,
+  PMC10598588; Wang, Hicks & Hansen 2022, *PLoS Comput. Biol.* 18, e1009954). Differential co-expression tests (Kostka & Spang
+  2004; Choi & Kendziorski 2009, GSCA) compare the within-class correlations of the two classes (from memory). No set-level
+  redundancy test found. Checked (search summaries).
+- **Rossin et al. (2011).** Proteins encoded in genomic regions associated with immune-mediated disease physically interact and
+  suggest underlying biology. *PLoS Genet.* 7(1), e1001273 (DAPPLE). Tests whether the genes of GWAS loci are more connected in a
+  protein interaction network than chance; null: protein labels permuted among proteins of equal degree. The redundancy is measured
+  on data that never saw the trait, so shared association cannot inflate it, and the baseline matches the nuisance (degree). Fit: we
+  have no external gene network, but the same separation is possible with other cohorts or the controls only. Checked (abstract).
+  Same idea: **Menche et al. (2015)**, disease modules, *Science* 347, 1257601 (abstract; null not checked).
+- **Yang et al. (2012).** Conditional and joint multiple-SNP analysis of GWAS summary statistics identifies additional variants
+  influencing complex traits. *Nat. Genet.* 44, 369–375 (GCTA-COJO). Counts independent signals: a SNP is a new signal if it stays
+  associated given the selected ones, with LD from a reference sample. Null per SNP: no association given the others (fully
+  redundant for y), the other notion of redundancy. Assumes a linear model and a matching LD reference. Fit: conditional
+  association of sparse columns is the hard part (E19 dropped $u_k$). Checked (abstract).
+- **Zhao, Jin & Xiong (2006).** Test for interaction between two unlinked loci. *AJHG* 79(5), 831–845. Compares LD between cases and
+  controls: unlinked loci are independent in the population, and an interaction makes them dependent among cases. The formal
+  treatment of dependence created by sampling on y; its null is "no interaction", not "no redundancy". Checked (abstract).
+  Background: **Berkson (1946)**; **Cole et al. (2010)**, *Int. J. Epidemiol.* 39(2), collider bias (secondary sources).
+
+Psychometrics:
+- **Yen (1984)**, *Appl. Psychol. Meas.* 8(2), 125–145: $Q_3$, the correlation of two items' residuals after the item response
+  model; null: local independence (items independent given the latent trait); known small negative bias. **Christensen, Makransky &
+  Horton (2017)**, Critical values for Yen's $Q_3$, *Appl. Psychol. Meas.* 41(3) (doi 10.1177/0146621616677520): no single critical
+  value fits; judge $Q_3$ against the *mean* residual correlation (maximum minus mean), with a bootstrap per data set. A
+  permutation test for $Q_3$: PubMed 29881045. Fit: with y as an observed trait, $Q_3$ is the within-class correlation; "against
+  the mean" removes the correlation shared by all pairs. Checked (abstracts and package docs).
+
+Neuroscience:
+- **Schneidman, Bialek & Berry (2003).** Synergy, redundancy, and independence in population codes. *J. Neurosci.* 23(37),
+  11539–11553. Separates signal correlation (shared tuning to the stimulus, our shared association with y) from noise correlation
+  (dependence given the stimulus); three information measures, at least two needed. **Averbeck, Latham & Pouget (2006)**, *Nat. Rev.
+  Neurosci.* 7(5), 358–366: $\Delta I_{\mathrm{shuffled}}$ compares real responses with responses shuffled across trials within each
+  stimulus, which keeps the tuning and removes noise correlation: our within-class shuffle. **Latham & Nirenberg (2005)**, *J.
+  Neurosci.* 25(21), 5195–5206: synergy and $\Delta I_{\mathrm{shuffled}}$ can mislead about whether correlations matter for
+  decoding; their $\Delta I$ does not. Fit: the closest match in concept; tens to hundreds of neurons with repeated trials. Checked
+  (abstracts).
+- **Moreno-Bote et al. (2014).** Information-limiting correlations. *Nat. Neurosci.* 17(10), 1410–1417. Only noise correlations along
+  the signal direction (differential correlations) limit the information of a large population. Conjecture for us: within-class
+  correlation between genes that shift together makes their evidence redundant; within-class correlation unrelated to y does not.
+  Checked (abstract).
+- **Williams & Beer (2010).** Nonnegative decomposition of multivariate information. arXiv 1004.2515. Splits the information sources
+  carry about a target into redundant, unique and synergistic parts; redundancy *about y*, so shared association counts as
+  redundancy; no agreed redundancy function (Bertschinger et al. 2014, arXiv 1404.3146). Fit: a few discrete variables. Checked
+  (abstract).
+
+Ecology and microbiome networks:
+- **Joint species distribution models**: **Pollock et al. (2014)**, *Methods Ecol. Evol.* 5, 397–406; **Warton et al. (2015)**, *Trends
+  Ecol. Evol.* 30, 766–779; **Ovaskainen et al. (2017)**, HMSC, *Ecol. Lett.* 20, 561–576. Split co-occurrence into shared responses
+  to measured covariates and residual correlation; the residual part also absorbs missing covariates (**Blanchet, Cazelles & Gravel
+  2020**, Co-occurrence is not evidence of ecological interactions, *Ecol. Lett.* 23, 1050–1063). With y as the only covariate the
+  residual correlation is our "beyond shared association". Model-based (latent factors, probit or Poisson links), hundreds of
+  species at most. Checked (search summaries).
+- **mLDM** (Yang et al. 2017, *Bioinformatics*), **kLDM**, **EnDED** (Deutschmann et al. 2021, *Microbiome*): microbial association
+  networks adjusted for environmental factors; EnDED flags edges explained by a shared environmental driver. y would be the
+  environmental factor. Hundreds of taxa, not millions of genes. Checked (search summaries).
+
+## Similarity within a set of features and between sets (search 2026-12-20)
+Question (user): stage 1 fidelity and redundancy reduction use the cluster mean, which is no longer what we test. Which
+established measures describe (a) how similar the features of one set are, and (b) how different two sets are?
+Notation: $\bar\rho^2_{AB}$ is the mean squared correlation over all pairs of one feature of $A$ and one of $B$;
+$\bar\rho^2_{AA}$ is the same within $A$, with each feature's correlation with itself.
+
+Within a set:
+- **Homogeneity and separation (Sharan, Maron-Katz & Shamir 2003**, CLICK and EXPANDER, *Bioinformatics* 19(14), 1787–1799).
+  Homogeneity: the mean over elements of the similarity (correlation) to their cluster's fingerprint. Separation: the mean
+  similarity of the fingerprints of two clusters, weighted by the product of their sizes. With the mean as fingerprint and $\rho^2$ as
+  similarity, homogeneity is our current fidelity. Formulas checked in Shamir's lecture notes
+  (cs.tau.ac.il/~rshamir/algmb/00/scribe00/html/lec11/node40.html), not in the paper. Used by **Chen et al. (2002)**, *Statist.
+  Sinica* 12, 241–262, to compare clusterings of gene expression (search summary).
+- **Average within-cluster distance**, R package fpc, `cluster.stats`: `average.within` is "reweighted so that every observation,
+  rather than every distance, has the same weight", which is our weight per gene; `wb.ratio` = average within / average between.
+  Needs the full distance matrix, "isn't suitable for large data sets". Checked (package documentation).
+- **Module density**, WGCNA (**Langfelder et al. 2011**, *PLoS Comput. Biol.* 7(1), e1001057) and NetRep: the mean correlation
+  (`avg.cor`) or mean edge weight inside a module; module coherence = variance explained by the module's first PC. They keep density
+  and separability apart, and found density more useful for module preservation. Checked (first part of the paper; NetRep
+  documentation).
+- **Silhouette (Rousseeuw 1987)**: within against the nearest other cluster, per element (from memory). Singletons score 0 by
+  convention, so Identity would be 0 everywhere. Not suited here.
+
+Between two sets:
+- **RV coefficient (Escoufier 1973; Robert & Escoufier 1976)**. Review: **Josse & Holmes**, arXiv 1307.7383. With standardized
+  columns the numerator is the sum of squared correlations between the two sets; RV lies in [0, 1] and equals $r^2$ for one
+  variable per set. Used between groups of genes by Mayer et al. (2011). Checked (arXiv text).
+  *Derived here*, checked on numbers: $\mathrm{RV}(A, B) = \bar\rho^2_{AB} / \sqrt{\bar\rho^2_{AA} \bar\rho^2_{BB}}$, so set sizes cancel,
+  and the mean RV over all pairs of clusters is exact through one n × n matrix.
+- **High-dimensional bias of RV**: large for small n and many weakly correlated variables, even under independence (toy: two unrelated
+  noise sets of 3,000 columns, n = 150, RV = 0.95). Corrections: modified RV (**Smilde et al. 2009**, *Bioinformatics* 25, 401–405) and
+  adjusted RV (**Mayer et al. 2011**, adjusted $r^2$). Checked (arXiv text). Tight sets are hardly affected (toy: 0.006).
+- **Linear CKA (Kornblith et al. 2019**, arXiv 1905.00414) equals RV. They show that **CCA** and anything invariant to invertible linear maps
+  is meaningless when a set has more features than samples, which holds for our large clusters. Checked (abstract, search summary).
+- **HTMT (Henseler, Ringle & Sarstedt 2015**, *J. Acad. Mark. Sci.*), psychometrics: mean correlation between the items of two constructs /
+  geometric mean of the mean correlations within each. The same form as RV, without squares; below 0.85–0.90 = distinct
+  constructs. Checked (search summaries; semTools documentation).
+- **dCor, HSIC**: also catch non-linear dependence; they carry the same high-dimensional bias. Not needed on ranks with monotone
+  relations.
+
+Toy check (n = 200; one signal split in two sets of 40 features): as the noise grows, the mean between-set $\rho^2$ falls (0.83, 0.51, 0.24) but
+RV stays near 1 (0.99, 0.98, 0.93); two unrelated signals give 0 on both. So the plain between-set average makes loose clusters look
+distinct, and RV does not.
+
+Recommendation (user to decide): within = the mean within-cluster $\rho^2$ per gene; between = the mean RV over pairs of clusters, with the
+adjusted RV as a check for loose clusters.
+
+## Measuring how much redundancy a clustering removes (search 2026-12-20)
+Question (user): a correlation-based measure on which Identity scores badly, so that it can show that clustering helps. The mean adjusted RV fails
+(E22): an average over all pairs is dominated by weakly related pairs, and RV corrects clusters for noise but not single genes.
+
+- **Separation index (Hennig 2013; Akhanli & Hennig 2020**, *Statist. Comput.*, arXiv 2002.01822; R package fpc, `cluster.stats`, `sindex`). For every point, the
+  distance to the closest point **not in the same cluster**; then the mean of the smallest share $p$ of these per cluster (default 0.1). Larger =
+  better separated. With similarity instead of distance and $p = 1$: the mean over genes of the largest $\rho^2$ with a gene outside the own cluster.
+  Formula checked (arXiv HTML, fpc documentation). They calibrate indexes against random clusterings of the same data (abstract), the role of our
+  Random clusters.
+- **LD score (Bulik-Sullivan et al. 2015**, *Nat. Genet.* 47, 291–295): the sum of $r^2$ of a variant with all others, corrected for its upward bias of about 1/n.
+  Read as the number of copies of a gene. With self-pairs, the mean LD score is $m \bar\rho^2$, so it falls with the number of clusters alone. Checked (search summaries).
+- **Effective number of tests** (Nyholt 2004; Li & Ji 2005; Gao et al. 2008; Galwey 2009) and **Vendi score (Friedman & Dieng 2023**, arXiv 2210.02410): number of
+  distinct signals from the eigenvalues; divided by $m$ it is a share of non-redundant units. Li & Ji: c copies of N/c independent tests must count as N/c.
+  At most $n - 1$ eigenvalues are non-zero, so with $m \gg n$ the share mostly measures $n / m$, i.e. compression. Checked (search summaries).
+- **LD pruning** (PLINK) and **CD-HIT**: remove redundancy by a threshold on the pairwise similarity of the kept items, so the remaining redundancy is a
+  nearest-neighbour quantity, not an average over all pairs. No standard name for the resulting metric was found. Checked (search summaries).
+- **Redundancy rate (Zhao et al. 2010)**: the mean $\lvert \rho \rvert$ over all pairs; the same dilution as λ.
+
+Recommendation (user to decide): the mean over genes of the largest $\rho^2$ with a gene outside the own cluster, read together with the within-cluster $\rho^2$.
+Merging only removes candidates from each maximum, so Identity is the worst partition by construction (derived here). Look: `docs/research_log.md`, 2026-12-20.

@@ -57,6 +57,8 @@ FOLDERS = {
     "grouped_testing_pilot": "3_test/E20b_grouped_testing/pilot",
     "focused_bh": "3_test/E21_focused_bh",
     "focused_bh_pilot": "3_test/E21_focused_bh/pilot",
+    "discovery_redundancy": "3_test/E22_discovery_redundancy",
+    "discovery_redundancy_pilot": "3_test/E22_discovery_redundancy/pilot",
 }
 
 

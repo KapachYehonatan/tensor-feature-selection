@@ -156,7 +156,7 @@ $$
 Cluster features that are constant on the fitting rows are dropped, so $m$ counts the remaining ones.
 
 ## 2. Metrics
-All five are label-free and computed on all samples, once per partition (and aggregation where it matters).
+All are label-free and computed on all samples, once per partition (and aggregation where it matters).
 
 **Compression** (partition): the number of tested features per raw feature. $m = d$ means no reduction; lower means fewer tests.
 
@@ -242,6 +242,36 @@ $$
   unusually richly annotated subset gets a lift above 1 even with random members (behaviour test S5: 2.4).
   For the real partitions this effect is 1–1.2% at most (FengQ_2015, WirbelJ_2018).
 
+### Similarity within and between clusters, without a cluster feature (E22)
+Genes are now tested one by one, so these two metrics use the genes themselves (`cluster_similarity`). Write
+$\bar\rho^2(A, B)$ for the mean of $\rho(x_j, x_l)^2$ over all $j \in A$ and $l \in B$, self-pairs included when $A = B$, and
+$c = 1 / (n - 1)$ for its chance value.
+
+**Within-cluster similarity** (partition): the mean $\rho^2$ of a gene with the genes of its own cluster. 1 = only copies; a singleton
+scores 1, so it is read together with compression. Every SAL cluster has a mean signed $\rho^2$ of at least $r^2$ by construction.
+
+$$
+W = \frac{1}{d} \sum_{k=1}^{m} \lvert C_k \rvert \, \bar\rho^2(C_k, C_k)
+$$
+
+**Between-cluster similarity** (partition): the adjusted RV coefficient of two clusters (Escoufier 1973; Mayer et al. 2011), averaged over all
+pairs of clusters with weights $\lvert C_k \rvert \lvert C_l \rvert$. So every pair of genes in different clusters counts equally, as every
+gene does in $W$. 0 = chance, 1 = the clusters carry the same signal; lower is better.
+
+$$
+\mathrm{RV}_{\mathrm{adj}}(A, B) = \frac{\bar\rho^2(A, B) - c}{\sqrt{(\bar\rho^2(A, A) - c)(\bar\rho^2(B, B) - c)}}
+$$
+
+- **Computation:** exact, through $n \times n$ matrices, never a gene-by-gene matrix.
+- **Use only at equal $W$,** against SAL cut at several levels $r$. Merging never raises $W$, and it divides the RV by a smaller within similarity, so
+  on the 15 cohorts the weighted RV rises as clusters get coarser, and Identity is best on both metrics (E22). It does not measure how much redundancy a
+  clustering removes and cannot choose $r$.
+- **Weights.** Unweighted, every pair of clusters counts equally, so the many single-gene clusters dominate the mean (68–95% of the SAL and SBJ
+  clusters in NielsenHB_2014_unique and RubelMA_2020). The unweighted mean is in the table; it falls as clusters get coarser.
+- **Without $c$** (plain RV) the coefficient is biased upwards for large loose clusters and small $n$; it is not used.
+- **Caveat (behaviour test).** In small, loose clusters the self-pairs weigh more and RV understates how similar two clusters are;
+  singletons are the extreme. The weights limit this for the clusterings, but not for Identity, whose RV is not a baseline for them.
+
 ### Summary
 | Metric | Depends on | Range | Best |
 |---|---|---|---|
@@ -249,6 +279,8 @@ $$
 | Redundancy reduction | Partition, aggregation | ≤ about 1 | 1 |
 | Fidelity | Partition, aggregation | [0, 1] | 1 |
 | GO lift | Partition | ≥ 0 (1 = random) | Higher, with its GO coverage |
+| Within-cluster similarity | Partition | (0, 1] | 1 (trade-off with RV) |
+| Adjusted RV between clusters | Partition | about 0 to 1 (0 = chance) | 0 |
 
 **Caveat on λ (2026-11-25).** On synthetic blocks λ and fidelity behave as expected, except under
 a strong global factor, where averaging amplifies the shared factor and λ penalizes aggregation

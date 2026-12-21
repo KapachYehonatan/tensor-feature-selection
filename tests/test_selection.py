@@ -16,7 +16,7 @@ from evaluation.selection import (ORDERINGS, balanced_log_loss, balanced_pair_in
                                   nested_pipelines_fold, new_model, scaled_gram, chatterjee_xi_chunk,
                                   factor_adjusted_chunk, fligner_chunk, held_out_k_auroc, interaction_information,
                                   marginal_statistics, nonlinear_gcm, pid_synergy, rank_gram, relieff_weights,
-                                  representation_gain, set_redundancy, set_summaries, storey_pi0, top_factors,
+                                  list_correlations, representation_gain, set_redundancy, set_summaries, storey_pi0, top_factors,
                                   top_k_kernels, unique_signal, westfall_young, column_metrics,
                                   expected_bin_information, top_k_means, top_k_order)
 from methods.correction import by
@@ -71,6 +71,25 @@ class RedundancyTests(unittest.TestCase):
         # Chance level: the same statistic on independently shuffled columns, below the real value here
         self.assertLess(chance, redundancy)
         self.assertTrue(np.isnan(set_redundancy(Z, [0])[0]))
+
+
+class ListCorrelationTests(unittest.TestCase):
+    def test_matches_residual_correlations(self):
+        rng = np.random.default_rng(6)
+        y = np.repeat([0, 1], [25, 15])
+        values = rng.exponential(size=(40, 6)) * (rng.random((40, 6)) < .6) + y[:, None] * rng.random(6)
+        values[:, 5] = 0  # constant: left out
+        ranks = stats.rankdata(values[:, :5], axis=0)
+        design = np.column_stack((np.ones(40), y))
+        residuals = ranks - design @ np.linalg.lstsq(design, ranks, rcond=None)[0]
+        result = list_correlations(values, y)
+        for suffix, columns in (("", ranks), ("_given_y", residuals)):
+            rho = np.abs(np.corrcoef(columns.T))
+            pairs = [rho[k, l] for k, l in itertools.combinations(range(5), 2)]
+            nearest = [max(rho[k, l] for l in range(5) if l != k) for k in range(5)]
+            self.assertAlmostEqual(result["mean_abs" + suffix], np.mean(pairs))
+            self.assertAlmostEqual(result["nnr_abs" + suffix], np.mean(nearest))
+        self.assertTrue(np.isnan(list_correlations(values[:, :1], y)["mean_abs"]))
 
 
 class HeldOutKTests(unittest.TestCase):

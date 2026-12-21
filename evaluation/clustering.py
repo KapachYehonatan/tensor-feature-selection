@@ -3,7 +3,8 @@
 Four metrics: compression, redundancy reduction (the share of the raw features' excess
 redundancy λ - 1 that clustering removes; λ is the mean (n - 1) rho^2 over pairs, 1 = chance), fidelity (mean rho^2 of every
 feature with its own cluster feature) and GO lift (mean simGIC of a feature to its cluster-mates against random feature pairs). Spearman correlations
-rho are dot products of standardized ranks divided by the number of samples.
+rho are dot products of standardized ranks divided by the number of samples. cluster_similarity measures the similarity
+within and between clusters from the genes themselves, without a cluster feature.
 Definitions: docs/stages/1_clustering.md.
 """
 import numpy as np
@@ -108,6 +109,49 @@ def fidelity(member_ranks, labels, ranks, ids):
         Mean over all features.
     """
     return float(np.mean(feature_fidelity(member_ranks, labels, ranks, ids)))
+
+
+def cluster_similarity(ranks, labels, chunk=50_000):
+    """Similarity within and between clusters from the genes themselves, without a cluster feature. With c = 1 / (n - 1),
+    the chance value of rho^2, and mean rho^2(A, B) over all pairs of a gene of A and a gene of B (self-pairs included):
+        within: mean rho^2 of a gene with the genes of its own cluster, averaged over genes;
+        adjusted RV(A, B) = (mean rho^2(A, B) - c) / sqrt((mean rho^2(A, A) - c) (mean rho^2(B, B) - c)) (Mayer et al.
+        2011; 0 = chance), averaged over pairs of clusters.
+    Exact through n × n matrices: a sum over all pairs of clusters is the squared norm of one weighted Gram matrix.
+
+    Args:
+        ranks: Samples × genes standardized ranks (no constant columns).
+        labels: Cluster per gene (at least two clusters).
+        chunk: Genes per matrix product.
+
+    Returns:
+        Dict with within, rv_adjusted (pairs weighted by |A| |B|: every pair of genes in different clusters counts
+        equally) and rv_adjusted_unweighted (every pair of clusters counts equally).
+    """
+    n, d = ranks.shape
+    chance = 1 / (n - 1)
+    members = cluster_members(labels)[1]
+    sizes = np.array([len(genes) for genes in members])
+    self_similarity = np.ones(len(members))  # mean rho^2(A, A)
+    for k in np.flatnonzero(sizes > 1):
+        columns = ranks[:, members[k]]
+        gram = columns.T @ columns if sizes[k] < n else columns @ columns.T  # the same norm, the smaller matrix
+        self_similarity[k] = np.sum(gram ** 2) / (n * sizes[k]) ** 2
+    cluster = np.empty(d, dtype=int)
+    cluster[np.concatenate(members)] = np.repeat(np.arange(len(members)), sizes)
+
+    out = dict(within=float(np.sum(sizes * self_similarity) / d))
+    for name, weight in (("rv_adjusted", sizes.astype(float)), ("rv_adjusted_unweighted", np.ones(len(sizes)))):
+        scale = weight / np.sqrt(self_similarity - chance)
+        # Gram matrix of scale_A × (mean Gram matrix of A), summed over the clusters
+        gene_scale = (scale / sizes)[cluster]
+        gram = sum((ranks[:, i:i + chunk] * gene_scale[i:i + chunk]) @ ranks[:, i:i + chunk].T
+                   for i in range(0, d, chunk)) / n
+        # Over all pairs A != B: the squared norm without its A = B terms, minus chance
+        total = (np.sum(gram ** 2) - np.sum(scale ** 2 * self_similarity)
+                 - chance * (scale.sum() ** 2 - np.sum(scale ** 2)))
+        out[name] = float(total / (weight.sum() ** 2 - np.sum(weight ** 2)))
+    return out
 
 
 def single_valued(codes, starts):

@@ -1214,6 +1214,102 @@ def plot_metric_boxes(experiment, summary, column, ylabel, metrics, methods, ks,
     save_figure(fig, experiment, filename)
 
 
+def method_panel(ax, table, methods, label, rng):
+    """One metric, methods on x: every cohort as a dot, with the median and quartiles (cohort_ranges), and the number of
+    cohorts above each method (E22).
+
+    Args:
+        ax: Axes.
+        table: Rows with method and value (one per cohort).
+        methods: Method name -> tick label, in display order.
+        label: y-axis label.
+        rng: Random generator of the jitter.
+    """
+    positions = np.arange(len(methods))
+    values = [table.value[table.method.eq(name)].dropna().to_numpy() for name in methods]
+    cohort_ranges(ax, values, positions, [METHOD_COLORS[name] for name in methods], .12, rng)
+    for x, cohorts in zip(positions, values):
+        ax.text(x, 1.01, f"n={len(cohorts)}", transform=ax.get_xaxis_transform(), ha="center", fontsize=7)
+    ax.set_xticks(positions, methods.values(), fontsize=8)
+    ax.set_xlabel("Clustering method", fontsize=9)
+    ax.set_ylabel(label, fontsize=9)
+    ax.grid(axis="y", alpha=.2)
+
+
+def plot_discovery_redundancy(experiment, table, metrics, methods, k):
+    """E22 main figure 1: redundancy of the Top-K lead genes minus the cohort's null mean; a row per test, a column per
+    metric.
+
+    Args:
+        experiment: The Experiment.
+        table: Rows with test, metric, method and difference (one per cohort).
+        metrics: Metric -> axis label, in display order.
+        methods: Method name -> tick label, in display order.
+        k: Number of lead genes.
+    """
+    tests = table.test.unique()
+    rng = np.random.default_rng(0)  # jitter of the cohort dots
+    fig, axes = plt.subplots(len(tests), len(metrics), figsize=(4.6 * len(metrics), 4.2 * len(tests)), sharey=True)
+    for row, test in zip(axes, tests):
+        for ax, (metric, label) in zip(row, metrics.items()):
+            ax.axhline(0, color="black", ls="--", lw=1.1, zorder=1)
+            part = table[table.test.eq(test) & table.metric.eq(metric)].assign(value=lambda t: t.difference)
+            method_panel(ax, part, methods, f"{test}: redundancy minus null", rng)
+            ax.set_title(label, fontsize=10, pad=14)
+    fig.suptitle(f"Redundancy of the Top-{k} discoveries (one lead gene per discovered cluster), minus the cohort's null\n"
+                 f"Dashed line: the null, the mean over 999 label shuffles of the Top-{k} genes. Higher = more redundant. "
+                 "Dots: cohorts with enough discoveries; large dot and bar: median and quartiles.", fontsize=11)
+    fig.tight_layout()
+    save_figure(fig, experiment, "discovery_redundancy.png")
+
+
+def plot_cluster_similarity(experiment, table, measures, methods, reference):
+    """E22 main figure 2: similarity within and between clusters per method, and the trade-off between the two with the
+    reference method cut at several levels.
+
+    Args:
+        experiment: The Experiment.
+        table: One row per cohort and partition: method, level (NaN unless a cut of the reference) and the measures.
+        measures: Measure -> axis label: within clusters, between clusters.
+        methods: Method name -> tick label, in display order.
+        reference: Name of the reference method.
+    """
+    groupings, cuts = table[table.level.isna()], table[table.level.notna()]
+    rng = np.random.default_rng(0)  # jitter of the cohort dots
+    fig, axes = plt.subplots(1, len(measures) + 1, figsize=(4.9 * (len(measures) + 1), 4.9))
+    notes = ("higher = tighter clusters", "lower = more distinct clusters")
+    for ax, (measure, label), note in zip(axes, measures.items(), notes):
+        method_panel(ax, groupings.assign(value=groupings[measure]), methods, label, rng)
+        ax.set_title(note, fontsize=10, pad=14)
+
+    # Trade-off: medians over cohorts, the cuts of the reference as a curve
+    ax = axes[-1]
+    within, between = measures
+    curve = cuts.groupby("level")[[within, between]].median()
+    ax.plot(curve[within], curve[between], "-o", color=METHOD_COLORS[reference], ms=5, zorder=1,
+            label=f"{methods[reference]} cut at r = {curve.index.min():g} to {curve.index.max():g}")
+    for level, point in curve.iterrows():
+        ax.annotate(f"{level:g}", point, xytext=(-4, -13), textcoords="offset points", ha="center", fontsize=8)
+    for name, tick in methods.items():
+        if name == reference:
+            continue
+        points = groupings.loc[groupings.method.eq(name), [within, between]]
+        low, median, high = points.quantile([.25, .5, .75]).to_numpy()
+        ax.errorbar(*median, xerr=np.column_stack([median - low, high - median])[:1].T,
+                    yerr=np.column_stack([median - low, high - median])[1:].T, fmt="o", ms=7, color=METHOD_COLORS[name],
+                    markeredgecolor="black", markeredgewidth=.8, label=tick.replace("\n", " "))
+    ax.set_xlabel(measures[within], fontsize=9)
+    ax.set_ylabel(measures[between], fontsize=9)
+    ax.set_title("trade-off; bottom right = better", fontsize=10, pad=14)
+    ax.grid(alpha=.2)
+    ax.legend(fontsize=8)
+    fig.suptitle("Similarity within and between clusters, from the genes themselves (all samples)\n"
+                 "Dots: cohorts; large dot and bar: median and quartiles. Adjusted RV: 0 = chance, 1 = same signal.",
+                 fontsize=11)
+    fig.tight_layout()
+    save_figure(fig, experiment, "cluster_similarity.png")
+
+
 def test_slug(test):
     """File-name form of a test name ("Mann-Whitney" -> "mann_whitney")."""
     return test.lower().replace("-", "_").replace(" ", "_")

@@ -166,6 +166,36 @@ def set_redundancy(Z, columns, max_queries=MAX_REDUNDANCY_FEATURES):
     return nearest_rho2(ranks, queries).mean(), nearest_rho2(shuffled, queries).mean()
 
 
+def list_correlations(values, y):
+    """Redundancy of a feature list (E22): the mean |Spearman rho| over its pairs, and the mean over its features of the
+    largest |rho| with another listed feature (nearest neighbour), both plain and given y. Given y, rho is the partial
+    correlation: the correlation left after removing what both features share only through y.
+
+    Args:
+        values: Samples × K dense array of the listed features.
+        y: Binary labels.
+
+    Returns:
+        Dict with mean_abs, nnr_abs, mean_abs_given_y, nnr_abs_given_y (NaN for fewer than 2 columns that vary).
+    """
+    ranks = standardized_ranks(values)
+    ranks = ranks[:, ranks.any(axis=0)]  # constant columns have no correlation
+    n, k = ranks.shape
+    if k < 2:
+        return dict.fromkeys(("mean_abs", "nnr_abs", "mean_abs_given_y", "nnr_abs_given_y"), np.nan)
+    rho = ranks.T @ ranks / n
+    rho_y = ranks.T @ standardized_ranks(np.asarray(y, dtype=float)[:, None])[:, 0] / n
+    unexplained = np.sqrt(np.clip(1 - rho_y ** 2, 1e-12, None))
+    partial = (rho - np.outer(rho_y, rho_y)) / np.outer(unexplained, unexplained)
+    out = {}
+    for suffix, correlation in (("", rho), ("_given_y", partial)):
+        absolute = np.abs(correlation)
+        np.fill_diagonal(absolute, 0)
+        out["mean_abs" + suffix] = absolute.sum() / (k * (k - 1))
+        out["nnr_abs" + suffix] = absolute.max(axis=1).mean()
+    return out
+
+
 def marginal_statistics(Z, workers=WORKERS):
     """Prepare the marginal effect statistics of every column against binary labels (docs/stages/2_selection.md).
 
