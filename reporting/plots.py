@@ -28,6 +28,13 @@ METHOD_COLORS = {
     "Signed average ρ² - bacteria, r = 0.7": "#17becf",
     "Signed average ρ² r = 0.7": "#17becf",
     "Random clusters": "#e377c2",  # tab:pink; average-linkage sizes, random members (E20b)
+    # E25: the methods by their full names; the first four are the same procedures as above
+    "BH": "#7f7f7f",
+    "TreeBH species → gene": "#ff7f0e",  # Bacteria collapse
+    "TreeBH, SAL": "#17becf",
+    "TreeBH, Random clusters": "#e377c2",
+    "BH, species with 10% of genes": "#8b0000",
+    "p-filter, all levels": "#6a3d9a",
 }
 
 PALETTE = {"Bacteria-collapsed": "tab:orange", "Gene-collapsed": "tab:green", "Bernoulli-join": "tab:blue"}
@@ -1792,3 +1799,37 @@ def plot_power_by_definition(experiment, results, units, methods):
     fig.suptitle(f"The same discoveries counted in four units, {results.n_cohorts.max()} left-out cohorts (dashed line: BH)", fontsize=11)
     fig.tight_layout()
     save_figure(fig, experiment, "power_by_definition.png")
+
+
+def plot_error_by_level(experiment, summary, settings, levels, methods, q):
+    """E25: counted FDR at every level, one panel per design; the mean over the cohorts, with the range of the cohorts.
+
+    Args:
+        experiment: The Experiment.
+        summary: One row per setting, method and level: fdr (mean over cohorts), lowest and highest cohort.
+        settings: Setting name -> panel title, in display order.
+        levels: Level name -> tick label, from fine to coarse.
+        methods: Method name -> marker, in drawing order.
+        q: Nominal level.
+    """
+    fig, axes = plt.subplots(1, len(settings), figsize=(3.9 * len(settings), 4.4), sharey=True)
+    for ax, (setting, title) in zip(axes, settings.items()):
+        for k, (method, marker) in enumerate(methods.items()):
+            part = summary[summary.setting.eq(setting) & summary.method.eq(method)].set_index("level").loc[list(levels)]
+            x = np.arange(len(levels)) + (k - (len(methods) - 1) / 2) * .09
+            ax.vlines(x, part.lowest, part.highest, color=METHOD_COLORS[method], lw=1.2, alpha=.5, zorder=2)
+            ax.plot(x, part.fdr, color=METHOD_COLORS[method], marker=marker, ms=7, lw=2, mec="white", mew=.8, label=method, zorder=3)
+        ax.axhline(q, color="black", ls="--", lw=1.1, zorder=1)
+        ax.set_xticks(np.arange(len(levels)), levels.values(), fontsize=8.5)
+        ax.set_title(title, fontsize=10)
+        ax.set_xlabel("What counts as one discovery")
+        ax.grid(axis="y", alpha=.2)
+        ax.spines[["top", "right"]].set_visible(False)
+    axes[0].set_ylabel("Counted FDR (share of false units)")
+    axes[0].set_ylim(0, 1)
+    axes[-1].text(.02, q + .012, f"nominal {q:.2f}", fontsize=8, transform=axes[-1].get_yaxis_transform())
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=len(methods), frameon=False, bbox_to_anchor=(.5, -.06))
+    fig.suptitle("Error of the same gene lists, counted in units of growing size (mean of 5 cohorts; bars: range of the cohorts)", fontsize=11)
+    fig.tight_layout()
+    save_figure(fig, experiment, "error_by_level.png")

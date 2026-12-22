@@ -58,7 +58,8 @@ def discoveries(p, groups, sizes, parents, q):
     Returns:
         Boolean mask over the genes.
     """
-    order = np.argsort(p)
+    order = np.flatnonzero(p <= q)  # genes above q can neither be kept nor give a cluster a Simes p-value of at most q
+    order = order[np.argsort(p[order])]
     P = simes(p, order, groups, sizes)
     if parents is None:
         hits = step_up(P, q)

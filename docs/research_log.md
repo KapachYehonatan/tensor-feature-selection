@@ -2810,6 +2810,205 @@ Results (`outputs/3_test/E23_cohort_power/`; run 2026-12-22, code `experiments/c
   The filter has no guarantee. 5 cohorts, methods already scored on them, no formal test.
 - Decision: (pending, user). Proposed as the starting point of `docs/goal_signal_level_error.md`.
 
+## 2026-12-22 Which error estimate can be used on the real lists?  [exploratory]
+- Question (user): the truth is unknown, so what does a statement like "5% of the genes are false" rest on? The numbers of the previous entry are exact counts in *constructed* data (design A), not estimates for the real lists.
+- Estimator checked: the shuffle plug-in for a p-value cutoff (*known* for genes: SAM, Tusher et al. 2001; for filtered lists: the permutation version of Focused BH, Katsevich et al. 2023, no proof). Mean number of species with a gene at or below
+  BH's real cutoff under shuffled labels, divided by the number of reported species; the same for genes.
+- Look (`outputs/3_test/looks/2026-12-22_error_estimators/`, tables and code; WirbelJ_2018, ZellerG_2014, YuJ_2015, JoS_2022; exact Mann-Whitney, BH, q = 0.10). Design A: 24 constructed lists, each estimated from 72 other shuffles. Real lists: 96 shuffles.
+  Means over the 4 cohorts:
+
+  | Data | False genes: counted / estimated | False species: counted / estimated |
+  |---|---|---|
+  | Design A | 0.056 / 0.083 | 0.685 / 0.894 |
+  | Real list | unknown / 0.088 | unknown / 0.788 (0.77-0.81) |
+
+- Reading: where the count is known, the estimate is too high in all 4 cohorts (species: by 0.18-0.24). One reason is that it treats every species as not associated. So the real lists' 0.79 is probably too high as well, by an unknown amount; the problem is not an artefact
+  of design A alone. A correction for the share of associated species (as Storey's $\pi_0$) is an obvious candidate; not tried.
+- Limits: works for one p-value cutoff (BH), not for TreeBH (earlier toy check). Design A is itself constructed. Shuffles do not see confounding.
+- Decision: (pending, user).
+
+## 2026-12-22 E25, stage 1: how other fields define a discovery and redundancy  [literature]
+Brief: `docs/goal_1_problem_definition.md` (user; its stages are approved). Sources with links and quotes: `docs/references.md`, "What one discovery is, and the error at coarser levels". *Read* = the paper's own text, in the parts used.
+- **The question is old and has the same answer in four fields:** the FDR belongs to the unit that is counted, and control for a fine unit does not carry over to a coarser one.
+
+  | Field | Fine unit → reported unit | How the reported unit is defined | Source |
+  |---|---|---|---|
+  | Genetics | SNP → locus | correlation between SNPs, cut fixed in advance | Brzyski 2017; Sesia 2020 (both read) |
+  | Brain imaging | voxel → peak or cluster | peak or connected region above a threshold | Chumbley 2010 (read) |
+  | Multi-resolution testing | variable → group, many partitions | any partition fixed before the outcome is seen | Barber & Ramdas 2017; Katsevich & Sabatti 2019 (both read) |
+  | Proteomics | spectrum → protein | the protein a spectrum maps to | Reiter 2009; Nesvizhskii 2010; The 2016 (all read) |
+  | Gene sets | GO term → representative term | similarity of terms, one representative per cluster | Supek 2011 (REVIGO); Katsevich 2023 (Focused BH) (both read) |
+
+- **Proteomics is the closest case, and new to this project.** Correct spectra pile up on a few proteins, wrong ones scatter over the database, so "a 20% FDR at the peptide level translates into a 40% FDR at the protein level" (Nesvizhskii 2010, Fig. 13). Species are our proteins.
+- **Is the brief's formula published? Yes, in approximate form.** Katsevich & Sabatti (2019, section 2.1): $\mathrm{FDP}_{\mathrm{grp}} \approx (\lvert S_{\mathrm{ind}} \rvert / \lvert S_{\mathrm{grp}} \rvert) \, \mathrm{FDP}_{\mathrm{ind}}$, if every false discovery falls in its own group.
+  The brief's version adds the factor $V / V_s$ (false genes per false unit), which makes it exact. That factor and the bound $\mathrm{FDP}_s \le (\lvert R \rvert / R_s) \, \mathrm{FDP}_{\mathrm{gene}}$ are *derived here* (one line of algebra). It must not be presented as a new result.
+- **Two meanings of a false unit exist** (The 2016): the unit is truly absent ($H_A$), or its reported evidence is wrong ($H_I$). They give "dramatically different" numbers. Ours is the first; the second is a sensitivity check.
+- **Redundancy** is defined through similarity that ignores the outcome (Brzyski: a correlation "that would result in considering the signals at these two SNPs as indistinguishable", chosen a priori; REVIGO: semantic similarity) or through the outcome given the others (Sesia: conditional nulls). REVIGO treats it as a problem of reading; Brzyski and Focused BH as a problem of error.
+- **Estimators found.** MAYU (Reiter 2009) corrects the plain count of chance hits for units that are truly present: the correction the last entry called "an obvious candidate". It is published, so it is used next to the shuffle plug-in.
+- **Known / adapted / ours.** *Known:* group FDR, several levels at once, the approximate link, MAYU, average power. *Adapted:* correlation units from another cohort (Sesia cuts one LD dendrogram at several heights; we cut a complete-linkage tree of an independent cohort); MAYU with label shuffles in place of decoys. *Ours:* the exact link and its bound, one new estimator (below).
+- Not found: an evaluation of BH-type methods at several levels on gene-level microbiome data (absence in these searches, not proof).
+
+## 2026-12-22 E25, stage 2: formal statement, one recommendation per question  [theory]
+Setting: genes $g = 1, \dots, d$ of one cohort, each with the null "not associated with $y$" (marginal, two-sided). A method reports a set $R$. A level $s$ is a partition fixed without the tested data. $R_s$, $V_s$: reported and false units; a unit is false if it is reported and holds no associated gene.
+1. **When are two genes the same finding?** *Recommendation:* when they belong to one species and rise and fall together in **another** cohort. At level $r$, units come from complete linkage on $1 - \rho$ inside each species, cut at $1 - r$, so **every** pair of a unit has $\rho \ge r$ there.
+   This turns similarity into a partition without chains (A like B, B like C, A unlike C puts A and C apart). The species itself is the coarsest level because readers name species, not because its genes are similar.
+   *Best argument against:* high correlation does not mean one biological cause, and correlation in healthy adults of one country may not hold elsewhere. *Why the others lose:* the conditional rule needs the labels and depends on $n$ (test 5); protein domains are no partition and leave 33% of the genes out (log, "Candidate units"), and gene coordinates are not in our data.
+2. **Which levels?** *Recommendation:* five, nested: gene, $r = 0.9$, $0.7$, $0.5$, species. The index means "every two genes of a unit correlate at least $r$ in the reference cohort", the same sentence for every species and cohort, because one reference cohort (JieZ_2017, 385 samples, labels unused) serves all.
+   *Best argument against:* the three cuts are arbitrary and genes missing from the reference (8-28%) stay single below the species level, which can only raise the error there. Both are checked by a second reference, average linkage and leaving those genes out.
+3. **Which error?** *Recommendation:* the mean FDP at each of the five levels ($\mathrm{FDR}_s$), summarised by the **largest** of the five. "Largest at most $q$" is exactly the guarantee of the p-filter (all partitions at once), so it favours no level.
+   *Best argument against:* it asks for more than most readers need, and costs power whenever one level is hard; also a mean hides rare bursts. The curve is therefore always shown, with $P(\mathrm{FDP}_s > q)$ as a secondary number. Control of the worst level is lost power for a reader of one level only (p-filter lists are subsets of BH's).
+4. **Which power?** *Recommendation:* gene recall, the share of the associated genes that are reported (average power), read only next to the worst-level error. A random list of $K$ genes gets $K / d$, so long scattered lists gain nothing; no correlation enters.
+   *Best argument against:* copies count, so one large genome weighs more than ten small modules. Hence the three kinds of planted signal are reported separately and averaged with equal weight, and recall with each species counted once is the check.
+5. **Is redundancy a goal of its own?** *Recommendation:* no. It is the cause of the error at coarser levels, and harmless if the error is controlled at every level: such a list can be read as species, units or genes without being misled, and grouping it for display costs nothing. $\lvert R \rvert / R_s$ stays a descriptive number, useful because it is visible on real lists and bounds the damage: $\mathrm{FDP}_s \le (\lvert R \rvert / R_s) \, \mathrm{FDP}_{\mathrm{gene}}$.
+   *Best argument against:* a reader who follows up the first 20 genes may test one signal 20 times. That is a loss of a ranking, not of a list, and is solved by picking one gene per unit when choosing candidates.
+
+## 2026-12-22 E25, stage 3: the six tests of every definition, on toy data  [experiment]
+Code `experiments/level_definitions.py` (expected values written in the file before the first run), 192 toy cohorts of 2,400 genes, `outputs/3_test/E25_discovery_levels/tables/definition_checks.csv`. No real data and no method's real score.
+Each cell: expected → observed. **✗** = breaks the requirement. *n/a* = the test has no meaning there. Levels in the toy: gene, r = 0.9, 0.7, 0.5, species.
+
+| Definition | 1 Copies (50 of one gene) | 2 Independence | 3 Trivial lists | 4 Neutrality | 5 Labels | 6 One sentence |
+|---|---|---|---|---|---|---|
+| **Same finding:** species | FDP unchanged, redundancy + 50 / R_s → exact | redundancy > 1 → 9.3, FDP + 0.45 **✗** | as below | fixed names → yes | unused | "same species" |
+| correlation ≥ r for every pair, other cohort (**chosen**) | unchanged; + 50 / R_s → exact | all equal gene level, 1 → exact | as below | other cohort → yes | unused; findings in a block of 8: 1 at n = 120 and 2,000 → 1.0, 1.0 | "every two genes of a unit correlate at least r in another cohort" |
+| correlation in the tested data | not run | equal, 1 → exact | n/a | is SAL's own partition → **✗**; error lowest for SAL → 0.025, but also 0.024 with the neutral units, so no effect on the toy's ranking | unused | as above |
+| correlation, chained | not run | equal, 1 → exact | n/a | yes | unused | pairs far below r → 0.69 in the blocks (not as expected), 0.29 in a chain **✗** |
+| conditional on y | no new finding → by construction | 1 → 1.06 | n/a | no partition used → yes | findings in a block of 8 grow with n → 1.07 at 120, 8.0 at 2,000 **✗** | needs a model of y |
+| protein domain | n/a | n/a | n/a | yes | unused | no partition: 33% of genes have none, many have several **✗** (saved look) |
+| **False unit:** no associated gene (**chosen**) | unchanged → 0 | equal → 0 | nothing 0; everything = share of null units → 0.75 / 0.75 (species) | yes | no signal: same at every level → 0.089 at all five | "nothing in this unit is associated" |
+| no associated gene *among the reported* | unchanged → 0 | equal | never below the chosen one → 0.80 against 0.75 (random list) | yes | same | truth depends on the list, so it is not a hypothesis fixed in advance |
+| **Error:** FDR at each level (**chosen**) | unchanged above the gene → 0; the gene level itself moves by −0.012 | equal → 0 | random list: share of null units → 0.75 / 0.75 (species), 0.88 / 0.88 (gene) | order of the baselines equal for r = 0.7, 0.5, true blocks | 0.089 ± 0.021 at all levels, q = 0.10 | below |
+| largest FDR over the levels (**headline**) | unchanged unless the gene level is the largest | equals gene FDR | 0; 0.88; 0.88 | BH worst (0.37), then BH inside species (0.17) | 0.089 | below |
+| share of reported genes in false units | unchanged → −0.011 **✗** (copies of true genes dilute it) | equal | 0; share of genes | yes | 1 when anything is reported | yes |
+| **Power:** gene recall (**headline**) | *should* not move; missed gene copied → −0.10 **(weakness)** | equal at all levels | random list: K / d = 0.127 → 0.129 | no partition | shuffled labels: 0 → 0.0002 | below |
+| recall, each species once (check) | missed gene copied → −0.024 | – | random list 0.127 → 0.130 | species only | – | yes |
+| species recall | 0 → 0 | – | random list should be low → 0.996 **✗** | yes | – | yes |
+| correlation-weighted recall | 0 → −0.007 | – | 0.127 → 0.128 | weights from the tested data **✗** (favoured SAL, log 2026-12-22) | – | no |
+| **Redundancy:** reported genes per unit (descriptive) | (\|R\| + 50) / R_s → exact | 1 → 1 (correlation units) | everything d / U → 8.0 (r = 0.5), 40 (species) | yes | – | "genes per reported unit" |
+| nearest-neighbour ρ² (E22) | does not enter the link; 1 copy 0.37, 50 copies 0.81 **✗** | 0 → 0.106, needs a chance level **✗** | undefined for one gene | yes | – | no |
+
+- **Dropped:** same-data clusters, chained units, the conditional rule, domains, gene-weighted error, species recall, correlation-weighted recall, NNR.
+- **Kept with a recorded failure.** (a) *Species* fails independence: the species error rises even if the genes of a species are unrelated. So the species level measures what readers name, not redundancy; it stays for that reason only. (b) *Gene recall* counts copies; kept because every alternative failed a harder test, with recall per species as its check.
+- **Not as I expected:** the chained rule did not fail in the toy (its blocks hold no chains; a separate chain of 10 genes, neighbours at 0.87, does show it: lowest pair 0.29 chained, 0.65 average, 0.84 every pair). Same-data clusters changed no ranking here. The price of "every pair": that chain is cut into 5 units, so close neighbours can be counted apart.
+- Limit: recall is 0.99 for most methods in this toy, so it says nothing about how methods rank by power.
+
+## 2026-12-22 E25, stage 4: FREEZE of definitions, metrics and design  [decision; written before any method was scored on them]
+**Definitions.** Reference cohort JieZ_2017 (healthy and cardiovascular, 385 samples; labels unused). Levels: gene; units at $r = 0.9, 0.7, 0.5$ (complete linkage on $1 - \rho$, Spearman, inside each species, cut at $1 - r$); species. A tested gene that the reference does not hold is its own unit below the species level.
+A unit is *reported* if it holds a reported gene, *false* if it is reported and holds no associated gene. $\mathrm{FDP}_s = V_s / \max(R_s, 1)$.
+
+**Headline metrics (two; no third, as redundancy is not a goal).**
+1. *Error:* $\mathrm{FDR}_s$ = mean $\mathrm{FDP}_s$ (Barber & Ramdas 2017), at all five levels; the headline is the largest of the five. "Whichever way you read the list, as genes, as groups of genes or as species, at most this share of what you name has nothing to do with the disease."
+2. *Power:* gene recall = share of the associated genes that are reported (average power). "The share of the truly associated genes that the list contains."
+
+*Reading rule:* a level **holds** for a method if the mean over the 5 cohorts is at most 0.10 + 2 SE (SE over cohorts). Power is compared among methods whose five levels hold. Secondary, never deciding: $P(\mathrm{FDP}_s > 0.10)$, genes per unit, strict false units, recall per species.
+
+**Methods,** as published, nominal $q = 0.10$, exact Mann-Whitney: BH; BY; BH inside each species; BH keeping species with discoveries in at least 10% of their genes; TreeBH species → gene; TreeBH species → cluster → gene with SAL and with Random clusters; Focused BH with one gene per species and with one gene per SAL cluster; p-filter with gene + species, and with all five levels.
+The last one is handed the units that define the error. It is the published method made for this guarantee, not a new one, but it is judged at home; the sensitivity units below are the fair view of it.
+
+**Design A** (as in the log): species with at least one true gene of E24 keep their real p-values, all others get one joint label shuffle; 48 lists per cohort. Genes in kept species count as associated, so errors below the species level are *lower bounds*. Power: share of E24's true genes found in the right direction.
+
+**Design B** (Wirbel et al. 2024): all labels shuffled, then a signal planted in 20 random species, one kind per list, 48 lists per cohort and kind.
+- *Kinds:* whole species (all tested genes); module (one $r = 0.7$ unit of at least 20 tested genes); scattered (as many random genes of the species as its module has). Eligible species: 500 to 5,000 tested genes and at least one such module.
+- *Effect:* Wirbel's moderate setting, scaling 2 and prevalence shift 0.2, the group with the signal alternating between signals (scattered: between genes). It is the same in every cohort. Real replicated genes show a median prevalence difference of 0.22 to 0.24 in the three cohorts with n < 130, 0.07 to 0.10 in the two larger ones.
+- *Adapted:* a whole species or module is present in a sample if at least half of its genes are, and is exchanged between samples as one block, so its inner correlations survive. For one gene this is Wirbel's rule. Values are not rescaled to a constant sum, so unplanted genes are untouched and null.
+- Clusters of the planted species are refitted on the planted data.
+- *Checks before scoring:* the planted effect; p-values of unplanted genes uniform; every method with nothing planted.
+
+**Estimators,** each compared with the counted error in A and B (12 lists per cohort and setting; bias and SD): shuffle plug-in at the BH cutoff (SAM; published); MAYU (published; shuffles instead of decoys, 10 size bins); held-out units (*ours*; errs high). Held-out units: $\hat V_s = \sum_{u\ \mathrm{not\ reported}} h_u / (B + 1 - h_u)$, with $h_u$ the shuffles (of $B$) in which unit $u$ is reported when the reported units keep their real p-values and all others get shuffled ones.
+A null unit is unreported with probability $1 - \pi_u$ and then adds $\pi_u / (1 - \pi_u)$, so null units contribute $\pi_u$ on average; missed true units only add to it (*derived here*). It works for any method and level. No estimator decides which method is better.
+
+**Sensitivity of the ranking** (fixed now): QinJ_2012 as reference; average linkage; genes missing from the reference left out; strict false units; recall per species.
+
+**Predictions.** BH: gene level holds, species level fails in both designs; the levels between lie between. Methods with a species step repair the species level. Scattered signals are the hardest for the species-share filter. If TreeBH species → gene holds at all five levels, the case for a new method rests on power alone.
+Nothing above changes after this point; flaws found later are reported as findings.
+
+## 2026-12-22 E25, stage 5: error at every level and power of the existing methods  [experiment]
+Code `experiments/level_errors.py`, `evaluation/levels.py`; outputs `outputs/3_test/E25_discovery_levels/` (`error_and_power.csv`, `by_cohort.csv`, `estimator_bias.csv`, `sensitivity.csv`, `error_by_level.png`). Five cohorts, 48 lists per cohort and signal, q = 0.10. Report: `docs/problem_definition.md`.
+Every error below is the *counted* FDR (truth known) unless an estimator is named.
+- **Not blind:** design A's gene and species errors were known for BH, TreeBH and the 10% filter from the earlier look. The levels between, the other methods and all of design B were not.
+- **Null check of design B.** (1) Planted effect, medians: AUROC deviation 0.03 to 0.07, prevalence difference 0.04 to 0.10; 11 to 48% of the planted genes have p ≤ 0.01. This is weaker than the real replicated genes (AUROC deviation 0.04 to 0.13).
+  (2) Unplanted genes, share with p ≤ 0.01 divided by 0.01: JoS 1.01, Wirbel **0.67**, Yachida 1.06, YuJ 0.90, Zeller 0.89. (3) Nothing planted, FDR (the same at every level): BH 0.027, TreeBH species → gene 0.021, SAL 0.023, 10% filter 0.008, BY 0.000, Focused BH 0.023, p-filter 0.006 and 0.015, Random clusters 0.017, **BH inside each species 0.998**.
+- **Wirbel's low value is the draw, not the test.** The saved p-values equal a recomputation from their shuffles, and over all 999 shuffles the ratio is 0.94 (others 0.90 to 1.00). No random set of 48 out of 400 fresh shuffles was as quiet. So its errors are understated here. Rerun on shuffles 201 to 248 (`--first-shuffle 200`, ratio 1.02): no method's verdict changes, one more BH cell fails (scattered, r = 0.7), TreeBH species → gene has 0.074 as its largest mean error.
+- **Error at every level and power** (mean of 5 cohorts; \* = above 0.10 + 2 SE; errors of A below the species level are lower bounds):
+
+  | Method | Signal | gene | r = 0.9 | r = 0.7 | r = 0.5 | species | recall | genes |
+  |---|---|---|---|---|---|---|---|---|
+  | BH | A: real | 0.06 | 0.07 | 0.09 | 0.10 | 0.64* | 0.483 | 17,214 |
+  |  | B: whole species | 0.07 | 0.14* | 0.28* | 0.38* | 0.72* | 0.137 | 7,567 |
+  |  | B: module | 0.04 | 0.12 | 0.42* | 0.42* | 0.35* | 0.114 | 723 |
+  |  | B: scattered | 0.04 | 0.07 | 0.14 | 0.18* | 0.36* | 0.097 | 613 |
+  | BY | A: real | 0.00 | 0.00 | 0.00 | 0.01 | 0.07 | 0.058 | 1,426 |
+  |  | B: whole species | 0.00 | 0.01 | 0.03 | 0.05 | 0.29* | 0.075 | 3,807 |
+  |  | B: module | 0.00 | 0.01 | 0.10 | 0.10 | 0.09 | 0.070 | 420 |
+  |  | B: scattered | 0.00 | 0.00 | 0.01 | 0.01 | 0.05 | 0.056 | 328 |
+  | BH inside each species | A: real | 0.20* | 0.18* | 0.21* | 0.24* | 0.35* | 0.655 | 50,938 |
+  |  | B: whole species | 0.38* | 0.43* | 0.53* | 0.58* | 0.57* | 0.314 | 26,295 |
+  |  | B: module | 0.84* | 0.92* | 0.99* | 0.99* | 0.68* | 0.300 | 13,209 |
+  |  | B: scattered | 0.84* | 0.86* | 0.89* | 0.89* | 0.59* | 0.256 | 12,979 |
+  | BH, species with 10% of genes | A: real | 0.03 | 0.02 | 0.02 | 0.02 | 0.06 | 0.472 | 14,176 |
+  |  | B: whole species | 0.02 | 0.02 | 0.03 | 0.04 | 0.04 | 0.134 | 6,976 |
+  |  | B: module | 0.00 | 0.01 | 0.03 | 0.03 | 0.01 | 0.095 | 582 |
+  |  | B: scattered | 0.01 | 0.01 | 0.01 | 0.01 | 0.01 | 0.065 | 422 |
+  | TreeBH species → gene | A: real | 0.02 | 0.01 | 0.01 | 0.01 | 0.03 | 0.370 | 8,735 |
+  |  | B: whole species | 0.01 | 0.00 | 0.01 | 0.01 | 0.02 | 0.124 | 6,329 |
+  |  | B: module | 0.01 | 0.02 | 0.07 | 0.06 | 0.02 | 0.119 | 726 |
+  |  | B: scattered | 0.04 | 0.02 | 0.02 | 0.02 | 0.02 | 0.110 | 730 |
+  | TreeBH, Random clusters | A: real | 0.02 | 0.01 | 0.00 | 0.00 | 0.02 | 0.333 | 6,574 |
+  |  | B: whole species | 0.00 | 0.00 | 0.00 | 0.01 | 0.02 | 0.116 | 5,898 |
+  |  | B: module | 0.01 | 0.01 | 0.05 | 0.04 | 0.02 | 0.110 | 667 |
+  |  | B: scattered | 0.03 | 0.02 | 0.02 | 0.02 | 0.02 | 0.093 | 606 |
+  | TreeBH, SAL | A: real | 0.01 | 0.01 | 0.00 | 0.00 | 0.03 | 0.157 | 3,626 |
+  |  | B: whole species | 0.01 | 0.01 | 0.01 | 0.01 | 0.03 | 0.071 | 3,615 |
+  |  | B: module | 0.01 | 0.02 | 0.05 | 0.04 | 0.03 | 0.058 | 349 |
+  |  | B: scattered | 0.01 | 0.01 | 0.02 | 0.02 | 0.04 | 0.100 | 587 |
+  | Focused BH, one per species | A: real | 0.01 | 0.01 | 0.01 | 0.01 | 0.01 | 0.000 | 6 |
+  |  | B: whole species | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.000 | 3 |
+  |  | B: module | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.000 | 2 |
+  |  | B: scattered | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.001 | 4 |
+  | Focused BH, one per SAL cluster | A: real | 0.02 | 0.02 | 0.02 | 0.02 | 0.10 | 0.002 | 166 |
+  |  | B: whole species | 0.02 | 0.02 | 0.03 | 0.04 | 0.21 | 0.003 | 182 |
+  |  | B: module | 0.02 | 0.02 | 0.04 | 0.04 | 0.03 | 0.001 | 5 |
+  |  | B: scattered | 0.02 | 0.03 | 0.06 | 0.09 | 0.23* | 0.035 | 199 |
+  | p-filter, gene + species | A: real | 0.01 | 0.01 | 0.01 | 0.00 | 0.03 | 0.326 | 10,518 |
+  |  | B: whole species | 0.01 | 0.00 | 0.01 | 0.01 | 0.02 | 0.126 | 6,407 |
+  |  | B: module | 0.01 | 0.01 | 0.06 | 0.06 | 0.01 | 0.108 | 640 |
+  |  | B: scattered | 0.01 | 0.01 | 0.01 | 0.02 | 0.02 | 0.095 | 564 |
+  | p-filter, all levels | A: real | 0.00 | 0.00 | 0.00 | 0.00 | 0.02 | 0.207 | 5,543 |
+  |  | B: whole species | 0.00 | 0.00 | 0.00 | 0.00 | 0.01 | 0.077 | 3,895 |
+  |  | B: module | 0.00 | 0.01 | 0.01 | 0.01 | 0.01 | 0.054 | 301 |
+  |  | B: scattered | 0.00 | 0.00 | 0.00 | 0.01 | 0.01 | 0.067 | 389 |
+
+- **BH** holds for genes and fails for species under every signal (0.35 to 0.72). Its levels between fail with planted signals only.
+- **Hold in all 20 cells:** TreeBH with species → gene, Random clusters or SAL; BH with the 10% filter; both p-filters; Focused BH with one gene per species. A mean hides bursts: P(FDP > 0.10) of TreeBH species → gene is up to 0.16, of BH up to 1.0.
+- **Power among them,** recall minus that of TreeBH species → gene, paired over cohorts (SE): 10% filter A +0.102 (0.063), B −0.020 (0.007); SAL A −0.213 (0.100), B −0.042 (0.014); Random clusters A −0.036 (0.038), B −0.012 (0.003); p-filter gene + species A −0.043 (0.036), B −0.008 (0.005); p-filter all levels A −0.162 (0.086), B −0.052 (0.017). BH itself: A +0.113 (0.061), B −0.002 (0.003).
+- **Predictions of the freeze.** *Right:* BH holds for genes and fails for species; a species step repairs it; scattered signals are the hardest for the 10% filter (0.065 against BH's 0.097; it loses power, not validity). *Wrong:* with planted modules the worst level is r = 0.7 (0.42), not species (0.35). *Applies:* TreeBH species → gene holds everywhere, so the case for a new method rests on power.
+- **Frozen sensitivities.** QinJ_2012 units, average linkage, held genes only, strict false units: the same methods hold in all four; 7 of 220 cells change verdict, all of BH or BH inside species. Recall with each species counted once: same picture, except that the 10% filter falls behind in B (0.016 against 0.082 for scattered genes) and is level with TreeBH species → gene in whole species; the p-filter with gene + species is then level with that tree or slightly above it (A 0.168 against 0.157).
+- **Estimators, bias (SD) for BH's lists** over the four signals; other methods and each signal in `estimator_bias.csv`:
+
+  | Estimator | gene | r = 0.9 to 0.5 | species |
+  |---|---|---|---|
+  | Shuffle plug-in (SAM) | +0.01 to +0.04 (0.05–0.07) | +0.05 to +0.13 (0.06–0.32) | +0.09 to +0.22 (0.11–0.24) |
+  | MAYU (adapted) | −0.01 to +0.02 (0.05–0.07) | −0.08 to +0.03 (0.06–0.24) | −0.11 to −0.02 (0.12–0.16) |
+  | Held-out units (*ours*) | +0.04 to +0.24 (0.06–0.37) | +0.08 to +0.33 (0.08–0.42) | +0.02 to +0.21 (0.23–0.32) |
+  | All labels shuffled | −0.03 to 0.00 (0.05–0.07) | −0.34 to −0.04 (0.06–0.39) | −0.71 to −0.27 (0.11–0.33) |
+
+  For TreeBH species → gene the held-out units have a bias of +0.01 to +0.02 (SD 0.04–0.06) at the species level, but up to +0.34 (SD 0.46) below it. That is not caused by empty lists: the bias stays in lists of 10 or more units.
+- **Real lists** (truth unknown, mean of 5 cohorts). BH, species level (127 species): MAYU 0.44, plug-in 0.76, held-out units 0.27. BH, gene level: 0.09, 0.10, 0.11. TreeBH species → gene: 0.04 to 0.06 at every level (held-out units).
+  The held-out estimate (0.27) lies below MAYU, which itself erred low, so "errs high" does not hold for it when a method reports most null units: few are left out to count. Not usable for BH above the gene level.
+- **Added after the freeze, never deciding:** the row "all labels shuffled", the view of lists with 10 or more units, the Wirbel rerun. **Not used:** the left-out cohort as an estimator, because it defines the true species of A and does not exist in B.
+- **Limits.** Weak planted signals (recall near 0.1 for every method). JoS_2022 carries no information on power in A (recall 0.005 for BH, as in E24). The planted modules are units of the r = 0.7 level itself. Two diseases. TreeBH has no guarantee at the levels between species and gene (largest cohort mean 0.14).
+- **Conclusion.** The problem is real for BH and solved by existing methods. No new method is needed to control the error; one is justified only by power on every kind of signal. Our current lead (SAL) is valid but finds less than the plain species → gene tree in both designs.
+- **What must change in goal 2's brief** (`docs/goal_signal_level_error.md`, not edited):
+  1. *Levels:* five (gene, r = 0.9, 0.7, 0.5, species) instead of three; modules are the units from JieZ_2017.
+  2. *Validity:* all 20 cells (5 levels × A and three signals of B), with the largest as the headline.
+  3. *Table "First evidence":* replace by the table above. Stages 1 to 3 are done; the run starts at stage 4.
+  4. *Baselines to beat:* TreeBH species → gene **and** the 10% filter, not the single best one, because each loses where the other wins. SAL is no longer the lead.
+  5. *"Does clustering add anything?"* On these cohorts, no: SAL loses power and gains no validity. The one-vote problem is a reason to drop the cluster level, not the first target.
+  6. *The conjecture on the 10% filter* is settled: it loses power for scattered genes, not validity.
+  7. *Confirmation cohorts:* JieZ_2017 and QinJ_2012 define units. JieZ_2017 needs QinJ_2012's units or has to be left out.
+  8. *Design B:* fix a second, stronger effect before scoring, since recall near 0.1 leaves little to compare. Use at least 100 shuffles per cohort: 48 can be an unusual draw.
+  9. *Redundancy of the top 20 (E22):* drop as a metric; report genes per unit.
+  10. *Scope:* ask first whether goal 2 is still worth a run, since the room above the two repairs is at most about 0.01 of recall in A and B if each is used where it is best.
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real

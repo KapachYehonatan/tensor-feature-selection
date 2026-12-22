@@ -63,6 +63,8 @@ FOLDERS = {
     "cohort_power_pilot": "3_test/E23_cohort_power/pilot",
     "cohort_power_fisher": "3_test/E24_power_fisher_truth",
     "cohort_power_fisher_pilot": "3_test/E24_power_fisher_truth/pilot",
+    "discovery_levels": "3_test/E25_discovery_levels",
+    "discovery_levels_pilot": "3_test/E25_discovery_levels/pilot",
 }
 
 

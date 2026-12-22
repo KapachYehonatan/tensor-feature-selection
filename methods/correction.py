@@ -153,16 +153,17 @@ def kept_gene_mask(order, groups, sizes, kept):
     """The genes behind the counts of tree_bh: the kept[c] smallest p-values of every cluster c (E23).
 
     Args:
-        order, groups, sizes: As in simes.
+        order, groups, sizes: As in simes. order may leave out genes that cannot be kept (p above the level).
         kept: Number of genes kept per cluster.
 
     Returns:
         Boolean mask over the genes.
     """
     by_cluster = order[np.argsort(groups[order], kind="stable")]  # cluster by cluster, each in increasing order of p
-    rank = np.arange(len(order)) - np.repeat(np.cumsum(sizes) - sizes, sizes)
-    mask = np.zeros(len(order), dtype=bool)
-    mask[by_cluster] = rank < np.repeat(kept, sizes)
+    listed = np.bincount(groups[order], minlength=len(sizes))
+    rank = np.arange(len(order)) - np.repeat(np.cumsum(listed) - listed, listed)
+    mask = np.zeros(len(groups), dtype=bool)
+    mask[by_cluster] = rank < np.repeat(kept, listed)
     return mask
 
 
@@ -245,3 +246,78 @@ def ebh(log_e, n_hypotheses=None, alpha=.10):
     if not len(passing):
         return np.zeros(len(log_e), dtype=bool)
     return log_e >= sorted_log_e[passing[-1]]
+
+
+# Baselines of E25 that need no clustering
+
+def bh_within(p, groups, alpha=.10):
+    """BH run separately inside every group (species), each time at alpha.
+
+    Args:
+        p: P-value per gene.
+        groups: Group 0..G-1 per gene.
+        alpha: Target FDR level inside a group.
+
+    Returns:
+        Boolean mask over the genes.
+    """
+    found = np.zeros(len(p), dtype=bool)
+    order = np.argsort(groups, kind="stable")
+    for members in np.split(order, np.cumsum(np.bincount(groups))[:-1]):
+        found[members[step_up(p[members], alpha)]] = True
+    return found
+
+
+def bh_min_share(p, groups, min_share=.10, alpha=.10):
+    """BH, keeping only the groups (species) with discoveries in at least min_share of their genes. No guarantee.
+
+    Args:
+        p, groups, alpha: As in bh_within, with BH over all genes together.
+        min_share: Smallest share of a group's genes that BH must report.
+
+    Returns:
+        Boolean mask over the genes.
+    """
+    found = np.zeros(len(p), dtype=bool)
+    found[step_up(p, alpha)] = True
+    share = np.bincount(groups[found], minlength=groups.max() + 1) / np.bincount(groups)
+    return found & (share >= min_share)[groups]
+
+
+def p_filter(p, layers, alpha=.10):
+    """The p-filter (Barber & Ramdas 2017, Algorithm 1): FDR control for the genes and for every partition of them at
+    once. A gene is reported if the Simes p-value of its group is at most the layer's threshold in every layer. The
+    thresholds are the largest with (groups of the layer) x (threshold) <= alpha x (its reported groups).
+
+    Args:
+        p: P-value per gene.
+        layers: List of partitions, each a group 0..G-1 per gene. Single genes are a partition too.
+        alpha: Target FDR level of every layer.
+
+    Returns:
+        Boolean mask over the genes.
+    """
+    order = np.flatnonzero(p <= alpha)  # a gene above alpha cannot give its group a Simes p-value of at most alpha
+    order = order[np.argsort(p[order])]
+    combined = [simes(p, order, groups, np.bincount(groups)) for groups in layers]
+    thresholds = np.full(len(layers), float(alpha))
+    while True:
+        previous = thresholds.copy()
+        for m, groups in enumerate(layers):
+            others = np.ones(len(p), dtype=bool)
+            for k, other in enumerate(layers):
+                if k != m:
+                    others &= (combined[k] <= thresholds[k])[other]
+            # Only a group with a gene that passes the other layers can be reported
+            eligible = np.unique(groups[others])
+            candidates = np.sort(combined[m][eligible])
+            candidates = candidates[candidates <= thresholds[m]]
+            passing = np.flatnonzero(len(combined[m]) * candidates <= alpha * np.arange(1, len(candidates) + 1))
+            n_groups = passing[-1] + 1 if len(passing) else 0
+            thresholds[m] = min(thresholds[m], alpha * n_groups / len(combined[m]))
+        if np.array_equal(thresholds, previous):
+            break
+    found = np.ones(len(p), dtype=bool)
+    for simes_p, groups, threshold in zip(combined, layers, thresholds):
+        found &= (simes_p <= threshold)[groups]
+    return found if thresholds.min() > 0 else np.zeros(len(p), dtype=bool)

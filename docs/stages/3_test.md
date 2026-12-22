@@ -478,3 +478,33 @@ bound on the FDR, because a gene that is real in one cohort only also counts.
 
 **Null checks** (100 shuffles). (1) Size of $T$ with the labels of all reference cohorts but one shuffled. (2) $\hat F$ before the cap, with all reference cohorts shuffled: mean 1. (3) Recall with
 the left-out cohort's labels shuffled: about 0.
+
+## Error at several levels (E25)
+Code: `evaluation/levels.py`, `experiments/reference_units.py` (units), `experiments/level_errors.py` (designs, estimators), `methods/correction.py: bh_within, bh_min_share, p_filter`.
+Definitions and results: `docs/problem_definition.md`. Figure: `error_by_level.png`.
+
+**Levels.** Level $s$ is a partition of the genes, fixed without the tested data: gene; units at $r = 0.9, 0.7, 0.5$ (complete linkage on $1 - \rho$ of Spearman's $\rho$ inside each species in the
+reference cohort JieZ_2017, cut at $1 - r$, so every two genes of a unit have $\rho \ge r$ there); species. A gene the reference does not hold is its own unit below the species level.
+
+**Error.** $R$ is the reported list, $R_s$ the units that hold a reported gene, $V_s$ those of them without any associated gene (*known*: Barber & Ramdas 2017). $V$ counts the false genes:
+
+$$
+\mathrm{FDP}_s = \frac{V_s}{\max(R_s, 1)}, \qquad \mathrm{FDR}_s = E[\mathrm{FDP}_s]
+$$
+
+$$
+\mathrm{FDP}_s = \mathrm{FDP}_{\mathrm{gene}} \cdot \frac{\lvert R \rvert}{R_s} \cdot \frac{V_s}{V} \le \mathrm{FDP}_{\mathrm{gene}} \cdot \frac{\lvert R \rvert}{R_s}
+$$
+
+The link is exact for $V > 0$ (*derived here*; its approximate form is *known*, Katsevich & Sabatti 2019). The error grows with the level when true genes share units more than false genes do.
+
+**Estimators of $V_s$,** all from label shuffles $b = 1, \dots, B$. $t$ is the BH cutoff.
+- *Shuffle plug-in* (*known*: SAM): the mean number of units with a gene at $p \le t$ on a shuffle. Counts chance hits in units that are truly associated too, so it errs high.
+- *MAYU* (*adapted*: Reiter 2009, with shuffles in place of decoys): the plug-in corrected for chance hits that fall in truly associated units, inside 10 bins of unit size. Published for a plain p-value cutoff, so used for BH only.
+- *Held-out units* (*ours*): the method is rerun with the reported units on their real p-values and all others shuffled; $h_u$ counts the shuffles in which the unreported unit $u$ is reported:
+
+$$
+\hat V_s = \sum_{u \, \mathrm{not\ reported}} \frac{h_u}{B + 1 - h_u}
+$$
+
+  If $\pi_u$ is the chance that the null unit $u$ is reported, it is unreported with probability $1 - \pi_u$ and then adds about $\pi_u / (1 - \pi_u)$, so on average $\pi_u$; associated units that were missed only add to it. Works for any method.

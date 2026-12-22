@@ -146,6 +146,14 @@ setsid nohup .venv/bin/python -m experiments.run_limited experiments.cohort_powe
 
 `experiments.power_by_unit` (E24 extension, about 1 minute, needs E24's tables) scores the same discoveries as gene families, protein domains and species.
 
+`experiments.level_errors` (E25, needs E24's cache) counts the error of 11 methods as genes, correlation units and species on two designs with known truth, for the five cohorts of goal 1 (`docs/problem_definition.md`).
+`experiments.reference_units` fits the units once per reference cohort, `experiments.level_definitions` runs the toy checks of the definitions. One process per cohort, then the tables and the figure:
+```bash
+setsid nohup .venv/bin/python -m experiments.run_limited experiments.reference_units --cpus 8 --processes 8 > /dev/null 2>&1 < /dev/null &
+setsid nohup .venv/bin/python -m experiments.run_limited experiments.level_errors --cpus 9 --datasets JoS_2022 --processes 9 > /dev/null 2>&1 < /dev/null &
+.venv/bin/python -m experiments.level_errors --summarize
+```
+
 An experiment writes all its tables after each dataset:
 `clustering.csv`, `predictions.csv.gz`, `prediction_summary.csv`, `topk_redundancy.csv` and
 `discoveries.csv`.

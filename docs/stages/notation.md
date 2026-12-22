@@ -84,6 +84,10 @@
   $P_g$, its Fisher statistic and partial conjunction p-value (E24); $S_g$ and $F_g$, its selection and filtering
   statistics, and $\gamma$, the AdaFilter cut (E23); $T$, the true genes of a left-out cohort;
   $D$, the discoveries of a method; $\hat F$, the estimated share of them that does not repeat.
+- Error at several levels (`docs/stages/3_test.md`, E25): $s$, a level, i.e. a partition of the genes into units fixed without the tested data (in this
+  section only, not the effect statistic); $r$, the smallest correlation inside a unit in the reference cohort; $R$, the reported genes and $V$ the false ones
+  among them; $R_s$, $V_s$, the reported and the false units; $\mathrm{FDP}_s$, $\mathrm{FDR}_s$, their ratio and its mean; $\lvert R \rvert / R_s$, the redundancy
+  (reported genes per reported unit); $\pi_u$, the chance that a null unit is reported; $h_u$, the shuffles in which unit $u$ is reported; $\hat V_s$, an estimate of $V_s$.
 
 ## Fitting rule
 Stages 1 and 2 never use $y$, except where a stage doc says so. Everything is fitted on the
