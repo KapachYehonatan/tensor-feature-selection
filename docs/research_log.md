@@ -2785,6 +2785,31 @@ Results (`outputs/3_test/E23_cohort_power/`; run 2026-12-22, code `experiments/c
 - **Limits:** as in the spec. FDP is defined in 6 cohorts. The levels use the same discoveries and the same true genes, so they are not independent confirmations.
 - Decision: (pending, user).
 
+## 2026-12-22 Is BH's 10% also 10% of the reported species?  [exploratory]
+- Question: BH controls the share of false *genes*. What share of the reported *species* is false, when real signals are present?
+- Design (*ours*; a real-data simulation with partly known truth). Species with at least one true gene of E24 keep their real p-values (19-34 per cohort); all other species get the p-values of one joint label shuffle.
+  Sparsity and correlation inside a species are untouched, so the cached clusters stay valid. A discovery in a shuffled species is false for certain. Discoveries in the kept species count as not false.
+- Look (`outputs/3_test/looks/2026-12-22_species_level_error/`, tables and code; JoS_2022, WirbelJ_2018, YachidaS_2019, YuJ_2015, ZellerG_2014; exact Mann-Whitney, 48 shuffles, q = 0.10).
+  Recall = share of E24's true genes found. Means over shuffles, then over the 5 cohorts:
+
+  | Method | False genes | False species | Recall |
+  |---|---|---|---|
+  | BH | 0.059 | 0.644 | 0.483 |
+  | BY | 0.002 | 0.074 | 0.058 |
+  | Gene collapse, TreeBH | 0.056 | 0.639 | 0.484 |
+  | Bacteria collapse, TreeBH | 0.024 | 0.028 | 0.370 |
+  | Random clusters, TreeBH 2-level | 0.018 | 0.025 | 0.333 |
+  | SAL, TreeBH 2-level | 0.010 | 0.033 | 0.157 |
+  | SBJ, TreeBH 2-level | 0.012 | 0.039 | 0.129 |
+
+- BH's share of false species is 0.47-0.75 in every cohort. On average BH reports 17,214 genes, of which 1,050 are false; the false ones spread over 46 of the 69 reported species.
+- Simple repairs of BH (4 cohorts, without YachidaS_2019; BH there: 0.057, 0.688, recall 0.548). Keeping only species with BH discoveries in at least 10% of their genes: false species 0.064, recall 0.543; at least 1% of their genes: 0.195;
+  at least 5 genes: 0.462. BH run separately inside each species: false genes 0.179, false species 0.364.
+- Reading: BH holds its promise for genes and gives none for species. Every procedure with a species step repairs this, Random clusters included, so the repair is not evidence for our clusters. Bacteria collapse finds more than twice SAL's true genes.
+- Limits: the species is the unit that was shuffled, so false genes or clusters inside an associated species are not seen, and the design suits methods and filters that work on whole species. Links between kept and shuffled species are broken.
+  The filter has no guarantee. 5 cohorts, methods already scored on them, no formal test.
+- Decision: (pending, user). Proposed as the starting point of `docs/goal_signal_level_error.md`.
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real
