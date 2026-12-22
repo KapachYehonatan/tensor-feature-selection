@@ -66,6 +66,8 @@ Before writing, read `docs/research_log.md` and the code of the closest existing
      strengths, plus one null setting.
    - Metrics: the stage's metrics from its stage doc (for inference: empirical FDR and power,
      with SE over replicates), and the number of replicates.
+   - Judge the method only with established metrics (such as FDR and power against planted
+     signals). Never propose a new method and a new metric together.
    - Compare against the baseline(s) from step 2.
    - If no simulator exists yet, building it is its own `experiment-step`, run first.
 

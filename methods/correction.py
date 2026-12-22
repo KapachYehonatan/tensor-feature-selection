@@ -149,6 +149,23 @@ def tree_bh_2_level(p, order, groups, sizes, P, parents, n_children, alpha=.10):
     return Q, len(hits), cluster_selected, tree_bh(p, order, groups, sizes, cluster_selected, cluster_level)
 
 
+def kept_gene_mask(order, groups, sizes, kept):
+    """The genes behind the counts of tree_bh: the kept[c] smallest p-values of every cluster c (E23).
+
+    Args:
+        order, groups, sizes: As in simes.
+        kept: Number of genes kept per cluster.
+
+    Returns:
+        Boolean mask over the genes.
+    """
+    by_cluster = order[np.argsort(groups[order], kind="stable")]  # cluster by cluster, each in increasing order of p
+    rank = np.arange(len(order)) - np.repeat(np.cumsum(sizes) - sizes, sizes)
+    mask = np.zeros(len(order), dtype=bool)
+    mask[by_cluster] = rank < np.repeat(kept, sizes)
+    return mask
+
+
 # Focused BH (E21): one discovery per cluster, represented by its lead gene, the one with the smallest p-value. A
 # threshold t keeps the clusters whose lead p-value is at most t, so only the lead p-values matter.
 @njit(cache=True)

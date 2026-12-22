@@ -138,6 +138,14 @@ writes one figure, `discovery_redundancy.png`. Finished cohorts are kept in `tab
 setsid nohup .venv/bin/python -m experiments.run_limited experiments.discovery_redundancy --cpus 48 > /dev/null 2>&1 < /dev/null &
 ```
 
+`experiments.cohort_power` (E24; E23 is the same with AdaFilter's list of true genes) compares the power of BH and TreeBH across cohorts of one disease (`POWER_COHORTS` in `datasets/catalog.py`): each cohort is left out in turn and
+scored against the genes that replicate in the others. Tables: `final_results.csv` (verdicts), `decisions.csv` (every sensitivity check), `scores.csv` (per cohort):
+```bash
+setsid nohup .venv/bin/python -m experiments.run_limited experiments.cohort_power --cpus 48 --processes 3 > /dev/null 2>&1 < /dev/null &
+```
+
+`experiments.power_by_unit` (E24 extension, about 1 minute, needs E24's tables) scores the same discoveries as gene families, protein domains and species.
+
 An experiment writes all its tables after each dataset:
 `clustering.csv`, `predictions.csv.gz`, `prediction_summary.csv`, `topk_redundancy.csv` and
 `discoveries.csv`.

@@ -29,6 +29,8 @@ say:
 
 If they can, say so and propose answering from them.
 
+State the last experiment's decision. If it is pending, ask for it and stop.
+
 ## Stage 1: spec (then STOP)
 Reply with only this, then ask "Approve this spec, or what should change?":
 
@@ -39,7 +41,8 @@ Reply with only this, then ask "Approve this spec, or what should change?":
   - Discovery / error-rate validity (FDR, power). This needs ground truth or a null.
   - Redundancy (pairwise |corr|).
   - Computational (time, memory).
-- **What changes:** exactly one factor (method, setting, data). Name its levels.
+- **What changes:** exactly one element compared with the last agreed design (method, setting,
+  data, metric, definition of truth or comparison point). Name its levels.
 - **What stays fixed:** "README protocol" plus any exceptions.
 - **Baseline(s):** the simplest existing method answering the same question, with its
   logged number if one exists, and why it is the right comparison.
@@ -53,6 +56,10 @@ Reply with only this, then ask "Approve this spec, or what should change?":
   - a paired Wilcoxon signed-rank over cohorts on the per-cohort difference, two-sided,
     p < 0.05, *and* a median difference larger than a stated meaningful size;
   - in simulation, empirical FDR ≤ q + 2 SE over replicates.
+- **Sources:** for the truth definition, error estimate, primary metric and decision rule: the
+  citation, and *as published*, *adapted* or *ours*. The primary metric and anything the decision
+  rule uses must be *as published*. If that is impossible, say so and label the experiment
+  exploratory.
 - **Assumptions:** what must hold for this design to answer the question (one line each).
 - **Runtime and scale:** an estimate, with what it is based on.
   - About a few minutes: run full-scale directly.

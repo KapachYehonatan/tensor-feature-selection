@@ -18,7 +18,8 @@ where the right answer is known. Write the design, then STOP for approval.
 
 ## Workflow
 Read `docs/stages/notation.md`, the current metrics in the stage doc, and the log entries
-that motivate the change. Then reply with the template, one or two lines per item.
+that motivate the change. List the published metrics for this property and who uses them; propose
+a new one only if none fits, and say why. Then reply with the template, one or two lines per item.
 
 ## Template
 **Metric: <name>**
@@ -50,6 +51,8 @@ End with: "Approve this metric, or what should change?"
 - Run the behaviour test in the scratchpad. Report each scenario as expected vs observed,
   pass or fail. A failure leads to a revision or a written caveat, never to silently
   dropping the scenario.
+- Passing the behaviour test shows that a metric behaves as intended, not that it is valid. A new
+  metric stays exploratory, next to an established one.
 - Implement in `evaluation/<stage>.py` with a brute-force unit test on a tiny example,
   update the stage doc, and add a log entry.
 

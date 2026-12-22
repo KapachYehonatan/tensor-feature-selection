@@ -863,3 +863,121 @@ Question (user): a correlation-based measure on which Identity scores badly, so 
 
 Recommendation (user to decide): the mean over genes of the largest $\rho^2$ with a gene outside the own cluster, read together with the within-cluster $\rho^2$.
 Merging only removes candidates from each maximum, so Identity is the worst partition by construction (derived here). Look: `docs/research_log.md`, 2026-12-20.
+
+## What counts as a known gene, and filtering by annotation (search 2026-12-21)
+Question (user): how do gene and microbiome studies define a known gene, from which databases, and do they filter on it before testing?
+"Quoted" = the sentence was read on the page; "summary" = from an automatic summary of a part that was not read word for word, to be checked before citing.
+
+Definitions of known (*characterized*) proteins:
+- **MetaWIBELE (Zhang et al. 2022**, *Nature*, doi:10.1038/s41586-022-04648-7). A protein family of the gut (HMP2) is characterized if it is a strong homologue
+  (at least 90% identity, 80% coverage) of a UniProt protein "with GO annotations"; without any GO annotation it is uncharacterized. About 70% of the
+  families are uncharacterized. Quoted.
+- **FUGAsseM (Zhang et al. 2025**, *Nat. Biotechnol.*, doi:10.1038/s41587-025-02813-7). Stricter: *informative* GO biological process terms, i.e. terms with at
+  least 20 annotated proteins none of whose child terms reaches 20. Only 14.3% of the gut families qualify; 60.5% have no biological process term. Even in the *E. coli*
+  pangenome 24.9% of the families have no GO term. Quoted.
+- **AGNOSTOS (Vanni et al. 2022**, *eLife* 11, e67667). Known = has a Pfam domain of known function, or is homologous to a characterized protein; proteins with only
+  domains of unknown function (DUF) are unknown. 71% of the genes in human-related metagenomes are known. Quoted. Proteins called "hypothetical" count as
+  unknown (summary).
+- **UniProt / NCBI protein names.** A protein in which no domain or motif is found gets the default name "hypothetical protein" or "uncharacterized protein" (International
+  Protein Nomenclature Guidelines, 2020; quoted). A UniRef90 cluster takes its name from its representative member, chosen by annotation quality first (Swiss-Prot
+  before TrEMBL before UniParc; UniRef90 README, quoted).
+- **HUMAnN.** `humann_rename_table` writes `NO_NAME` for a family missing from its name file; `humann_regroup_table` puts families without a group (KO, EC, Pfam, GO, eggNOG,
+  MetaCyc reaction) in `UNGROUPED`. Read in the v3.9 code. The documentation does not say why a family has no name; checked by us (research log, 2026-12-21).
+
+Filtering by annotation before testing:
+- **genefilter `nsFilter`** (Bioconductor, microarrays) drops features "without an Entrez Gene ID annotation" by default (`require.entrez=TRUE`); a GO term can be required too. Its
+  help page notes that annotation criteria do not depend on the data. Quoted. The closest precedent for our filter.
+- **Bourgon, Gentleman & Huber (2010)**, *PNAS* 107, 9546–9551. Filtering before the correction keeps the type I error if the null distribution of the test statistic is the same
+  after the filter as before it. Quoted. A filter on the gene's identity meets this (*derived here*): it uses neither X nor y, so it only fixes which hypotheses are tested.
+  They do not discuss annotation filters in the part read.
+- **Gut disease studies** mostly do not filter gene families by name; they *regroup* them into functions, which leaves the unannotated genes out of the tested features.
+  Wallen et al. 2022 (our WallenZD_2022): UniRef90 → KO groups and MetaCyc pathways, present in at least 5% of the samples. Wirbel et al. 2019 (our WirbelJ_2018): eggNOG and KEGG groups.
+  Both summary.
+- **Gene-level disease studies** test the genes without looking at their annotation; they filter on prevalence (follow-up search, same day; all quoted, read in NCBI's open-access text):
+  - **Tierney et al. 2021** (*Nat. Commun.*, doi:10.1038/s41467-021-23029-8), the closest to our setting: UniRef90 gene families from curatedMetagenomicData, one regression per gene, 7
+    diseases, 13 cohorts. Kept if present in at least 2 cohorts and 10% of the samples: 1,167,504 of about 4 million families. No annotation filter is described. Discoveries are read
+    through their taxonomy (e.g. hundreds of genes of one *S. moorei* strain).
+  - **Thomas et al. 2019** (*Nat. Med.*): 33,840 of the 2,479,274 gene families detected at least once are associated with colorectal cancer and 30,475 with controls (FDR < 0.05). No annotation
+    filter is described.
+  - **Jie et al. 2017** (*Nat. Commun.*, our JieZ_2017): genes in fewer than 10 samples removed; the genes are clustered by co-abundance into 2,982 linkage groups (MLGs, more than 100
+    genes each), and the groups are tested (536 differ, q < 0.05). Groups without a known species are kept and shown by number.
+  - **MetaWIBELE (Zhang et al. 2022)**: 348,973 families differ in abundance in IBD dysbiosis, and half of them are uncharacterized. Unknown families get a taxon by co-abundance ("guilt by
+    association"), and domain and localization predictions. Follow-up: knocking out uncharacterized homologues of von Willebrand factor impaired *Bacteroides* biofilm formation.
+- **Against it:** RNA-seq workflows (edgeR / limma `filterByExpr`) filter on expression, not annotation, and forum advice is to test everything and restrict to annotated genes
+  afterwards (search summaries).
+- Not found: a gut case-control study that drops unnamed UniRef90 families and then tests the remaining ones one by one. The gene-level studies found describe
+  no such filter, so "common practice" does not support it; it holds only for testing annotated functions instead of genes.
+
+Decision (user, 2026-12-21): keep all genes, no filter by annotation (research log, 2026-12-21).
+
+## Power from cohorts of the same phenotype (search 2026-12-21)
+Question: is there a standard way to estimate the power of a multiple testing procedure from independent cohorts of one phenotype? *Read* = the paper's own text (through NCBI's
+text-mining API; supplements not read); *abstract* = abstract or search summary only.
+
+- **A set of findings from more data as the truth** (gives a recall):
+  - **Sweeney et al. 2016** (*Nucleic Acids Res.*, PMC5224496; read): "silver standard" = genes significant at q < 0.01 by three random-effects meta-analyses of all cohorts of a disease
+    (more than 10 studies, more than 1,000 samples); all other genes count as true negatives. Meta-analyses of subsets of the cohorts are scored against it. The authors claim relative differences
+    between methods, not absolute truth. The subsets are part of the reference, so the two are not independent.
+  - **Schurch et al. 2016** (*RNA*, PMC4878611; read): 48 yeast replicates per condition; each tool's own result on all clean replicates is its gold standard, and TPR and FPR are computed on subsamples.
+    Our toy shows that a reference per method can reverse the order of methods.
+- **Replication between cohorts** (no recall):
+  - **Pelto et al. 2025** (*Brief. Bioinform.*, PMC11937625; read): the closest study in our field. 14 differential abundance methods on taxa, 53 studies, random halves and separate studies.
+    Replicated = significant in the second dataset with the same direction; conflicting = significant with the opposite direction. Sensitivity = number of significant taxa, read as power only
+    together with few conflicts and high replication. They avoid the word "correct" because the truth is unknown.
+  - **Nearing et al. 2022** (*Nat. Commun.*, PMC8763921; read in part): 14 tools on 38 datasets; consistency across diarrhoea and obesity datasets at genus level.
+  - **Palmer & Pe'er 2017** (*PLoS Genet.*, PMC5536394; read in part): 793 of 1,652 GWAS loci replicate at p < 0.05; 1,498 expected from the raw effects and 888 after correcting the winner's curse.
+    So a replication rate must be compared with the power of the second cohort.
+  - **Ganna et al. 2015** (*Brief. Bioinform.*, doi:10.1093/bib/bbu033; abstract): the rediscovery rate, the expected share of findings that validate, depends on the false positive rate and the power of
+    both samples.
+- **Formal tests that a finding holds in several studies** (gives a definition of truth): partial conjunction hypothesis "non-null in at least u of n studies"; Benjamini, Heller & Yekutieli 2009, usually
+  u = 2; repfdr (Heller & Yekutieli 2014, arXiv 1209.2829: 219 of 803 type 2 diabetes SNPs found by meta-analysis are replicated); review by Bogomolov & Heller, arXiv 2210.00522 (all: abstract).
+  The review warns that a meta-analysis finding can come from a single study.
+- **Average power** $E[S/m_1]$ and its data-only estimators: "FDR and power estimation, for E20" above and `research_notes/FDR and power estimation methods/power_estimation.md`.
+- Not found: a study that leaves one cohort out and uses the others to estimate the power of BH, TreeBH or a similar procedure. The parts are established; this combination would be ours.
+
+## Discoveries counted as signals (search 2026-12-22)
+Question: is there research on selecting without redundancy and without losing power, and how is success measured? Yes, in genetics: the goal is stated in signals, not in single variables. *Read* = the
+paper's own text in part; *abstract* = abstract or search summary only.
+
+- **Goal.** Spector & Janson (2025, BLiP; arXiv 2203.17208; abstract): "output as many disjoint regions containing a signal as possible, each as small as possible, while controlling false positives".
+  Gablenz & Sabatti (arXiv 2306.09976; abstract): many "somewhat redundant" hypotheses, report the most precise rejections with FDR control.
+- **SuSiE** (Wang, Sarkar, Carbonetto & Stephens 2020; PMC10201948; read in part): when two variables are completely correlated, no analysis can say which one is relevant, so the output is a *credible set*, as small
+  as possible, that captures one relevant variable. A set whose members correlate below 0.5 is not reported (susieR documentation, summary).
+- **Difference from ours.** These methods ask which variable matters given the others (a regression model or knockoffs). We test each gene on its own, with hundreds of thousands of genes and 125–767
+  samples. For that setting TreeBH and Focused BH (entries above) are the procedures found.
+- **Coverage** (tag SNPs; PMC2574965 read in part, others summary): the share of variants with $r^2$ above a threshold (often 0.8) with at least one tag SNP. On our data random genes beat BH on it
+  (research log, 2026-12-22), so it is not used.
+- **Weight 1 / number of similar items**: Morcos et al. (2011, *PNAS*; arXiv 1110.5223; summary) weight each protein sequence by the inverse of the number of sequences at least 80% identical to it, itself
+  included; the sum of the weights is the effective number of sequences. We tried this weight on the reference genes and dropped it: it favours our clusterings (research log, 2026-12-22). Mandozzi & Bühlmann (2016) and BLiP weight a found *cluster* by
+  its size instead.
+- Not found: a comparison of BH and TreeBH in distinct signals at equal length or equal error on gene-level microbiome data.
+
+## Defining the true genes and their error (search 2026-12-22, for E23)
+Question: which list of "true" genes, built from other cohorts, favours no method, and how is its error controlled? *Read* = the paper's own text in part; *abstract* = abstract or search summary only.
+
+- **At least 2 of n studies as a p-value.** Benjamini & Heller 2008 (*Biometrics*): the partial conjunction p-value. The form $(n - u + 1) p_{(u)}$, for u = 2 our $S_g$, is Theorem 3.1(c) in arXiv 2105.09032 (read).
+- **AdaFilter** (Wang, Gui, Su, Sabatti & Owen, arXiv 1610.03330; read): BH on $S_g$ is very conservative, because most genes are null in all studies. AdaFilter counts only the genes that already pass in one study
+  ($F_g$). It controls the FDR for independent studies and weak dependence within a study. On our data plain BH on $S_g$ gives an empty list for 3 of 6 cohorts.
+- **Same direction.** Heller & Yekutieli (arXiv 1209.2829; read in part) and Owen 2009 test each direction on its own. In a simulation, Heller & Yekutieli take the SNPs with a small partial
+  conjunction p-value (Bonferroni cut) as the truth: the one precedent found for using it as a true list.
+- **Intersecting BH lists is not enough.** Bogomolov & Heller (review, arXiv 2210.00522; read in part): declaring a finding replicated because BH reports it in each study can highly inflate the FDR of replicability.
+  It is still common practice: Duvallet et al. 2017 (*Nat. Commun.*, PMC5716994; read in part) call a genus consistent if it is significant (q < 0.05) in the same direction in at least two studies of a disease.
+- **Error from the direction.** Storey's estimate of the null share at $\lambda = 0.5$, on one-sided p-values (entries "FDR and power estimation" above). Not found with this use for comparing procedures.
+- **Cohorts.** curatedMetagenomicData (Pasolli et al. 2017, *Nat. Methods*) through ExperimentHub: YuJ_2015, ZellerG_2014, VogtmannE_2016, FengQ_2015, WirbelJ_2018, YachidaS_2019. ASAP-MAC Parkinson table: WallenZD_2022,
+  NishiwakiH_2024, JoS_2022, DuruIC_2024. The smaller and the unusable ones are in the research log, 2026-12-22.
+
+## Replacing AdaFilter: partial conjunction under dependence (search 2026-12-22)
+Question: is there a published method, by permutation if possible, for "true in at least 2 of n studies" when genes are dependent within a study? No permutation method for this was found (four searches).
+- **Benjamini & Heller 2008** (*Biometrics*; entry above): partial conjunction p-values with Fisher, Stouffer, Simes or Bonferroni. For u = 2, Fisher's method is applied to the n - 1 largest p-values.
+- **Bogomolov 2023** (*EJS* 17(1), doi 10.1214/22-EJS2100, arXiv 2105.09032; read in part, no simulations found): BH on these p-values controls the FDR for independent studies and positive dependence (PRDS) within each study; for Fisher and Stouffer
+  this needs uniform null p-values (continuous statistics). BY needs only valid p-values, under any dependence (Benjamini & Yekutieli 2001).
+- **Dickhaus, Heller & Hoang** (arXiv 2110.06692; search summary): BH on partial conjunction p-values can be very conservative; they select first and use conditional p-values.
+- **ReAD** (arXiv 2404.05808) and **repLIS** (*BMC Bioinformatics* 2019) (search summaries): hidden Markov models for two studies and neighbouring SNPs. Our genes have no such order.
+- **Wirbel et al. 2019** (search summary; the paper could not be opened): Wilcoxon test blocked by study, on colorectal cancer cohorts. It tests association over all studies together, so one study can drive a finding.
+
+## Defining a signal (search 2026-12-22)
+Question: which published, neutral unit can replace the gene when error and power are counted?
+- **Barber & Ramdas 2017** (p-filter; entry above): a group is falsely discovered if at least one of its hypotheses is rejected and all of them are null; the groups are fixed in advance. This is our definition with species as groups.
+- **Anpan** (Huttenhower lab, bioRxiv 2025.01.06.631550, PMC11741421; search summary): gene-level association of metagenomes with the FDR correction done inside each species. It shows that the species is a unit used in the field.
+- **Katsevich & Sabatti 2019.** Multilayer knockoff filter: controlled variable selection at multiple resolutions. *Ann. Appl. Stat.* 13(1) (arXiv 1706.09375; search summary). FDR control "depends crucially on how one defines
+  discoveries"; one list of discoveries is evaluated at several resolutions at once. Precedent for comparing methods over several definitions of a discovery.

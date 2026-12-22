@@ -55,6 +55,14 @@ case).
   check (unit test or toy data).
 - **Step by step.** One question per step, with the reasoning written out. Give one
   recommendation, not a menu. Disagree when the evidence says so.
+- **One change at a time.** A new design keeps the last agreed one and changes one element.
+  Other ideas go to "Open questions" in the log.
+- **Established methods judge ours.** We may invent methods, but claims about them rest on
+  published metrics and procedures, used as published. Anything we invent or adapt to measure
+  results is labelled *ours*, is exploratory, and never decides an experiment.
+- **A toy can reject an idea, not validate it.**
+- **Close before opening.** Settle the last step's decision with me before proposing a new
+  design.
 
 ## Work modes
 - **Experiment** (default for anything that produces a claim): use the `experiment-step`

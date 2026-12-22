@@ -59,6 +59,10 @@ FOLDERS = {
     "focused_bh_pilot": "3_test/E21_focused_bh/pilot",
     "discovery_redundancy": "3_test/E22_discovery_redundancy",
     "discovery_redundancy_pilot": "3_test/E22_discovery_redundancy/pilot",
+    "cohort_power": "3_test/E23_cohort_power",
+    "cohort_power_pilot": "3_test/E23_cohort_power/pilot",
+    "cohort_power_fisher": "3_test/E24_power_fisher_truth",
+    "cohort_power_fisher_pilot": "3_test/E24_power_fisher_truth/pilot",
 }
 
 

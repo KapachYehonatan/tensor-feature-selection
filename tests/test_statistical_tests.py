@@ -5,8 +5,8 @@ import unittest
 import numpy as np
 from scipy import sparse, stats
 
-from methods.statistical_tests import (bins_evalue, mann_whitney, mann_whitney_exact, pooled_t_test, two_part_exact,
-                                       value_bins)
+from methods.statistical_tests import (bins_evalue, mann_whitney, mann_whitney_exact, mann_whitney_one_sided,
+                                       pooled_t_test, two_part_exact, value_bins)
 
 
 class MannWhitneyTests(unittest.TestCase):
@@ -95,6 +95,26 @@ class ExactPermutationTests(unittest.TestCase):
         p = mann_whitney_exact(sparse.csr_matrix(column[:, None]), workers=1)(labels)
         np.testing.assert_allclose(p[:, 0], [0.000815034934817149, 0.0200243776318897, 0.000425281864562224],
                                    rtol=1e-12)
+
+    def test_one_sided_mann_whitney_matches_enumeration(self):
+        # 4 cases of 11 and the opposite imbalance, with zeros and tied non-zeros
+        for labels in (self.labels, 1 - self.labels):
+            expected = np.empty((2, len(labels), self.values.shape[1]))
+            for k, column in enumerate(self.values.T):
+                rank_sum = labels @ stats.rankdata(column)
+                expected[0, :, k] = (rank_sum[None, :] >= rank_sum[:, None] - 1e-9).mean(axis=1)
+                expected[1, :, k] = (rank_sum[None, :] <= rank_sum[:, None] + 1e-9).mean(axis=1)
+            for workers in (1, 4):
+                p = mann_whitney_one_sided(sparse.csr_matrix(self.values), workers=workers)(labels)
+                np.testing.assert_allclose(p, expected, rtol=1e-10)
+
+    def test_one_sided_mann_whitney_of_dense_columns_matches_scipy(self):
+        p = mann_whitney_one_sided(sparse.csr_matrix(self.values), max_nonzero=0, workers=1)(self.labels[:20])
+        for b, y in enumerate(self.labels[:20]):
+            for side, alternative in enumerate(("greater", "less")):
+                expected = stats.mannwhitneyu(self.values[y == 1], self.values[y == 0], alternative=alternative,
+                                              method="asymptotic").pvalue
+                np.testing.assert_allclose(p[side, b], expected, rtol=1e-10)
 
     def test_two_part_matches_enumeration(self):
         expected = np.empty((len(self.labels), self.values.shape[1]))

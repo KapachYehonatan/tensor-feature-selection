@@ -14,3 +14,9 @@ ADDED_DATASETS = ("WallenZD_2022", "BoktorJC_2023", "NishiwakiH_2024", "MetaCard
 # the four added cohorts. Experiments from E17 on use it; REAL_DATASETS stays for E1-E16.
 DROPPED_DATASETS = ("YeZ_2018", "KarlssonFH_2013", "NagySzakalD_2017", "FengQ_2015", "HMP_2019_ibdmdb_unique")
 COHORTS = tuple(name for name in REAL_DATASETS if name not in DROPPED_DATASETS) + ADDED_DATASETS
+# E23 (power, leaving one cohort out): cohorts of one disease with n >= 100 and >= 40 per class. Those with fewer than
+# 1,000 BH discoveries are dropped by the experiment. FengQ_2015 and the last four exports are used in E23 only.
+POWER_COHORTS = {
+    "Parkinson": ("WallenZD_2022", "NishiwakiH_2024", "JoS_2022", "DuruIC_2024"),
+    "Colorectal cancer": ("YachidaS_2019", "YuJ_2015", "WirbelJ_2018", "ZellerG_2014", "FengQ_2015", "VogtmannE_2016"),
+}

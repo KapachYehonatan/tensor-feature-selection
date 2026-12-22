@@ -1153,8 +1153,9 @@ def westfall_young(differences):
     """
     differences = np.asarray(differences, dtype=np.float64)
     n_units = differences.shape[0]
-    # Scale each test by its root sum of squares, which every sign pattern keeps
-    scaled = differences / np.sqrt((differences ** 2).sum(axis=0))
+    # Scale each test by its root sum of squares, which every sign pattern keeps (all differences zero: p = 1)
+    scale = np.sqrt((differences ** 2).sum(axis=0))
+    scaled = differences / np.where(scale > 0, scale, 1)
     patterns = 1 - 2 * ((np.arange(2 ** n_units)[:, None] >> np.arange(n_units)) & 1)
     null = np.abs(patterns @ scaled)
     observed = np.abs(scaled.sum(axis=0))

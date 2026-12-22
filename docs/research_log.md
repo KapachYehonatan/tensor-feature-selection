@@ -2408,6 +2408,383 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
   loss may come from this. No simple correction is known.
 - Not settled: SBJ's clusters are looser, so SBJ against SAL needs SAL cut at several r, at equal within-cluster $\rho^2$. Not implemented in the repo.
 
+## 2026-12-21 Genes without a name: how many, and what a named-genes filter would change  [exploratory]
+- Question (user): should the features be restricted to known genes, before comparing cohorts of the same phenotype? Here, known = the gene has a
+  name in HUMAnN's `map_uniref90_name.txt.bz2` (*named*); the filter never uses the labels.
+- Looks (`outputs/3_test/looks/2026-12-21_cohort_overlap/`; code in the scratchpad), all samples, q = 0.10:
+  1. Size (15 cohorts, both tests; Identity with BH, SAL and SBJ with TreeBH 2-level; `filtered_genes.csv`). 37% of the tested features are unnamed
+     (median; 32–42% per cohort), and at most 5 bacteria per cohort lose all their features. Unnamed genes are about a third of the discoveries
+     (medians 32–34% for every method and test). Discovered clusters with only unnamed genes, Mann-Whitney / two-part: SAL 37% / 36%, SBJ 50% / 49%
+     (medians over the 13 cohorts with at least 50 discoveries).
+  2. Overlap between cohorts of one phenotype (14 cohorts, 5 phenotypes, 28 ordered pairs; `pairwise_overlap.csv`). Unnamed genes are not rarer
+     in the other cohort: the share of a cohort's tested features that also passes the other's prevalence filter has median 0.78 for named and 0.77
+     for unnamed genes, and is higher for the unnamed ones in 16 of 28 pairs.
+  3. Testing named genes only (8 cohorts, 3 phenotypes, Mann-Whitney; `known_power.csv`), discovered named genes against testing all genes:
+
+  | Method | Cohorts with more | Median ratio |
+  |---|---|---|
+  | Identity | 6 / 8 | 1.07 |
+  | SAL | 6 / 8 | 1.06 |
+  | SBJ | 4 / 8 | 1.02 |
+
+  4. Replication (same 8 cohorts, 16 ordered pairs, Identity, all genes tested; `known_sharing.csv`): the share of discoveries with the same direction
+     and one-sided p < 0.05 in the other cohort is higher for named than for unnamed genes in 13 of 16 pairs.
+- Reading: the filter is not needed to make cohorts comparable, and the gain in discoveries is small. The reason for it is interpretability.
+  Common practice supports it only in part: studies test annotated functions, but no study was found that drops unnamed gene families and tests the rest
+  (`docs/references.md`, "What counts as a known gene").
+- Caveats: for SAL and SBJ, look 3 keeps the clusters fitted on all genes and drops their unnamed members; they must be refitted on the pool. In look 3
+  WirbelJ_2018 finds fewer named genes with every method (ratios 0.99, 0.86, 0.80). Looks 3 and 4 use the labels, so they describe the filter and do not choose it.
+- Decision (user): first, restrict the features to a pool of known genes and rerun E20b and E22 on it. Replaced the same day, after the next entry: keep
+  the current gene set, no further filtering, no reruns.
+
+## 2026-12-21 How to define a known gene: candidate definitions on our features  [exploratory]
+- Question (user): which definition and which database should define the pool? Literature: `docs/references.md`, "What counts as a known gene".
+- What "no name" means. HUMAnN's file holds 49.2 million UniRef90 families; 541 of them are named exactly "Uncharacterized protein", and none of our 608,814
+  named genes is. For 80 unnamed and 80 named random genes, the UniProt name of January 2019 (the release of the gene IDs) was "Uncharacterized protein" for 80 and 0
+  (`uniprot_name_check.csv`; genes with a UniParc ID, 2% of all, were left out). So *named* already means "UniProt gives it a name other than
+  'Uncharacterized protein'", and the extra rule of dropping genes with only that name removes nothing.
+- Look, no labels (15 cohorts, 9.5 million tested features, 997,730 genes; `outputs/3_test/looks/2026-12-21_known_gene_definitions/definitions.csv`, code in the scratchpad).
+  Kept = share of a cohort's tested features, median (range); per bacterium = 10–90% quantiles of the share kept in the bacteria with at least 100 features:
+
+  | Definition | Used by | Kept | Per bacterium | Bacteria lost, median (max) |
+  |---|---|---|---|---|
+  | Named | HUMAnN / UniProt | 63% (58–68) | 0.48–0.85 | 1 (5) |
+  | Named, vague names dropped | – | 60% (56–65) | 0.46–0.82 | 1 (6) |
+  | Any GO term | MetaWIBELE | 61% (57–64) | 0.49–0.82 | 2 (7) |
+  | GO biological process | FUGAsseM (stricter there) | 27% (25–30) | 0.20–0.46 | 3 (16) |
+  | Pfam domain of known function | AGNOSTOS (part of it) | 63% (60–66) | 0.53–0.83 | 1 (6) |
+  | KEGG ortholog (KO) | disease studies, after regrouping | 7% (6–8) | 0.00–0.28 | 13 (53) |
+  | Enzyme (EC) | disease studies, after regrouping | 15% (13–17) | 0.09–0.27 | 7 (40) |
+
+  Vague names: "uncharacterized ...", "hypothetical", DUF, UPF, "conserved domain protein", "protein" (a hand-made list; 3.8% of the named features).
+- Reading: three independent definitions (name, any GO term, Pfam domain) keep about the same share, 61–63%, and about 80% of the features with a GO term or a known Pfam domain
+  are also named. KO and EC are far too sparse at gene level and favour well-studied bacteria. A name is not proof of a known function: 13% of the named features
+  have neither a GO function nor a known Pfam domain, and 30% of the unnamed ones do have a known Pfam domain.
+- Bias to report: the share of named genes depends on the bacterium (0.30 in *Alistipes indistinctus*, 0.98 in *Citrobacter portucalensis*), so the pool leans towards
+  well-studied bacteria. Names also change over time: the pool belongs to the 2019 release.
+- Collisions with the all-gene results (read in the code, not run):
+  - Output folders: finished cohorts are skipped by file name, so a pool run under the names `grouped_testing` / `discovery_redundancy` would skip every cohort and report the
+    all-gene tables. The pool runs need their own names in `FOLDERS`.
+  - Clustering cache: the key holds the clustering, the samples and the prevalence filter, not the pool. The stored feature list is compared on loading, so partitions cannot mix
+    silently, but the pool run would stop with an error. The pool must enter the key, only when used, so that the old keys stay valid.
+  - E20b's checks compare Identity with E20a's all-gene counts, which must differ on the pool; they need a replacement.
+- Proposal: known = named in HUMAnN's file, no hand-made list of vague names.
+- Follow-up search (user question, same day): gene-level disease studies (Tierney 2021, Thomas 2019, Jie 2017, MetaWIBELE 2022) filter on prevalence and describe no annotation filter; unknown
+  discoveries are read through their bacterium or their co-abundance group, the role our clusters can play. Revised recommendation: all genes stay the main analysis, the named pool is a
+  secondary one.
+- Decision (user, 2026-12-21): keep the current gene set, no further filtering. E20b and E22 are not rerun. Next: a power analysis across cohorts of one phenotype.
+
+## 2026-12-21 Can cohorts of one phenotype serve as a reference for power?  [exploratory]
+- Question (user): is there a standard way to estimate power from cohorts of the same phenotype, can it be used here, and what counts as a true positive?
+  Literature: `docs/references.md`, "Power from cohorts of the same phenotype".
+- Look (`outputs/3_test/looks/2026-12-21_power_feasibility/`, tables and code; 14 cohorts, FengQ, KarlssonFH and HMP_2019 included): Identity, BH, Mann-Whitney, q = 0.10,
+  all genes. *Replicated* = same direction and one-sided p < 0.05 in the second cohort, among the discoveries tested there.
+  1. Replication against 100 class-preserving shuffles of the second cohort's labels (9 pairs, `replication_null.csv`). The replicated share exceeds every shuffle in 9 of 9
+     pairs (0.11–0.72; shuffle mean 0.03–0.06, 95% quantile up to 0.18). $\hat\pi_1$ (λ = 0.5) reaches 0.24–0.56 under the shuffles and exceeds their 95% quantile in
+     only 4 of 9 pairs: too noisy here to define true positives.
+  2. Agreement by phenotype (`pairs.csv`). Same direction, over ordered pairs with at least 1,000 discoveries: Parkinson 0.70–0.94, colorectal cancer 0.66–0.89, type 2 diabetes
+     0.61–0.69, cardiovascular 0.60–0.73, IBD 0.53 (NielsenHB → HMP) and 0.81. Of the genes found by BH in both QinJ and MetaCardis, 23% have opposite directions (5,905 of 25,798).
+  3. Reference set = genes found by BH in the same direction in at least 2 of the other cohorts (`reference_sets.csv`), counted where the left-out cohort tests them: Parkinson 18,057 (JoS),
+     2,221 (WallenZD), 25,029 (BoktorJC), 8,701 (NishiwakiH); colorectal cancer 2,023 (WirbelJ), 7,045 (YachidaS), 4,974 (FengQ). It is empty or uninformative in type 2 diabetes
+     (KarlssonFH has 1 discovery) and impossible with two cohorts. BH's recall of it: 0.07, 0.60, 0.002, 0.15; 0.71, 0.20, 0.29.
+  4. Data-only power, $R(1 - \hat\pi_0 q) / (m(1 - \hat\pi_0))$ (`plug_in_power.csv`): 0.00 (KarlssonFH, BoktorJC) to 0.73 (MetaCardis).
+- Toy, truth known (`toy.py`, `toy2.py`, `plug.py`; seed 42, 200 or 120 repeats):
+  - Recall of a reference is not power: 0.67 against a true average power of 0.31 (many weak effects), and 0.45–0.84 for the same true power when only the reference cohort's size changes.
+    The data-only estimator is also too high (0.49 against 0.30).
+  - Relative power, with one reference for all methods (BH in the second cohort): the order is kept, the differences shrink (BY / BH 0.74 against a true 0.62; TreeBH / BH 0.94 against 0.89).
+  - A reference made by each method for itself reverses the order (BY / BH 1.04, TreeBH / BH 1.09).
+  - Recall does not see false discoveries: with one signal gene per cluster TreeBH has BH's power and recall, but a gene-level FDP of 0.20.
+- Reading: the cohorts can rank procedures by relative power on strong, shared signals. They cannot give a procedure's true power. Replication also cannot tell the disease from a confounder that the
+  cohorts share (e.g. medication).
+- Proposal: leave-one-cohort-out on Parkinson and colorectal cancer, one fixed reference set per left-out cohort for all methods, power reported as a ratio to BH, next to the share of discoveries
+  that do not replicate. More colorectal cancer cohorts are public: curatedMetagenomicData lists 8 further stool studies with at least 20 cases and 20 controls.
+- Caveats: the reference uses BH on Identity, which may favour BH; the toys have independent genes or simple blocks; only plain BH was run on the cohorts; the k = 2 reference was not tested in a toy.
+- Decision (user, 2026-12-22): run the leave-one-cohort-out comparison as the baseline power experiment (E23), without type 2 diabetes and IBD.
+
+## 2026-12-22 What is a discovery, and does avoiding redundancy cost power?  [exploratory]
+- Questions (user): is a discovery a gene or a cluster; which methods does the power analysis compare; is there a selection procedure that respects redundancy without losing power by dropping
+  discoveries? Literature: `docs/references.md`, "Discoveries counted as signals".
+- Look (`outputs/3_test/looks/2026-12-22_signal_coverage/`, tables and code): 6 left-out cohorts (4 Parkinson; WirbelJ, YachidaS), Mann-Whitney, q = 0.10, reference = BH in the same direction in at
+  least 2 other cohorts (FengQ only as another cohort). Medians over the 6 cohorts.
+  1. One lead gene per cluster destroys gene recall: 0.007 (TreeBH + SAL leads) against 0.179 (BH).
+  2. Coverage fails as a power metric. A reference gene is covered if a reported gene of its bacterium and direction has $\rho \ge 0.7$ with it. Random genes, as many as BH's, cover 0.88 against BH's 0.63:
+     they land in the large correlated blocks. Rejected.
+  3. Signal-weighted recall passes. Weight of reference gene $g$: $w_g$ = 1 / (number of reference genes of its bacterium and direction with $\rho \ge 0.7$ to it, itself included), and the recall is
+     $\sum_{g \in \mathrm{Ref} \cap D} w_g / \sum_{g \in \mathrm{Ref}} w_g$. A block of copies counts once in total; with independent genes it is the plain recall. BH beats equally many random genes in 6 of
+     6 cohorts (ratio 1.3–6, NishiwakiH 1.4), TreeBH + SAL in 6 of 6 (NishiwakiH only 1.03). The same weights inside a list give its number of distinct signals.
+  4. TreeBH, all kept genes, against BH: SAL has 0.58 of the gene recall and 0.63 of the signal-weighted recall, SBJ 0.43 and 0.52. It is the stricter cutoff, not dropped copies.
+  5. TreeBH, all kept genes, against BH's top genes cut to the same number (higher in x of 6 cohorts):
+
+     | Grouping | Distinct signals | Signal-weighted recall | Gene recall | Signals replicated |
+     |---|---|---|---|---|
+     | SAL | 1.39 (6) | 1.17 (5) | 0.95 (2) | 1.00 (2) |
+     | SBJ | 1.30 (6) | 1.26 (5) | 1.01 (3) | 0.96 (1) |
+     | Random clusters | 1.12 (5) | 0.96 (2) | 1.01 (3) | 0.99 (2) |
+
+- Toy, truth known (2,000 blocks with within-block correlation 0.8, 300 of them signals; seed 42):
+  - `toy_weighted.py`: against a reference from 2 of 3 other cohorts, both recalls order the methods as the true power does (BH, TreeBH random, TreeBH true blocks, BH cut to the same length);
+    the differences shrink (TreeBH / BH 0.96 against a true 0.92).
+  - `toy_equal_error.py`: at q = 0.10, 8–29% of BH's distinct signals are false, TreeBH's 6–7%. At an equal 10% of false signals, TreeBH with the true blocks finds 0.36 of the signals and BH 0.30–0.31, in
+    all three settings (signal strength unrelated to, rising or falling with block size). Random clusters gain nothing (0.29–0.30).
+- First reading (withdrawn, see the next point): counted in signals, handling redundancy gains power.
+- **Bias check (user objection, same day): the signal-weighted recall favours our clusterings.** A true positive was always the reference gene itself, but the weights use the correlation and the level (0.7)
+  that SAL is built on, in the same cohort. TreeBH, all kept genes, against BH cut to the same length, median ratio of the recall (cohorts of 6 above 1; `fair_weights.csv`):
+
+  | Weight of a reference gene | SAL | SBJ | Random clusters |
+  |---|---|---|---|
+  | None (plain gene recall) | 0.95 (2) | 1.01 (3) | 1.01 (3) |
+  | Each bacterium and direction counts once | 0.96 (3) | 0.97 (2) | 0.88 (2) |
+  | $\rho \ge 0.7$ in the other cohorts | 1.03 (3) | 1.18 (4) | 0.87 (1) |
+  | $\rho \ge 0.5$ in the left-out cohort | 1.08 (4) | 1.30 (4) | 0.87 (2) |
+  | $\rho \ge 0.7$ in the left-out cohort (used above) | 1.17 (5) | 1.26 (5) | 0.96 (2) |
+  | $\rho \ge 0.9$ in the left-out cohort | 0.91 (2) | 0.97 (3) | 0.99 (3) |
+
+  SAL's advantage is largest at SAL's own setting and absent without weights. The number of distinct signals uses the same rule, so it describes redundancy and is no evidence of power.
+- The toy had the same bias (error and power counted in the blocks that TreeBH was given). Scored in genes (`toy_gene_level.py`; true gene power at 5% false genes, BH / TreeBH with the true blocks / with 30% of the
+  genes misplaced / random clusters): whole blocks associated 0.303 / 0.333 / 0.315 / 0.292; half of each block 0.267 / 0.272 / 0.263 / 0.254; one gene per block 0.197 / 0.191 / 0.192 / 0.189. So clusters
+  help a little, and only if they are right and associated as a whole.
+- Reading: with neutral scoring there is no evidence that TreeBH with our clusters has more power than BH: about equal gene recall at equal length, 0.58 (SAL) and 0.43 (SBJ) of it at q = 0.10.
+- Proposal: power = plain recall of the reference genes; a true positive is a reported gene that is itself in the reference, in the same direction; no correlation in the metric. Check: each bacterium counts once.
+  Redundancy (E22) is reported separately and never enters power. Compare BH, BH cut to TreeBH's length, TreeBH + SAL, TreeBH + SBJ, TreeBH + Random clusters, with all kept genes; no one-lead lists.
+- Caveats: 6 cohorts, no formal test; the reference is a p-value cutoff on single genes, as in BH, so it may lean towards BH; plain recall is dominated by the largest correlated blocks, for every method.
+- Decision (user, 2026-12-22): start simple. A discovery is a gene, all discovered genes count, no redundancy correction (E23).
+
+## 2026-12-22 Cohorts for the power experiment, and a confounded cohort in the thesis set  [exploratory]
+- Question (user): which further cohorts have finished gene tables (no HUMAnN runs), preferably with at least 120 samples, and which phenotypes besides Parkinson and colorectal cancer can be used?
+- Search: curatedMetagenomicData (ExperimentHub) and the ASAP-MAC Parkinson table; sources in `docs/references.md`.
+  - Added for E23 only: DuruIC_2024 (Parkinson, 68 cases / 66 controls), YuJ_2015 (colorectal cancer, 74 / 54), ZellerG_2014 (53 / 61), VogtmannE_2016 (52 / 52). FengQ_2015 (107 samples, dropped from the
+    thesis set for its size) is used too.
+  - Smaller options, not used: Parkinson QianY_2020 (80 samples), MaoL_2021 (78), BedarfJR_2017 (59); colorectal cancer ThomasAM_2019_c (80), GuptaA_2019 (60), ThomasAM_2018b (60), HanniganGD_2017 (55),
+    ThomasAM_2018a (53).
+  - No usable gene table: HeQ_2017 (IBD; its files hold no per-species lines), Piccinno 2025, Meta2DB (taxonomy only), Metalog.
+- Out (user): IBD, type 2 diabetes, and every cohort with few discoveries (BoktorJC_2023 has 183, KarlssonFH_2013 has 1).
+- **Finding: NielsenHB_2014_unique, which is in the thesis set, is confounded by country.** All 177 Danish samples are controls and every IBD sample is Spanish. The estimated share of its BH discoveries that do
+  not repeat in HMP_2019 is about 0.94 with all samples and 0.21 with the Spanish samples only. MetaCardis_2020_a_IHD has the same problem more weakly: all 181 German samples are controls.
+  Every earlier result that uses NielsenHB's real labels is affected (label-shuffle results are not).
+- Decision: what to do with NielsenHB_2014_unique in the thesis set is open (user).
+
+## 2026-12-22 E23: Power of the baselines and TreeBH 2-level, leaving one cohort out  [experiment]
+Specification, approved by the user on 2026-12-22 and written before the run. Definitions: `docs/stages/3_test.md`, "Power across cohorts (E23)"; literature: `docs/references.md`, "Defining the true genes".
+- **Question:** at $q = 0.10$, what share of the true genes does each method find in a left-out cohort, and what is its FDP, compared with BH?
+- **Estimand:** the probability that a method reports, in a new cohort of the disease, a gene whose association repeats in at least two other cohorts. It is relative power on repeatable genes, not absolute power.
+- **What changes:** the method only: BH (Identity); TreeBH with Bacteria collapse and with Gene collapse; TreeBH 2-level with Random clusters, SAL and SBJ.
+- **Cohorts:** Parkinson and colorectal cancer. Entry rule: at least 100 samples, 40 per class and 1,000 BH discoveries (exact Mann-Whitney, $q = 0.10$), checked before any clustering.
+- **True genes:** per gene and direction, the exact one-sided Mann-Whitney p-values of the other cohorts; at least two cohorts must show the gene (AdaFilter BH at FDR 10%). No clusters, no BH list.
+  All Mann-Whitney p-values are the corrected exact ones; genes with more than 200 non-zero samples keep the normal approximation, and one check leaves them out.
+- **Metrics:** recall of the true genes (main) and FDP against the true list; the estimated non-repeatable share $\hat F$; recall against a BH list of the same length.
+- **Decision rule.** Less or more power than BH: ratio of the mean recalls outside 0.90–1.10 and Westfall-Young adjusted sign-flip $p < 0.05$. Similar: 90% bootstrap interval of the ratio inside 0.90–1.10.
+  Otherwise undecided. Lower or higher error: the same sign-flip test on FDP, undecided if $\hat F$ points the other way. SAL and SBJ are also compared with Random clusters.
+- **Sensitivities:** true list at 5% and 20%; the rule "found in at least 2 other cohorts" with each of the 6 methods making the list; each disease alone; each bacterium counted once; exact genes only.
+  A verdict of less or more flips, and becomes undecided, if the recall ratio of any of these falls on the other side of 1; a verdict of similar flips if any ratio leaves 0.90–1.10. (Fixed here; the plan
+  did not define a flip.)
+- **A left-out cohort is dropped** if its true list has fewer than 100 genes, or is not longer than the 95% quantile of the lists obtained with all other cohorts but one shuffled.
+
+Results (`outputs/3_test/E23_cohort_power/`; run 2026-12-22, code `experiments/cohort_power.py`).
+- **Cohorts:** 9 left-out cohorts, 4 Parkinson and 5 colorectal cancer. VogtmannE_2016 has 0 BH discoveries and fails the entry rule (6 of its samples have no label in the source and were left out of the export). True lists: 24,989 to 75,451 genes.
+- **Main result** (Mann-Whitney, $q = 0.10$, against BH; mean recall of BH 0.268). *Range* = recall ratio over the 12 sensitivity checks; FDP on the 8 cohorts where every method has checkable discoveries.
+
+  | Method | Recall ratio (90% interval) | Adjusted p | Range | Power | FDP, method / BH | Adjusted p | Error |
+  |---|---|---|---|---|---|---|---|
+  | Bacteria collapse, TreeBH | 0.75 (0.65–0.80) | 0.004 | 0.61–0.93 | less | 0.68 / 0.77 | 0.008 | lower |
+  | Gene collapse, TreeBH | 0.97 (0.94–0.99) | 0.023 | 0.90–1.00 | similar | 0.69 / 0.73 (9 cohorts) | 0.008 | lower |
+  | Random clusters, TreeBH 2-level | 0.68 (0.57–0.74) | 0.004 | 0.56–0.93 | less | 0.66 / 0.77 | 0.008 | lower |
+  | SAL, TreeBH 2-level | 0.37 (0.19–0.50) | 0.012 | 0.19–0.78 | less | 0.54 / 0.77 | 0.008 | lower |
+  | SBJ, TreeBH 2-level | 0.33 (0.15–0.45) | 0.008 | 0.16–0.75 | less | 0.56 / 0.77 | 0.031 | lower |
+
+  No result flips in a sensitivity check.
+- **Against Random clusters** (all TreeBH 2-level): SAL 0.55 (p = 0.008) and SBJ 0.48 (p = 0.008) of the recall, less power in both; FDP undecided (p = 0.29 and 0.32).
+- **Equal length:** against BH's top genes cut to the same number, SAL and SBJ show no difference in recall (mean difference −0.012 and −0.011, adjusted p = 0.54) or FDP (−0.09 and −0.07, p = 0.29 and 0.51). So the lost power and the lower
+  FDP both come with the shorter list; there is no evidence that the clusters rank genes better or worse. (No difference found, 8–9 cohorts; not evidence of equality.)
+- **Non-repeatable share** $\hat F$: 0.10 (SAL) and 0.09 (SBJ) against 0.28 for BH; Random clusters 0.12.
+- **Two-part test:** the same power results (SAL 0.35, SBJ 0.32, both less); the lower FDP is not confirmed (undecided for SAL, SBJ, Random clusters and Bacteria collapse).
+- **Per cohort:** SAL and SBJ find nothing in DuruIC_2024 (BH 9,061 genes). In YachidaS_2019 and ZellerG_2014 they report 1,281–2,092 genes with an FDP of 0.02–0.06 (BH 0.64 and 0.70). In YachidaS, 1,908 of SAL's 2,035 genes come from
+  four species: *Parvimonas micra*, *Peptostreptococcus stomatis*, *Fusobacterium nucleatum* and *Solobacterium moorei*. (Post hoc.)
+- **Next to E20b** (label shuffles, 15 cohorts, exact Mann-Whitney): SAL's mean number of false genes in a shuffle with any is 107, BH's 1,777. SAL loses about 63% of BH's recall for this.
+- **BH at stricter levels** (post hoc, descriptive): mean recall 0.183 at $q = 0.05$ and 0.075 at $q = 0.01$, against SAL's 0.100 at $q = 0.10$. A stricter BH reaches SAL's recall, and its burst size there is not known.
+- **Checks:** the discoveries equal E20b's in 60 of 60 comparisons; the known values of the plan (three colorectal cohorts) are reproduced exactly; one-sided p-values equal enumeration, a second implementation and Monte Carlo.
+  Null checks: with all reference cohorts but one shuffled, the 95% quantile of the list size is at most 6 genes; (**this check was too easy:** it recomputed the cut on each shuffle; at the real cut many more pass, see "Can the true list be trusted under dependence?" below) $\hat F$ averages 0.93–1.02 when nothing repeats (SD of a single cohort 0.2–0.7, so read it only as an average);
+  recall is at most 0.0002 on average with the left-out labels shuffled.
+- **Fixed on the way:** (1) `westfall_young` returned p = 0 instead of 1 if all differences are zero; no reported table had such a value (only an old E20a pilot table). (2) $\hat F$ of a list without checkable genes was 1 instead of undefined; no verdict changed.
+- **Limits.** Recall is relative power on genes that repeat across cohorts, and the differences look smaller than they are (toy). The FDP level is far above the real FDR. The left-out cohorts share reference cohorts, so the p-values are approximate. With one
+  disease alone (4 or 5 cohorts) no test can reach 0.05. The two collapses use one-level TreeBH, the others 2-level, so grouping and procedure are not separated between them.
+- Why Random clusters beat SAL: not a bug, see the entry "Why do Random clusters beat SAL?" below.
+- Interpretation: the expected "same power, smaller bursts" does not hold at $q = 0.10$. TreeBH 2-level with our clusters gives short lists that repeat better, at 0.33–0.37 of BH's recall.
+- **Sources** (added 2026-12-22). *As published:* AdaFilter BH, recall, FDP, the paired sign-flip test with Westfall-Young adjustment. *Adapted:* AdaFilter's result used as the list of true genes (one precedent found: Heller & Yekutieli, with another cut), and pooling its two directions. *Ours:* the non-repeatable share $\hat F$, which can turn an error verdict into "undecided", the 0.90–1.10 margin and the flip rule.
+  So E23 is evidence about relative power, not proof.
+- Decision (user, 2026-12-22): E23 stays the current design. The changes proposed after it are parked (Open questions, 7). The next step is not chosen yet.
+
+## 2026-12-22 Why do Random clusters beat SAL? A check for a bug  [exploratory]
+- Question (user): in E23 Random clusters find more true genes than SAL. Is there a bug?
+- Answer: no bug found. TreeBH gives every cluster one vote, whatever its size. SAL puts a genome-wide signal in one large cluster; Random spreads the same signal over hundreds of clusters.
+- Look (`outputs/3_test/looks/2026-12-22_random_clusters/`, tables and code; the 9 cohorts of E23, Mann-Whitney, $q = 0.10$).
+  1. **Independent recomputation** from the definition in `3_test.md` (separate code): identical discoveries in 27 of 27 cases (9 cohorts; SAL, SBJ, Random). Random has the same cluster sizes as SAL in every bacterium.
+  2. **Labels line up with genes:** the intraclass correlation of the genes' signed normal scores is 0.86–0.95 in SAL clusters and 0.56–0.77 in random ones.
+  3. **Not one lucky draw:** five other random draws give nearly the same recall in every cohort.
+  4. **Where SAL loses genes.** Of the true genes that only Random finds, most are lost because their cluster is not selected, although their bacterium often is. In those bacteria SAL selects 1–16% of the clusters and Random 24–82%.
+     This share multiplies the level of the last step, so SAL's genes face a much stricter level.
+  5. **The level explains it.** SAL's clusters tested at Random's levels reach 0.97 to 1.30 times Random's recall (8 cohorts; DuruIC has no true genes to trace).
+  6. **Example,** *Roseburia intestinalis* in ZellerG_2014: 5,251 genes, 512 SAL clusters. One cluster holds 3,083 genes with median p = 0.0008. It is one vote of 512, and SAL keeps 0 genes. Random selects 74% of the clusters and keeps 2,866 genes.
+     Over the cohorts, 56–77% of SAL's clusters hold a single gene.
+  7. **Toy, truth known** (`toy.py`, 100 bacteria, 250 genes each). Genome = one associated cluster of 150 genes + 100 single genes: power 0.10 with the true clusters, 0.52 with random ones, 0.68 with BH. Equal clusters of 10 genes: 0.55, 0.60, 0.61.
+     So even perfect clusters lose. Without signal, the mean number of false genes when there is any is 1, 9 and 12 in the first setting.
+- The pattern was already in E20b's real-label counts (one-level TreeBH: Random reports more genes than SAL in 15 of 15 cohorts), not noticed there.
+- Reading: power and burst size come from the same property. Random clusters and BH count the copies of one signal as separate evidence, which finds more true genes and makes larger bursts. SAL counts them once, which does the opposite.
+- Consequence: "Random beats SAL" at $q = 0.10$ says nothing about the quality of SAL's clusters; the two are tested at different effective levels. A fair comparison needs equal false genes.
+- Decision (user, 2026-12-22): the proposed comparison at equal false genes is parked (Open questions, 7).
+
+## 2026-12-22 Can the true list be trusted under dependence?  [exploratory]
+- Question (user): AdaFilter's guarantee does not hold under strong dependence. Are many "true" genes of E23 large groups of correlated false genes, and does this favour BH?
+- Answer: the first part is partly right, the second is not supported. The lists hold bursts of false genes, on average up to 11-13% of the list, but BH's advantage stays on a list calibrated for them.
+- Look (`outputs/3_test/looks/2026-12-22_true_list_dependence/`; 9 cohorts of E23, Mann-Whitney, 100 shuffles).
+  1. **False genes at the real cut.** The labels of all reference cohorts but one are shuffled, which keeps the dependence between genes; no gene can then be shown by two cohorts. A gene counts as false if it passes for any choice of the unshuffled cohort (an upper bound).
+     Relative to the length of the real list: mean 0.11-0.13, 95% quantile 0.21-0.26, maximum 0.29-0.76 (0.76 in JoS_2022). In 45-64% of the shuffles it exceeds 0.10. In the median shuffle one bacterium holds 17-27% of the false genes.
+     So the 10% holds roughly on average, not for a given list.
+  2. **Do the false genes favour BH?** On the falsely listed genes, BH's mean recall is 0.15 (0.27 on the real list), and SAL and SBJ reach 0.36 and 0.31 of BH, as on the real list (0.37, 0.33). Removing the mean or the 95% worst number of false genes gives 0.38-0.39 (SAL) and 0.33-0.35 (SBJ).
+  3. **Calibrated list:** the loosest cut at which the 95% quantile of the false genes is at most 10% of the list. It keeps 8,551-27,714 genes (22-44% of the list). Recall relative to BH (0.335): Gene collapse 0.98, Bacteria collapse 0.80, Random 0.75, SAL 0.40, SBJ 0.33 (adjusted p = 0.004 for SAL and SBJ; SAL is lower in 9 of 9 cohorts).
+  4. **Lists valid under any dependence are not usable:** BY has at least 100 genes in 2 of 9 cohorts, Bonferroni in none.
+- Why the list can be valid without solving the thesis problem: it uses several independent cohorts, needs no power, and its cut can be set by label shuffles. In a single cohort a shuffle-based bound (JER, E20a) was already found too loose and removed.
+- Limits: the cut is estimated from 100 shuffles, and the calibration is empirical, not a theorem. Shuffles say nothing about confounders shared by cohorts. The calibrated list holds stronger signals, so power on weak ones is not measured. Recall still counts every copy of a true signal; with each bacterium counted once the ratios are 0.36 (SAL) and 0.30 (SBJ).
+- Decision (user, 2026-12-22): not adopted; E23's true list stays. Parked (Open questions, 7).
+
+## 2026-12-22 A plainer true list: p <= t in at least two cohorts, t set by shuffles  [exploratory]
+- Question (user): AdaFilter's $F_g$, $S_g$ plus a permutation calibration is complicated and not established as a whole. Is there a more natural estimator?
+- Answer: yes. A gene is true if its exact one-sided Mann-Whitney $p \le t$ in at least two reference cohorts, in the same direction. Only $t$ is chosen, by label shuffles (all reference cohorts but one shuffled, any choice of the unshuffled one). $F_g$ and the factor $n_g - 1$ are dropped.
+- Look (`plain_rule.jsonl`, `code/plain.py` in `outputs/3_test/looks/2026-12-22_true_list_dependence/`; 9 cohorts, 100 shuffles, t on a grid of 80 values up to 0.03):
+  - 95% quantile of the false genes at most 10% of the list: t = 0.0011-0.0032, 10,309-26,153 genes (calibrated AdaFilter list: 8,551-27,714). Recall relative to BH: Gene collapse 0.98, Bacteria collapse 0.80, Random 0.75, SAL 0.39, SBJ 0.31.
+  - Mean of the false genes at most 10% (as in SAM): t = 0.0044-0.0115, 23,289-60,648 genes; SAL 0.37, SBJ 0.32.
+  - All reference cohorts shuffled: t reaches the end of the grid (0.03) in 9 of 9; this null ignores genes that are real in one cohort only, so it is too loose.
+  - Westfall-Young min-p per cohort (FWER 10%, 100 shuffles), then found in at least two cohorts: 0-356 genes, at most 17 in 7 of 9 cohorts. Established, but too strict here.
+- Label: counting false discoveries by shuffles is *known* (SAM, Tusher et al. 2001; quantile version, Hemerik & Goeman 2018). The shuffle scheme for "at least two cohorts" is our own and *empirical*.
+- Decision (user, 2026-12-22): not adopted; E23's true list stays. Parked (Open questions, 7).
+
+## 2026-12-22 Toy check of the shuffle cutoff  [exploratory]
+- Question: with known truth and correlated genes, are false genes at most 10% of the list in about 95% of the lists? Tested as the true-list rule (p <= t in at least 2 of 3 cohorts) and as a single-cohort method.
+- Look (`toy_cutoff.csv`, `code/toy_cutoff.py` in `outputs/3_test/looks/2026-12-22_true_list_dependence/`): 5,000 Gaussian genes, 60 + 60 samples, 100 shuffles, 540 repeats per setting; five settings from independent genes to blocks of up to 500 genes (correlation 0.8), with and without signal.
+- Result (*empirical*): passes in all five settings. Largest share of lists with more than 10% false genes: 0.037 (true list) and 0.046 (single cohort). AdaFilter reaches 0.137, the mean version 0.115 (true list) and 0.224 (single cohort), BH 0.235, BY 0.011.
+- Large blocks, single cohort: power 0.74 (shuffle cutoff), 0.85 (BH), 0.66 (BY); mean false genes when there is any 22, 87 and 8. So it lies between BH and BY. True list: power 0.79, AdaFilter 0.90.
+- Limits: Gaussian, positively correlated, balanced classes, strong effects, 5,000 genes, t tests; not our sparse data. TreeBH was not in the toy.
+- Decision (user, 2026-12-22): not adopted; a toy does not validate a rule. Parked (Open questions, 7).
+
+## 2026-12-22 Can label shuffles estimate the FDR of TreeBH? A toy check  [exploratory]
+- Question: the next power experiment compares methods at equal estimated FDR. Does the shuffle estimate (mean number of genes passing the real run's cutoffs under shuffled labels / number of discoveries) match the true FDR for BH and TreeBH?
+- Look (`outputs/3_test/looks/2026-12-22_treebh_fdr_estimate/`): 50 bacteria of 100 genes, 60 + 60 samples, Gaussian, 100 shuffles, 225 repeats in each of five settings (no signal; independent and scattered; big clusters in 20% of bacteria; 10% of clusters anywhere; 20% of bacteria with 60% of their clusters).
+- **First proposal fails for TreeBH.** Fixing only the level of the top step and rerunning the rest gives an estimate far too low when signals are scattered: 0.014 against a true 0.101 (TreeBH bacteria, independent genes, q = 0.10). At an estimated FDR of 10% the true FDR reaches 0.34.
+  Reason: shuffling removes the real signals, so false genes that enter together with real ones in a selected bacterium or cluster are not counted. BH has no such steps and is fine. Also fixing the share of selected clusters does not repair it.
+- **Repair ("every step").** A gene counts as false in a shuffle if it passes at any step, given the real run's cutoffs above it: (1) its bacterium passes the top level and the gene survives the steps below; (2) its bacterium was selected on the real labels and its cluster passes the real cluster cutoff; (3) its cluster was selected on the real labels and it passes the real gene cutoff. Each gene counts once. For BH it is unchanged.
+  - Largest q with an estimated FDR of at most 10%: true FDR 0.024-0.084 over all methods and settings.
+  - Largest q with a bad-case FDP (95% quantile) of at most 10%: at most 6.7% of the lists exceed 10%.
+  - At a fixed q it is at worst about 10% too low (0.076 against 0.084, 2-level, independent genes).
+- **Limit: it is not equally cautious for all methods.** Signals concentrated in few bacteria, true clusters, q = 0.10: estimate 0.019, truth 0.006; BH 0.100 and 0.088. So a comparison at equal estimated FDR can put TreeBH at a disadvantage, not at an advantage, in such settings.
+- Power at an estimated FDR of 10% (BH / TreeBH 2-level true clusters / random clusters): big clusters 0.74 / 0.71 / 0.81; concentrated 0.78 / 0.89 / 0.87; 10% of clusters anywhere 0.76 / 0.78 / 0.75; independent 0.76 / 0.72 / 0.72.
+- Label: *empirical*; the "every step" count is our own construction (*derived here*, no proof). Gaussian, balanced, strong effects, coarse q grid (9 values); Gene collapse was not tested.
+- Decision (user, 2026-12-22): not adopted; an estimate we invented cannot judge our methods. Parked (Open questions, 7).
+
+## 2026-12-22 A published replacement for AdaFilter: list sizes  [exploratory]
+- Question (user): how to define E23's true genes better, without AdaFilter? Look at list sizes only, not at how the methods compare (`code/partial_conjunction_sizes.py` in `outputs/3_test/looks/2026-12-22_true_list_dependence/`).
+- Result: Fisher's partial conjunction p-value (at least 2 of n cohorts), both directions pooled, level 10%. With BY: 2,256-13,963 genes in 7 of 9 left-out cohorts, 0 for NishiwakiH_2024 and WallenZD_2022. With BH: 1,651-55,527 genes in all 9.
+  This corrects "lists valid under any dependence are not usable" above: that held for the Bonferroni form $S_g$ only.
+- No published permutation method for "at least 2 of n studies" was found (see `docs/references.md`).
+- Decision (user, 2026-12-22): approved as the one change to E23; run as E24.
+
+## 2026-12-22 E24: E23 with a true list that is valid under any dependence  [exploratory]
+- Question: does E23's conclusion, that SAL and SBJ have less power than BH at $q = 0.10$, hold if the true genes are defined without AdaFilter?
+- **What changes:** the definition of the true genes only. Per gene and direction: drop the smallest one-sided p-value of the reference cohorts, combine the rest with Fisher's method (Benjamini & Heller 2008, at least 2 of n), then BY at 10% over both directions together (valid under any dependence). A gene that passes in both directions is left off.
+- **Fixed:** E23's cohorts, methods, saved discoveries, both tests, metrics and decision rule. Nothing is tested or clustered again.
+- **Baseline:** the AdaFilter list, scored on the same left-out cohorts as the new list.
+- **Cohorts:** a left-out cohort needs at least 100 true genes. NishiwakiH_2024 and WallenZD_2022 have none on the new list and stay as reference cohorts only, so 7 cohorts remain (2 Parkinson, 5 colorectal cancer). Known from the list sizes; no method was scored on the new list before this spec.
+- **Decision rule, fixed before the run:** E23's verdicts and flip rule, with the new list at 5% and 20%, and without the genes that lack an exact p-value, in place of the AdaFilter versions. E23's conclusion holds if SAL and SBJ both get "less power than BH" again. If not, the AdaFilter result on the same 7 cohorts tells whether the list or the lost cohorts caused it.
+  The list is not changed after seeing how the methods score on it. The run stops if the null check fails: with all reference cohorts but one shuffled, a non-empty list in more than 10% of the shuffles (+ 2 SE).
+- **Sources.** *As published:* the partial conjunction p-value, BY, recall, FDP, the sign-flip test. *Adapted:* using such a list as the truth. *Ours:* $\hat F$, the 0.90-1.10 margin, the flip rule. Therefore exploratory.
+- **Ran:** `experiments/cohort_power.py`, about 4 minutes, `outputs/3_test/E24_power_fisher_truth/`. Deviations: none. True lists of 2,256-13,963 genes; no gene passed in both directions.
+- **Checks before reading the methods:** all lists shared with E23 give exactly E23's scores (378 rows, 9 cohorts); the null check gives an empty list in every one of 3,200 cases (32 settings, 100 shuffles); recall is 0 with the left-out labels shuffled; E23's output folder is unchanged; all 129 unit tests pass.
+- **Result** (Mann-Whitney, q = 0.10, 7 left-out cohorts; BH's mean recall 0.44 on the new list, 0.20 on AdaFilter's). Recall relative to BH:
+
+  | Method | New list (90% interval) | Adjusted p | Final power | AdaFilter list, same 7 | E23, 9 cohorts | FDP (BH 0.94) | Final error |
+  |---|---|---|---|---|---|---|---|
+  | Gene collapse | 0.97 (0.92-0.99) | 0.047 | undecided (Parkinson 0.66) | 0.95 | 0.97 | 0.93 | undecided |
+  | Bacteria collapse | 0.90 (0.74-0.97) | 0.047 | undecided | 0.74 | 0.75 | 0.91 | lower |
+  | Random clusters | 0.86 (0.66-0.95) | 0.016 | less | 0.65 | 0.68 | 0.89 | lower |
+  | SAL | 0.42 (0.30-0.54) | 0.016 | less | 0.26 | 0.37 | 0.71 | lower |
+  | SBJ | 0.32 (0.19-0.48) | 0.016 | less | 0.23 | 0.33 | 0.79 | lower |
+
+- **Answer:** E23's conclusion holds: SAL and SBJ have less power than BH at q = 0.10, and no check flips it (range 0.03-0.79 for SAL, 0.03-0.75 for SBJ). They also find less than Random clusters (0.49 and 0.38, p = 0.031).
+- **What the list does change:** Random clusters and Bacteria collapse lose less against BH (0.86 and 0.90 instead of 0.65 and 0.74), so part of their loss in E23 was on genes that only AdaFilter lists.
+- **Secondary.** Same length as BH: no detectable difference for SAL or SBJ in recall (+0.017, -0.017; p = 0.94) or FDP (-0.103, -0.028; p = 0.22, 0.72). Two-part test: SBJ less (0.34, p = 0.047), SAL undecided (0.29, p = 0.06).
+  At q = 0.01 every ratio is above 1 (SAL 1.31, Random 1.31), but only WirbelJ_2018 and YachidaS_2019 carry it (recall about 0.07) and it is undecided.
+- **Limits.** The FDP level cannot be read: the lists hold at most 14,000 genes and BH reports up to 95,000. FDP is defined in 6 cohorts. In the two Parkinson cohorts recall is low for every method (BH 0.14 and 0.01), so the result rests on colorectal cancer. The list "without genes that lack an exact p-value" is empty for both Parkinson cohorts. Left-out cohorts share reference cohorts.
+- Decision (user, 2026-12-22): build on this list. The extension with several definitions of a discovery is specified below ("E24 extension").
+
+## 2026-12-22 Are BH's extra genes junk?  [exploratory]
+- Question (user): BH finds more genes than SAL; are the extra ones false, and why did the shuffle experiments not show a higher FDR?
+- Look (`outputs/3_test/looks/2026-12-22_extra_bh_genes/`; saved arrays, Mann-Whitney, 9 left-out cohorts): the share of genes whose direction agrees with the reference cohorts (combined, weights $\sqrt{n}$). Median over cohorts: SAL 0.97, BH only (not SAL) 0.86 (range 0.73-0.95), genes BH does not find at q = 0.20 0.62.
+- Reading: the extra genes repeat clearly more often than undiscovered genes, so they are not mostly junk, but they are less clean than SAL's. Correlated genes and shared confounders also raise the agreement, so this is not an FDR.
+- Shuffled labels cannot answer it: without any signal the FDR is the chance of at least one discovery (E20b, mean over 15 cohorts: BH 0.039, SAL 2-level 0.056). The FDR with signals present is unknown for all methods (Open questions, 1).
+
+## 2026-12-22 What is a signal? Counting species instead of genes  [exploratory]
+- Decision (user, 2026-12-22): defining a signal better than as a single gene is the key to the thesis claim (error control per signal; correlated genes are redundant evidence).
+- Question: does counting signals remove the bursts, and for which methods? Neutral unit: the species (bacterium), fixed before any clustering.
+- Look (`outputs/3_test/looks/2026-12-22_species_counts/`; the 9 cohorts of E23, exact Mann-Whitney, q = 0.10, 100 label shuffles each, saved arrays). Shuffles with any discovery (BH 31 of 900, SAL 27, SBJ 38, Random 19, Bacteria collapse 26):
+  mean number of false species 13.0 for BH (median 1, maximum 66) and 11.8 for Gene collapse; 1.2-1.3 (maximum 2-3) for SAL, SBJ, Random clusters and Bacteria collapse.
+- Real labels: BH reports 72-215 species per cohort, SAL 0-94. Of BH's species, 18-43% rest on 1-5 genes. Whether they are false is unknown.
+- Reading: BH's bursts do not disappear when species are counted; those of every procedure with a species level do. So this advantage comes from the species level of the tree, not from our clusters (Random and Bacteria collapse do as well).
+- Limit: few shuffles have a discovery, and BH's mean rests on a few large ones.
+- Decision (user, 2026-12-22): the species alone is too coarse. Accept that a discovery has several valid definitions and compare the methods over a set of them.
+
+## 2026-12-22 Candidate units of discovery: coverage, size, correlation  [exploratory]
+- Question: which units that do not come from our clustering can define a discovery between the gene and the species?
+- Look (`outputs/3_test/looks/2026-12-22_discovery_units/`; the 9 cohorts of E23, HUMAnN's mapping files, no labels and no method scored). Medians over cohorts; Spearman correlation of 3,000 random gene pairs that share a unit:
+
+  | Unit | Genes covered | Genes per unit | Genes sharing their unit | Median correlation |
+  |---|---|---|---|---|
+  | UniRef50 in a species | 100% | 1.1 | 19% | 0.37 |
+  | eggNOG in a species | 17% | 1.2 | 30% | 0.66 |
+  | KO in a species | 7% | 1.2 | 26% | 0.63 |
+  | Pfam domain in a species | 67% | 2.6 | 77% | 0.67 |
+  | Species | 100% | 3,146 | 100% | 0.55 |
+  | UniRef90 family over all species | 100% | 1.4 | 43% | 0.39 |
+
+- Reading: UniRef50, KO and eggNOG barely group anything or cover few genes. Pfam is the only function unit inside a species with real coverage and size. No annotation unit is much more correlated than two genes of one species,
+  so sharing a function is not what makes genes redundant; sharing a genome is. Limit: pairs are weighted by unit size, so the rows are not adjusted for species.
+- Decision on the set (user, 2026-12-22): write the spec with it, as a modification of E24. The set: gene; gene family over all species; Pfam domain in a species; species. A unit is true if it holds at least one true gene and reported if it holds at least one reported gene (Barber & Ramdas 2017).
+
+## 2026-12-22 E24 extension: the same discoveries counted as genes, gene families, protein domains and species  [exploratory; spec approved 2026-12-22]
+- Question: does E24's conclusion, that SAL and SBJ have less power than BH at $q = 0.10$, depend on what counts as one discovery?
+- **What changes:** the unit in which recall and FDP are counted. Four definitions: gene in a species (E24, unchanged); gene family (UniRef90) over all species; protein domain (Pfam) in a species; species.
+- **Fixed:** E24's true genes, 7 left-out cohorts, 6 methods, saved discoveries, both tests, q, comparisons. Nothing is tested or clustered again.
+- **Scoring:** a unit is counted with its direction. (unit, up) is true if it holds at least one true gene that is up, and reported if it holds at least one reported gene that is up; the same for down. For single genes this is exactly E24.
+  Recall = share of the true units that are reported; FDP = share of the reported units that are not true, using only genes that at least two reference cohorts test. A gene with several domains counts in each; a gene without a domain is left out at that level.
+- **True units per cohort** (counted before the spec; no method scored): genes 2,256-13,963; families 1,995-10,941; domains 2,179-9,233 (78-85% of the true genes have one); species 19-37.
+- **Baseline:** BH, and E24's own result at gene level.
+- **Metrics:** primary, recall relative to BH at each level. Secondary: FDP; recall and FDP against a BH list with the same number of genes; recall of 100 random gene lists of the same length (large units are easy to hit).
+- **Decision rule.** Each new level gets E24's verdict per method (less / more / similar / undecided) with E24's flip checks; "each bacterium once" is dropped, as it has no meaning for families and species.
+  (1) The conclusion does not depend on the definition if SAL and SBJ both get "less" at all three new levels. (2) A claim of "more" at some level needs p < 0.05 after Holm over the three levels, on top of the Westfall-Young adjustment over methods.
+  (3) Otherwise the answer is given per level. How the ratio changes from gene to species is described, not tested. All levels are reported, and none is added or removed after the run.
+- **Sources.** *As published:* true and reported groups (Barber & Ramdas 2017), several levels for one list (Katsevich & Sabatti 2019), recall, FDP, Holm. *Adapted:* the direction of a unit; E24's list as truth. *Ours:* the 0.90-1.10 margin and the flip rule. Therefore exploratory.
+- **Assumptions and limits.** The FDR of the true list holds for genes; it does not carry over to units, so a true species may rest on a false gene. With 19-37 true species, one species moves recall by 3-5 points.
+  Species are the groups of Bacteria collapse and families those of Gene collapse, so these levels may favour the baselines, not our clusters. FDP is not the FDR. Redundancy is not tested.
+- **Checks before reading the methods:** the gene level equals E24's `scores.csv` exactly; the unit function equals a brute-force version on small random data; E24's existing tables and figures are unchanged.
+- **Runtime:** about 5 minutes (E24's scoring took 1-3 minutes per cohort, in parallel); no pilot. **Outputs:** `scores_units.csv`, `decisions_units.csv`, `final_results_units.csv`, `equal_length_units.csv` and `power_by_definition.png` in E24's folder.
+- **Ran:** `experiments/power_by_unit.py`, 1 minute. Deviations: none. **Checks:** the gene level equals E24's scores exactly (756 rows); the unit function equals the brute-force version; `score_task`, refactored to share its first part, still gives E24's rows (checked on WirbelJ_2018); E24's files are unchanged.
+- **Result** (Mann-Whitney, q = 0.10, 7 cohorts). Recall relative to BH (90% interval), and mean recall:
+
+  | Method | Gene (E24) | Gene family | Domain in a species | Species |
+  |---|---|---|---|---|
+  | SAL | 0.42 (0.30-0.54) | 0.50 (0.34-0.64) | 0.46 (0.31-0.59) | 0.32 (0.20-0.49) |
+  | SBJ | 0.32 (0.19-0.48) | 0.38 (0.22-0.55) | 0.35 (0.21-0.50) | 0.27 (0.17-0.40) |
+  | Random clusters | 0.86 | 0.87 | 0.82 | 0.34 |
+  | Bacteria collapse | 0.90 | 0.91 | 0.85 | 0.36 |
+  | Gene collapse | 0.97 | 0.96 | 0.97 | 0.98 |
+  | BH, mean recall | 0.44 | 0.45 | 0.49 | 0.88 |
+  | Random gene list as long as BH's, mean recall | 0.06 | 0.08 | 0.13 | 0.99 |
+
+- **Answer:** the conclusion does not depend on the definition (rule 1): SAL and SBJ have less power than BH at all three new levels (adjusted p = 0.016 each), and no check flips it. Rule 2 is not needed, as no method gets "more".
+- **Against Random clusters:** SAL and SBJ find less for families and domains (0.43-0.58, p = 0.031); for species the difference is undecided (0.97 and 0.82).
+- **The species level does not measure power well:** a random gene list as long as BH's reaches 0.99 of the true species, more than BH (0.88). Recall there rewards lists that are long and spread out.
+- **Secondary.** FDP is lower than BH's at every level for SAL (-0.20 to -0.24) and SBJ (-0.15 to -0.19; undecided for families). Against a BH list with the same number of genes: no detectable difference at gene, family and domain level; fewer true species (SAL -0.24, SBJ -0.29; p = 0.031) without a detectable difference in FDP.
+  Two-part test: SBJ less at every level; SAL less at the three new levels, undecided for genes.
+- **Limits:** as in the spec. FDP is defined in 6 cohorts. The levels use the same discoveries and the same true genes, so they are not independent confirmations.
+- Decision: (pending, user).
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real
@@ -2430,3 +2807,9 @@ Ward ρ² - bacteria, full data, medoid aggregation. Scratch code; tables in `ou
    - The λ global-factor caveat (S6): the top-PC projection fix.
    - Per-bacterium NMF "strain partition" (E5 latent-rank check).
    - Attaching Bernoulli-join singletons to the nearest cluster (E5).
+7. **Power experiment, parked** (user, 2026-12-22; exploratory, at most one at a time, each compared with E23):
+   - A true list whose cut is set by label shuffles (ours).
+   - A shuffle estimate of TreeBH's FDR, the "every step" count (ours).
+   - Comparing the methods at equal estimated FDR instead of equal $q$; it needs an established FDR estimate for TreeBH first.
+   - BY, and a single-cohort shuffle cutoff, as extra methods.
+   - The bursts of BH at the stricter $q$ that gives SAL's recall.

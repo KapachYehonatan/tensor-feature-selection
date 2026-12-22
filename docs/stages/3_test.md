@@ -409,3 +409,72 @@ $$
 shuffled labels. Reported: the real value minus the cohort's null mean, so 0 = as redundant as the most significant genes under
 shuffled labels. The null matches the selection, not the strength: the plain versions rise with the association with $y$, the
 versions given $y$ do not (checked on toy data for independent genes).
+
+## Power across cohorts (E23, E24)
+Code: `evaluation/correction.py: fisher_replicated_direction (E24), replicated_direction (E23), recall_and_fdp, non_repeatable_share`,
+`methods/statistical_tests.py: mann_whitney_one_sided`, `experiments/cohort_power.py`. Sources: `docs/references.md`, "Defining the true genes".
+Figures: `power_relative_to_bh.png`, `power_against_error.png`, `power_against_burst.png`.
+
+**Setting.** Cohort $c$ is left out; the other cohorts of the same disease are the *reference cohorts*. Only genes tested in $c$ are used, and $n_g$ is
+the number of reference cohorts that test gene $g$. Every method runs on $c$ alone. A discovery is one gene, with a direction: the sign of the cases'
+Mann-Whitney rank sum minus its null mean.
+
+**One-sided exact p-values.** $P(W \ge w)$ and $P(W \le w)$ from the same exact null as the two-sided test. Half of a two-sided exact p-value is not a
+one-sided p-value: the null of a sparse gene is skewed.
+
+**True genes, E24 (current).** For each gene and direction, with the one-sided p-values of the reference cohorts sorted as $p_{(1)} \le p_{(2)} \le \dots$ and $n_g \ge 2$:
+
+$$
+T_g = -2 \sum_{i=2}^{n_g} \ln p_{(i)}, \qquad P_g = \Pr\left( \chi^2_{2(n_g - 1)} \ge T_g \right)
+$$
+
+$P_g$ is a valid p-value for "at most one reference cohort shows the gene in this direction" (*known*: partial conjunction with Fisher's method, Benjamini & Heller 2008). The chi-square is
+exact for independent uniform p-values, for any $n_g$; discrete p-values make $P_g$ larger. The true genes are the BY discoveries at 10% over the $P_g$ of both directions together, so the FDR
+of the list is controlled under any dependence between genes (*known*). A gene that passes in both directions is left off.
+
+**Units of discovery (E24 extension).** `evaluation/correction.py: unit_recall_and_fdp`, `experiments/power_by_unit.py`. The units are the gene in a species, the gene family (UniRef90) over all species, the protein domain
+(Pfam) in a species, and the species. A unit is true in a direction if it holds at least one true gene in that direction, and reported if it holds at least one reported gene in it (*known* for groups without a direction: Barber &
+Ramdas 2017; the direction is *adapted*). Recall and FDP then count units. With one gene per unit both equal the gene-level measures.
+
+**True genes, E23.** For each gene and direction, with the one-sided p-values of the reference cohorts sorted as $p_{(1)} \le p_{(2)} \le \dots$ and $n_g \ge 2$:
+
+$$
+S_g = (n_g - 1) \, p_{(2)}, \qquad F_g = (n_g - 1) \, p_{(1)}
+$$
+
+$S_g$ is a valid p-value for "fewer than two reference cohorts show the gene in this direction" (*known*). The gene is true in this direction if
+$S_g \le \gamma$, for the largest $\gamma$ with
+
+$$
+\frac{\gamma \, \# \{ F_g \le \gamma \}}{\# \{ S_g \le \gamma \}} \le 0.10
+$$
+
+where the counts run over both directions of all genes (AdaFilter BH, *known*; pooling the two directions is our choice). The FDR guarantee needs independent
+cohorts and weak dependence between genes, so with copies of genes 10% is approximate. "True" means repeatable across cohorts; a confounder that
+the cohorts share also repeats.
+
+**Recall and FDP.** $D$ is the list of a method, $T$ the true genes with their directions, and $D_2$ the discoveries with $n_g \ge 2$:
+
+$$
+\mathrm{recall} = \frac{\# (D \cap T)}{\# T}, \qquad \mathrm{FDP} = 1 - \frac{\# (D \cap T)}{\# D_2}
+$$
+
+- A gene found in the opposite direction is not in $D \cap T$.
+- Recall is relative power on repeatable genes, not the average power $E[S / m_1]$.
+- A gene outside $T$ is not proven false (it can be real in one cohort only, or too weak for the reference cohorts), so the FDP ranks methods and its level is too high.
+- *Each bacterium once*: both shares inside every bacterium, then averaged over the bacteria where they are defined.
+- *Same length*: the same for the $\# D$ genes with the smallest p-values (ties in random order).
+- *Chance*: the expected recall of a random list of the same length, $\# D / m$ times the share of true genes whose direction in $c$ agrees.
+
+**Non-repeatable share.** For each discovery, $z_g$ is the sum over the reference cohorts of $\sqrt{n_c}$ times the normal score of the one-sided p-value in the direction of the discovery. Then
+
+$$
+\hat F = \min \left( 1, \; 2 \, \frac{\# \{ g \in D : z_g < 0 \}}{\# \{ g \in D : n_g \ge 1 \}} \right)
+$$
+
+A gene without a repeatable association points in either direction with probability 1/2 (approximately, for sparse genes), and a repeatable one rarely in the opposite one. So
+$\hat F$ estimates the share of discoveries that do not repeat (*derived here*; it is Storey's estimator at $\lambda = 0.5$ on one-sided p-values). It does not use $T$, equals 1 on average if nothing repeats, and is an upper
+bound on the FDR, because a gene that is real in one cohort only also counts.
+
+**Null checks** (100 shuffles). (1) Size of $T$ with the labels of all reference cohorts but one shuffled. (2) $\hat F$ before the cap, with all reference cohorts shuffled: mean 1. (3) Recall with
+the left-out cohort's labels shuffled: about 0.

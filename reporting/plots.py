@@ -1669,3 +1669,126 @@ def plot_p_density(experiment, qq, methods):
                      "permutations\n(y-axis from 0.6 to 1.4; the far tail is in the QQ-plot)", fontsize=11)
         fig.tight_layout(rect=(0, .04, 1, 1))
         save_figure(fig, experiment, f"p_density_{test_slug(test)}.png")
+
+
+def plot_power(experiment, scores, methods):
+    """E23 figure 1: recall of the true genes relative to BH, one row per test. Left: BH at the same q. Right (where
+    computed): the BH ranking cut at the method's own number of discoveries.
+
+    Args:
+        experiment: The Experiment.
+        scores: Rows of one true list and q, with dataset, test, method, recall and recall_same_length.
+        methods: Method name -> tick label, in display order (Identity, the baseline, first).
+    """
+    tests = list(dict.fromkeys(scores.test))
+    panels = {(test, column): title for test in tests for column, title in
+              (("same_q", "against BH at the same q"), ("same_length", "against a BH list of the same length"))}
+    panels = {key: title for key, title in panels.items() if key != ("two-part", "same_length")}
+    rng = np.random.default_rng(0)  # jitter of the cohort dots
+    fig, axes = plt.subplots(1, len(panels), figsize=(4.9 * len(panels), 4.6), sharey=True)
+    compared = {name: label for name, label in methods.items() if name != "Identity"}
+    for ax, ((test, column), title) in zip(axes, panels.items()):
+        part = scores[scores.test.eq(test)]
+        bh = part[part.method.eq("Identity")].set_index("dataset").recall
+        reference = part.dataset.map(bh) if column == "same_q" else part.recall_same_length
+        ax.axhline(1, color="black", ls="--", lw=1.1, zorder=1)
+        method_panel(ax, part.assign(value=part.recall / reference), compared, "Recall / recall of BH", rng)
+        ax.set_title(f"{test}, {title}", fontsize=10, pad=14)
+    fig.suptitle("Power relative to BH, one dot per left-out cohort (dashed line: BH)\n"
+                 "Large dot and bar: median and quartiles.", fontsize=11)
+    fig.tight_layout()
+    save_figure(fig, experiment, "power_relative_to_bh.png")
+
+
+def plot_power_error_curve(experiment, scores, methods):
+    """E23 figure 2: mean recall against mean FDP over the left-out cohorts, one curve over q per method, one panel per
+    test. Higher and further left is better.
+
+    Args:
+        experiment: The Experiment.
+        scores: Rows of one true list, with test, q, method, dataset, recall and fdp.
+        methods: Method name -> tick label, in display order.
+    """
+    tests = list(dict.fromkeys(scores.test))
+    fig, axes = plt.subplots(1, len(tests), figsize=(5.4 * len(tests), 4.8), sharey=True)
+    for ax, test in zip(axes, tests):
+        part = scores[scores.test.eq(test)]
+        # Cohorts with a discovery by every method at every q, so that all points average the same cohorts
+        complete = part.groupby("dataset").fdp.apply(lambda fdp: fdp.notna().all())
+        part = part[part.dataset.map(complete)]
+        means = part.groupby(["method", "q"])[["fdp", "recall"]].mean()
+        for name, label in methods.items():
+            curve = means.loc[name]
+            ax.plot(curve.fdp, curve.recall, color=METHOD_COLORS[name], marker="o", ms=5, lw=1.6,
+                    label=label.replace("\n", " "))
+        for q, point in means.loc["Identity"].iterrows():
+            ax.annotate(f"q = {q:g}", (point.fdp, point.recall), textcoords="offset points", xytext=(6, -4), fontsize=7)
+        ax.margins(x=.12)
+        ax.set(xlabel="FDP (share of discoveries not on the true list)", ylabel="Recall of the true genes",
+               title=f"{test}, mean of {complete.sum()} cohorts")
+        ax.grid(alpha=.2)
+    axes[0].legend(frameon=False, fontsize=8)
+    fig.suptitle("Power against error, q from 0.01 to 0.20", fontsize=11)
+    fig.tight_layout()
+    save_figure(fig, experiment, "power_against_error.png")
+
+
+def plot_power_against_burst(experiment, scores, burst, methods):
+    """E23 figure 3: mean recall over the left-out cohorts against the mean number of false genes in a shuffle that has
+    any (E20b), one point per method, one panel per test. Higher and further left is better.
+
+    Args:
+        experiment: The Experiment.
+        scores: Rows of one true list and q, with test, method and recall.
+        burst: Mean number of false genes, indexed by (test, method).
+        methods: Method name -> tick label, in display order.
+    """
+    recall = scores.groupby(["test", "method"]).recall.mean()
+    tests = list(dict.fromkeys(scores.test))
+    fig, axes = plt.subplots(1, len(tests), figsize=(5.4 * len(tests), 4.6), sharey=True)
+    for ax, test in zip(axes, tests):
+        for name, label in methods.items():
+            ax.scatter(burst[test, name], recall[test, name], s=70, color=METHOD_COLORS[name], edgecolor="black",
+                       linewidth=.8, zorder=3, label=label.replace("\n", " "))
+        ax.set(xscale="log", xlabel="Mean number of false genes in a shuffle with any (E20b, 15 cohorts)",
+               ylabel="Recall of the true genes (mean over cohorts)", title=test)
+        ax.xaxis.set_major_locator(matplotlib.ticker.LogLocator(subs=(1, 3)))
+        ax.xaxis.set_major_formatter(matplotlib.ticker.StrMethodFormatter("{x:,.0f}"))
+        ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+        ax.margins(.12)
+        ax.grid(alpha=.2)
+    axes[0].legend(frameon=False, fontsize=8)
+    fig.suptitle("Power against burst size at q = 0.10", fontsize=11)
+    fig.tight_layout()
+    save_figure(fig, experiment, "power_against_burst.png")
+
+
+def plot_power_by_definition(experiment, results, units, methods):
+    """E24 extension: recall relative to BH and FDP difference to BH for every definition of a discovery.
+
+    Args:
+        experiment: The Experiment.
+        results: One row per unit and method, with recall_ratio, low, high and fdp_difference.
+        units: Unit name -> tick label, in display order.
+        methods: Method name -> label, in display order (Identity, the baseline, is not drawn).
+    """
+    compared = [name for name in methods if name != "Identity"]
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
+    for i, name in enumerate(compared):
+        part = results[results.method.eq(name)].set_index("unit").loc[list(units)]
+        x = np.arange(len(units)) + (i - (len(compared) - 1) / 2) * .14
+        style = dict(color=METHOD_COLORS[name], marker="o", ms=6, ls="none", label=methods[name].replace("\n", " "))
+        axes[0].errorbar(x, part.recall_ratio, yerr=[part.recall_ratio - part.low, part.high - part.recall_ratio], lw=1.4, **style)
+        axes[1].plot(x, part.fdp_difference, **style)
+    for ax, line, title, label in ((axes[0], 1, "Power relative to BH (bars: 90% bootstrap interval)", "Mean recall / mean recall of BH"),
+                                   (axes[1], 0, "Error relative to BH", "Mean FDP minus FDP of BH")):
+        ax.axhline(line, color="black", ls="--", lw=1.1, zorder=1)
+        ax.set_xticks(np.arange(len(units)), units.values())
+        ax.set(xlabel="What counts as one discovery", ylabel=label)
+        ax.set_title(title, fontsize=10)
+        ax.grid(axis="y", alpha=.2)
+    axes[0].set_ylim(bottom=0)
+    axes[0].legend(frameon=False, fontsize=8, ncol=2)
+    fig.suptitle(f"The same discoveries counted in four units, {results.n_cohorts.max()} left-out cohorts (dashed line: BH)", fontsize=11)
+    fig.tight_layout()
+    save_figure(fig, experiment, "power_by_definition.png")

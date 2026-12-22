@@ -77,13 +77,14 @@ def pooled_ranks(Z, workers):
     return ranks, zero_ranks, tie_terms
 
 
-def mann_whitney_p_values(ranks, zero_ranks, tie_terms, Y, workers=WORKERS):
+def mann_whitney_p_values(ranks, zero_ranks, tie_terms, Y, workers=WORKERS, one_sided=False):
     """P-values from pooled ranks for each label vector.
 
     Args:
         ranks, zero_ranks, tie_terms: Output of pooled_ranks.
         Y: Label vectors, batch × samples (or one vector).
         workers: Threads over feature chunks.
+        one_sided: P-values of P(W >= observed) instead of the two-sided ones.
 
     Returns:
         P-values, batch × features.
@@ -101,6 +102,9 @@ def mann_whitney_p_values(ranks, zero_ranks, tie_terms, Y, workers=WORKERS):
         u = rank_sum - n1 * (n1 + 1) / 2
         variance = n1 * n0 / 12 * ((n + 1) - tie_terms[start:end] / (n * (n - 1)))
         numerator = u - n1 * n0 / 2
+        if one_sided:
+            p_values[:, start:end] = stats.norm.sf((numerator - .5) / np.sqrt(variance))
+            return
         numerator -= .5 * np.sign(numerator)
         p_values[:, start:end] = np.clip(2 * stats.norm.sf(np.abs(numerator / np.sqrt(variance))), 0, 1)
 
@@ -223,6 +227,25 @@ def mann_whitney_exact(Z, max_nonzero=EXACT_MAX_NONZERO, workers=WORKERS):
     return exact_test(Z, "mann_whitney", max_nonzero, workers)
 
 
+def mann_whitney_one_sided(Z, max_nonzero=EXACT_MAX_NONZERO, workers=WORKERS):
+    """One-sided exact permutation Mann-Whitney tests, in both directions (E23). Half of a two-sided exact p-value is
+    not a one-sided p-value: the null of a sparse column is skewed.
+
+    Args:
+        Z: Samples × features nonnegative sparse matrix without constant columns.
+        max_nonzero: Largest number of non-zero samples with an exact p-value; denser columns use the normal
+            approximation of mann_whitney, whose null is symmetric.
+        workers: Threads over feature chunks.
+
+    Returns:
+        test(Y) -> p-values, 2 × batch × features: [0] P(W >= observed), small if the cases are higher; [1]
+        P(W <= observed), small if they are lower. Every label vector must have the same number of cases.
+    """
+    upper = exact_test(Z, "mann_whitney_one_sided", max_nonzero, workers)
+    # The cases are lower exactly when the controls are higher
+    return lambda Y: np.stack([upper(Y), upper(1 - np.atleast_2d(Y))])
+
+
 def two_part_exact(Z, max_nonzero=EXACT_MAX_NONZERO, workers=WORKERS):
     """Exact two-part test: presence (Fisher on J) and abundance among the non-zeros (Wilcoxon on T given J).
 
@@ -245,21 +268,24 @@ def exact_test(Z, test, max_nonzero, workers):
 
     Args:
         Z: Samples × features nonnegative sparse matrix without constant columns.
-        test: "mann_whitney" or "two_part".
+        test: "mann_whitney", "mann_whitney_one_sided" or "two_part".
         max_nonzero: Largest number of non-zero samples with an exact p-value.
         workers: Threads over feature chunks.
 
     Returns:
         test(Y) -> p-values, batch × features.
     """
-    presence, ranks, n_nonzero = nonzero_ranks(Z, "average" if test == "mann_whitney" else "ordinal", workers)
+    presence, ranks, n_nonzero = nonzero_ranks(Z, "ordinal" if test == "two_part" else "average", workers)
     max_nonzero = min(max_nonzero, Z.shape[0])
     # Columns with tied non-zeros: midranks have a smaller sum of squares than 1..s
     squares = np.asarray(ranks.power(2).sum(axis=0)).ravel()
     tied = np.flatnonzero((squares < n_nonzero * (n_nonzero + 1) * (2 * n_nonzero + 1) / 6) & (n_nonzero <= max_nonzero))
     # Dense columns of the Mann-Whitney test keep the asymptotic p-value
     dense = np.flatnonzero(n_nonzero > max_nonzero)
-    dense_test = mann_whitney(Z[:, dense], workers) if test == "mann_whitney" and len(dense) else None
+    dense_test = None
+    if test != "two_part" and len(dense):
+        dense_test = partial(mann_whitney_p_values, *pooled_ranks(Z[:, dense], workers), workers=workers,
+                             one_sided=test == "mann_whitney_one_sided")
     return partial(exact_p_values, presence, ranks, n_nonzero, tied, test, max_nonzero, dense_test, workers=workers)
 
 
@@ -303,7 +329,7 @@ def exact_p_values(presence, ranks, n_nonzero, tied, test, max_nonzero, dense_te
     Args:
         presence, ranks, n_nonzero: Output of nonzero_ranks.
         tied: Columns with midranks among the non-zeros, which have their own null (empty for the two-part test).
-        test: "mann_whitney" or "two_part".
+        test: "mann_whitney", "mann_whitney_one_sided" or "two_part".
         max_nonzero: Largest number of non-zero samples with an exact p-value.
         dense_test: Asymptotic Mann-Whitney test of the denser columns (Mann-Whitney only), or None.
         Y: Label vectors, batch × samples (or one vector).
@@ -316,8 +342,9 @@ def exact_p_values(presence, ranks, n_nonzero, tied, test, max_nonzero, dense_te
     n, n_features = presence.shape
     case_counts = groups.sum(axis=1)
     assert (case_counts == case_counts[0]).all(), "the exact tables need one number of cases"
-    offsets, mann_whitney_table, two_part_table, fisher = exact_tables(n, int(case_counts[0]), max_nonzero)
-    table = mann_whitney_table if test == "mann_whitney" else two_part_table
+    one_sided = test == "mann_whitney_one_sided"
+    offsets, mann_whitney_table, two_part_table, fisher = exact_tables(n, int(case_counts[0]), max_nonzero, one_sided)
+    table = two_part_table if test == "two_part" else mann_whitney_table
     p_values = np.empty((len(groups), n_features))
 
     def p_value_chunk(start, end):
@@ -344,7 +371,7 @@ def exact_p_values(presence, ranks, n_nonzero, tied, test, max_nonzero, dense_te
 
     run_chunks(p_value_chunk, n_features, max(CHUNK, -(-n_features // workers)), workers)
 
-    # Tied non-zeros: |2W - n1 (n + 1)| looked up in the null of the column's own tie pattern
+    # Tied non-zeros: the distance of 2W from its mean, looked up in the null of the column's own tie pattern
     n1 = int(case_counts[0])
     tied_cases, tied_sums = groups @ presence[:, tied], groups @ ranks[:, tied]
 
@@ -354,8 +381,8 @@ def exact_p_values(presence, ranks, n_nonzero, tied, test, max_nonzero, dense_te
             s = n_nonzero[tied[k]]
             doubled = np.rint(2 * np.sort(ranks[:, [tied[k]]].data)).astype(np.int64)
             two_w = (n1 - tied_cases[:, k]) * (n - s + 1) + 2 * (n - s) * tied_cases[:, k] + 2 * tied_sums[:, k]
-            distance = np.rint(np.abs(two_w - n1 * (n + 1))).astype(np.int64)
-            p_values[:, tied[k]] = tied_p_values(n, n1, tuple(doubled.tolist()))[distance]
+            distance = null_distance(np.rint(two_w).astype(np.int64), n, n1, s, one_sided)
+            p_values[:, tied[k]] = tied_p_values(n, n1, tuple(doubled.tolist()), one_sided)[distance]
 
     run_chunks(tied_chunk, len(tied), 8, workers)
     if dense_test is not None:
@@ -363,26 +390,46 @@ def exact_p_values(presence, ranks, n_nonzero, tied, test, max_nonzero, dense_te
     return p_values
 
 
+def null_distance(two_w, n, n1, s, one_sided):
+    """Distance of 2W from its null mean n1 (n + 1): absolute for the two-sided test. For the one-sided test it keeps
+    its sign and is shifted by its largest size, so that it is an index >= 0.
+
+    Args:
+        two_w: Twice the case rank sums (integers).
+        n: Number of samples.
+        n1: Number of cases.
+        s: Number of non-zero samples.
+        one_sided: Which of the two.
+
+    Returns:
+        Array of integers, large for a small p-value.
+    """
+    signed = two_w - n1 * (n + 1)
+    # The largest distance has all non-zeros in the smaller class
+    return signed + max(n1, n - n1) * s if one_sided else np.abs(signed)
+
+
 @lru_cache(maxsize=4096)
-def tied_p_values(n, n1, doubled_ranks):
-    """Exact two-sided Mann-Whitney p-values of a column with tied non-zeros, for its own tie pattern.
+def tied_p_values(n, n1, doubled_ranks, one_sided=False):
+    """Exact Mann-Whitney p-values of a column with tied non-zeros, for its own tie pattern.
 
     Args:
         n: Number of samples.
         n1: Number of cases.
         doubled_ranks: Tuple with twice the midranks of the s non-zeros within the non-zeros (integers), sorted.
+        one_sided: P(W >= observed) instead of the two-sided p-value.
 
     Returns:
-        p-value for each distance |2W - n1 (n + 1)| = 0, 1, 2, ...
+        p-value for each null_distance = 0, 1, 2, ...
     """
     s = len(doubled_ranks)
     counts = subset_sum_counts(np.array(doubled_ranks), min(s, n1))
-    mass = np.zeros(max(n1, n - n1) * s + 1)  # the largest distance: all non-zeros in the smaller class
+    mass = np.zeros((1 + one_sided) * max(n1, n - n1) * s + 1)
     for j in range(max(0, n1 - (n - s)), min(s, n1) + 1):
         # Null probability of (J = j, 2T = t) is h(j) counts[j, t] / C(s, j), h the hypergeometric law of J
         log_h = log_choose(s, j) + log_choose(n - s, n1 - j) - log_choose(n, n1)
         t = np.flatnonzero(counts[j])
-        distance = np.abs((n1 - j) * (n - s + 1) + 2 * (n - s) * j + t - n1 * (n + 1))
+        distance = null_distance((n1 - j) * (n - s + 1) + 2 * (n - s) * j + t, n, n1, s, one_sided)
         mass += np.bincount(distance, np.exp(log_h) * counts[j, t] / counts[j].sum(), minlength=len(mass))
     return np.minimum(1, np.cumsum(mass[::-1])[::-1])
 
@@ -411,7 +458,7 @@ def subset_sum_counts(scores, max_size):
 
 
 @lru_cache(maxsize=2)
-def exact_tables(n, n1, max_nonzero):
+def exact_tables(n, n1, max_nonzero, one_sided=False):
     """Exact null p-values of both tests for every (s, J, T) with s <= max_nonzero, and Fisher p1 for all s.
 
     N_s(j, t), the number of j-subsets of {1..s} with sum t, follows N_s(j, t) = N_{s-1}(j, t) + N_{s-1}(j-1, t-s).
@@ -421,10 +468,11 @@ def exact_tables(n, n1, max_nonzero):
         n: Number of samples.
         n1: Number of cases.
         max_nonzero: Largest number of non-zero samples S (at most n).
+        one_sided: Fill the Mann-Whitney table with P(W >= observed) instead of the two-sided p-values.
 
     Returns:
         offsets: (S + 1) × (S + 1) start of (s, j) in the flat tables; (s, j, t) sits at offsets[s, j] + t - j(j+1)/2.
-        mann_whitney: Flat exact two-sided Mann-Whitney p-values.
+        mann_whitney: Flat exact Mann-Whitney p-values.
         two_part: Flat exact two-part p-values.
         fisher: (n + 1) × (n1 + 1) two-sided Fisher p-values of J = j for a column with s non-zeros.
     """
@@ -463,7 +511,7 @@ def exact_tables(n, n1, max_nonzero):
             two_w = (n1 - j) * (n - s + 1) + 2 * ((n - s) * j + rank_sum)
             positions.append(offsets[s, j] + index)
             weights.append(hypergeometric[s, j] * q)
-            distances.append(np.abs(two_w - n1 * (n + 1)))
+            distances.append(null_distance(two_w, n, n1, s, one_sided))
             statistics.append(-2 * np.log(fisher[s, j]) - 2 * np.log(p2))
         positions, weights = np.concatenate(positions), np.concatenate(weights)
         mann_whitney_table[positions] = upper_tail(np.concatenate(distances), weights)

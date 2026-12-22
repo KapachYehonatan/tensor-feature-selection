@@ -5,11 +5,13 @@ import unittest
 import numpy as np
 from scipy import sparse, stats
 
-from evaluation.correction import (bh_null_count, burst_size, held_out_p_values, p_value_cdf, replication_fold,
-                                   replication_rate)
+from evaluation.correction import (bh_null_count, burst_size, fisher_partial_conjunction, fisher_replicated_direction,
+                                   held_out_p_values, non_repeatable_share, p_value_cdf, recall_and_fdp,
+                                   replicated_direction, replication_fold, replication_rate,
+                                   unit_recall_and_fdp)
 from experiments.grouped_testing import shuffle_within
-from methods.correction import (bh, by, cluster_leads, ebh, focused_bh, focused_bh_permutation, simes, step_up, tree_bh,
-                                tree_bh_2_level)
+from methods.correction import (bh, by, cluster_leads, ebh, focused_bh, focused_bh_permutation, kept_gene_mask, simes,
+                                step_up, tree_bh, tree_bh_2_level)
 
 
 class CorrectionTests(unittest.TestCase):
@@ -135,6 +137,135 @@ class CorrectionTests(unittest.TestCase):
             kept = tree_bh(p, order, bacteria, sizes, selected, np.full(len(sizes), .1 * selected.mean()))
             np.testing.assert_allclose(Q, P)
             self.assertEqual((n_bacteria, clusters.sum(), genes.sum()), (selected.sum(), kept.sum(), kept.sum()))
+
+    def test_kept_gene_mask_is_bh_inside_every_selected_cluster(self):
+        rng = np.random.default_rng(38)
+        for _ in range(200):
+            groups = np.unique(rng.integers(0, 8, rng.integers(1, 60)), return_inverse=True)[1]
+            sizes = np.bincount(groups)
+            p = rng.uniform(size=len(groups)) ** 4
+            selected, level = rng.random(len(sizes)) < .7, rng.uniform(.01, .3, len(sizes))
+            order = np.argsort(p)
+            mask = kept_gene_mask(order, groups, sizes, tree_bh(p, order, groups, sizes, selected, level))
+            expected = np.zeros(len(p), dtype=bool)
+            for group in np.flatnonzero(selected):
+                members = np.flatnonzero(groups == group)
+                expected[members] = bh(p[members], alpha=level[group])
+            np.testing.assert_array_equal(mask, expected)
+
+    def test_replicated_direction_matches_brute_force(self):
+        rng = np.random.default_rng(39)
+        n_listed = 0
+        for _ in range(300):
+            n_genes, n_cohorts, alpha = rng.integers(1, 40), rng.integers(2, 6), .2
+            # Rounded for ties; a shared effect makes some genes replicate; about a fifth of the cells is untested
+            z = rng.normal(size=(n_genes, n_cohorts)) + rng.choice([0, 0, 2.5, -2.5], n_genes)[:, None]
+            upper = np.round(stats.norm.sf(z), 3)
+            lower = np.round(1 - upper, 3)
+            upper[rng.random(upper.shape) < .2] = np.nan
+            lower[np.isnan(upper)] = np.nan
+            # Every hypothesis (gene, direction) with its S and F
+            S, F = {}, {}
+            for gene in range(n_genes):
+                for sign, p in ((1, upper[gene]), (-1, lower[gene])):
+                    p = np.sort(p[~np.isnan(p)])
+                    if len(p) >= 2:
+                        S[gene, sign], F[gene, sign] = (len(p) - 1) * p[1], (len(p) - 1) * p[0]
+            cut = max((g for g in S.values() if g <= alpha and g * sum(f <= g for f in F.values())
+                       <= alpha * sum(s <= g for s in S.values())), default=-1)
+            expected = [sum(sign * (S.get((gene, sign), 1.) <= cut) for sign in (1, -1)) for gene in range(n_genes)]
+            np.testing.assert_array_equal(replicated_direction(upper, lower, alpha), expected)
+            n_listed += np.count_nonzero(expected)
+        self.assertGreater(n_listed, 300)
+
+    def test_replicated_direction_needs_two_cohorts_and_one_direction(self):
+        upper = np.array([[1e-9, 1e-9, .5], [1e-9, np.nan, np.nan], [1e-9, 1 - 1e-9, .5], [1 - 1e-9, 1 - 1e-9, .5]])
+        np.testing.assert_array_equal(replicated_direction(upper, 1 - upper), [1, 0, 0, -1])
+
+    def test_fisher_replicated_direction_matches_brute_force(self):
+        rng = np.random.default_rng(41)
+        n_listed = 0
+        for _ in range(200):
+            n_genes, n_cohorts, alpha = rng.integers(1, 40), rng.integers(2, 6), .2
+            # Rounded for ties; a shared effect makes some genes replicate; about a fifth of the cells is untested
+            z = rng.normal(size=(n_genes, n_cohorts)) + rng.choice([0, 0, 3.5, -3.5], n_genes)[:, None]
+            upper = np.clip(np.round(stats.norm.sf(z), 4), 1e-4, 1)
+            lower = np.clip(np.round(1 - upper, 4), 1e-4, 1)
+            upper[rng.random(upper.shape) < .2] = np.nan
+            lower[np.isnan(upper)] = np.nan
+            P = {}
+            for gene in range(n_genes):
+                for sign, p in ((1, upper[gene]), (-1, lower[gene])):
+                    p = sorted(p[~np.isnan(p)])
+                    if len(p) >= 2:
+                        P[gene, sign] = stats.combine_pvalues(p[1:], method="fisher").pvalue
+            # BY by its definition: the largest k with P_(k) <= alpha k / (M H_M)
+            harmonic, ordered = sum(1 / i for i in range(1, len(P) + 1)), sorted(P.values())
+            cut = max((value for k, value in enumerate(ordered, 1) if value <= alpha * k / (len(P) * harmonic)), default=-1)
+            expected = [sum(sign * (P.get((gene, sign), 1.) <= cut) for sign in (1, -1)) for gene in range(n_genes)]
+            np.testing.assert_array_equal(fisher_replicated_direction(upper, lower, alpha), expected)
+            n_listed += np.count_nonzero(expected)
+        self.assertGreater(n_listed, 200)
+
+    def test_fisher_partial_conjunction_by_hand_and_under_the_null(self):
+        # Two p-values are left, with product w: P = w (1 - log w); with one left, P is that p-value
+        w = .01 * .02
+        np.testing.assert_allclose(fisher_partial_conjunction(np.array([[.02, 1e-9, .01], [.3, np.nan, .1]])),
+                                   [w * (1 - np.log(w)), .3])
+        # Hardest null: one cohort with an extreme signal, the others uniform
+        p = np.random.default_rng(42).uniform(size=(20000, 4))
+        p[:, 0] = 1e-30
+        self.assertGreater(stats.kstest(fisher_partial_conjunction(p), "uniform").pvalue, .01)
+
+    def test_fisher_replicated_direction_needs_two_cohorts_and_one_direction(self):
+        # Listed; tested once; one cohort each way; lower; two cohorts each way (passes in both directions)
+        upper = np.array([[1e-9, 1e-9, .5, .5], [1e-9, np.nan, np.nan, np.nan], [1e-9, 1 - 1e-9, .5, .5],
+                          [1 - 1e-9, 1 - 1e-9, .5, .5], [1e-9, 1e-9, 1 - 1e-9, 1 - 1e-9]])
+        np.testing.assert_array_equal(fisher_replicated_direction(upper, 1 - upper), [1, 0, 0, -1, 0])
+
+    def test_recall_and_fdp_by_hand(self):
+        # Discoveries: gene 0 a hit, 1 in the opposite direction, 2 not true, 3 not checkable; gene 4 is missed
+        found = np.array([True, True, True, True, False])
+        direction, true_direction = np.array([1, 1, -1, 1, -1]), np.array([1, -1, 0, 0, -1])
+        recall, fdp = recall_and_fdp(found, direction, true_direction, np.array([True, True, True, False, True]))
+        self.assertAlmostEqual(recall, 1 / 3)
+        self.assertAlmostEqual(fdp, 2 / 3)
+        self.assertTrue(np.isnan(recall_and_fdp(np.zeros(5, dtype=bool), direction, true_direction, found)[1]))
+        # Genes 0-1 and 2-4 in two bacteria: recall (1/2 + 0) / 2, FDP (1/2 + 1) / 2
+        recall, fdp = recall_and_fdp(found, direction, true_direction, np.array([True, True, True, False, True]),
+                                     np.array([0, 0, 1, 1, 1]))
+        self.assertAlmostEqual(recall, .25)
+        self.assertAlmostEqual(fdp, .75)
+
+    def test_unit_recall_and_fdp_matches_brute_force(self):
+        rng = np.random.default_rng(47)
+        for _ in range(300):
+            n = rng.integers(3, 30)
+            found, checkable = rng.random((2, n)) < .6
+            direction, true_direction = rng.choice([-1, 1], n), rng.choice([-1, 0, 1], n) * checkable
+            pairs = np.unique(np.column_stack([rng.integers(0, n, 2 * n), rng.integers(0, 6, 2 * n)]), axis=0)  # overlapping units
+            true = {(u, true_direction[g]) for g, u in pairs if true_direction[g] != 0}
+            reported = {(u, direction[g]) for g, u in pairs if found[g] and checkable[g]}
+            expected = (len(true & reported) / len(true) if true else np.nan,
+                        len(reported - true) / len(reported) if reported else np.nan)
+            np.testing.assert_allclose(unit_recall_and_fdp(found, direction, true_direction, checkable, *pairs.T), expected)
+            # One gene per unit: the gene-level measures
+            np.testing.assert_allclose(unit_recall_and_fdp(found, direction, true_direction, checkable, np.arange(n), np.arange(n)),
+                                       recall_and_fdp(found, direction, true_direction, checkable))
+
+    def test_non_repeatable_share(self):
+        # By hand: one cohort, one of four discoveries points the other way, the fifth is untested
+        p = np.array([[.01], [.2], [.4], [.9], [np.nan]])
+        self.assertAlmostEqual(non_repeatable_share(p, np.ones(1)), .5)
+        # The heavier cohort decides between two that disagree
+        self.assertEqual(non_repeatable_share(np.array([[.1, .9]]), np.array([2., 1.])), 0)
+        self.assertEqual(non_repeatable_share(np.array([[.1, .9]]), np.array([1., 2.])), 2)
+        # Without any association about 1; with a share of 0.7 replicating strongly about 0.3
+        rng = np.random.default_rng(40)
+        p = rng.uniform(size=(40000, 3))
+        self.assertAlmostEqual(non_repeatable_share(p, np.ones(3)), 1, delta=.02)
+        p[:28000] = 1e-6
+        self.assertAlmostEqual(non_repeatable_share(p, np.ones(3)), .3, delta=.02)
 
     def test_focused_bh_matches_brute_force(self):
         rng, q, n_found = np.random.default_rng(42), .2, 0

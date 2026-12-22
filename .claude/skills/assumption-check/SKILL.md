@@ -63,6 +63,9 @@ defensible too, and do not manufacture objections.
   the forking-paths problem; see the log's E1 for a past example.
 - Generalization: the 16 cohorts have been explored repeatedly, so treat results as
   exploratory unless pre-specified.
+- How many elements changed since the last agreed design? More than one means the result
+  can't be attributed.
+- Which parts did we invent or adapt, and does the conclusion depend on them?
 
 ## Report format
 **Assumption check: <claim in one line>**

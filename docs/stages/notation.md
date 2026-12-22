@@ -80,6 +80,10 @@
   $Q_k$, the sum of their ranks within the non-zeros; $\eta_\nu(a)$, the hypergeometric law of $J_k$;
   $N_\nu(a, v)$, the number of $a$-subsets of $\{1, \dots, \nu\}$ with sum $v$; $W_k$, the Mann-Whitney case rank
   sum; $p_{1k}$, $p_{2k}$, $G_k$: presence and abundance p-values of the two-part test and their combination.
+- Power across cohorts (`docs/stages/3_test.md`, E23 and E24): $n_g$, the number of reference cohorts that test gene $g$; $T_g$ and
+  $P_g$, its Fisher statistic and partial conjunction p-value (E24); $S_g$ and $F_g$, its selection and filtering
+  statistics, and $\gamma$, the AdaFilter cut (E23); $T$, the true genes of a left-out cohort;
+  $D$, the discoveries of a method; $\hat F$, the estimated share of them that does not repeat.
 
 ## Fitting rule
 Stages 1 and 2 never use $y$, except where a stage doc says so. Everything is fitted on the

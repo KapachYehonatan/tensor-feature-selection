@@ -616,6 +616,12 @@ class WestfallYoungTests(unittest.TestCase):
         self.assertAlmostEqual(raw[0], expected)
         self.assertAlmostEqual(adjusted[0], expected)
 
+    def test_all_zero_differences_have_p_one(self):
+        d = np.column_stack([np.zeros(8), np.arange(1., 9)])
+        raw, adjusted = westfall_young(d)
+        self.assertEqual((raw[0], adjusted[0]), (1, 1))
+        self.assertAlmostEqual(raw[1], 2 / 2 ** 8)
+
     def test_step_down_matches_brute_force(self):
         rng = np.random.default_rng(31)
         shared = rng.normal(size=(10, 1))

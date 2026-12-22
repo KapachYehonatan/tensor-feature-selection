@@ -44,5 +44,7 @@ Add one line per direction kept or dropped to `docs/research_log.md`, under a da
   biggest caveat is enough.
 - Don't call `assumption-check` unless the user asks.
 - At most one follow-up suggestion.
+- A look never changes an agreed design. Its result is one line in the log. If it suggests a
+  change, propose that one change and stop.
 - If a look starts to answer a question that a claim or a final decision will rest on, say
   so and suggest moving it to `experiment-step`.

@@ -37,9 +37,14 @@ COHORTS = {
     'BoktorJC_2023': ('control', 'External Comparison Group', 'Case', 80, 92),
     'NishiwakiH_2024': ('control', 'Study Control', 'Case', 73, 94),
     'MetaCardis_2020_a_IHD': ('disease', 'MS', 'IHD', 357, 117),
+    # Used in E23 only (POWER_COHORTS)
+    'DuruIC_2024': ('control', 'Study Control', 'Case', 66, 68),
+    'YuJ_2015': ('study_condition', 'control', 'CRC', 54, 74),
+    'ZellerG_2014': ('study_condition', 'control', 'CRC', 61, 53),
+    'VogtmannE_2016': ('study_condition', 'control', 'CRC', 52, 52),
 }
 # Cohorts taken from the ASAP-MAC species-stratified table
-ASAP_MAC = ('JoS_2022', 'WallenZD_2022', 'BoktorJC_2023', 'NishiwakiH_2024')
+ASAP_MAC = ('JoS_2022', 'WallenZD_2022', 'BoktorJC_2023', 'NishiwakiH_2024', 'DuruIC_2024')
 # MetaCardis cohorts: source disease value -> cohort label (other diseases are left out)
 METACARDIS = {
     'MetaCardis_2020_a': {'healthy': 'healthy', 'T2D': 'T2D'},
@@ -59,7 +64,9 @@ TARGET_NOTES = {
                      'MSA and the Study Control rows (donor group BLANK) are left out',
     'MetaCardis_2020_a_IHD': 'IHD = disease CAD or HF;CAD (no T2D); controls = MS (metabolic syndrome without IHD '
                              'or T2D); same study as MetaCardis_2020_a, no shared samples',
+    'VogtmannE_2016': 'six samples without study_condition (disease = healthy, no age or gender) are left out',
 }
+UNLABELLED = {'VogtmannE_2016': 6}  # samples without a target value, left out before the export
 
 
 @lru_cache(None)
@@ -213,9 +220,18 @@ def prepare_one(name, metadata, resources):
                     positive_label=positive, destination=output)
         elif kind == 'rds':
             matrix, features, ids = read_sparse_rds(folder / 'gene_families.rds', folder / 'slots')
-            prepare_matrix(name, matrix, features, ids, metadata[metadata.study_name.eq(name)].copy(),
+            study = metadata[metadata.study_name.eq(name)]
+            if name in UNLABELLED:
+                unlabelled = study[study.sample_id.isin(ids) & study[target].isna()]
+                if len(unlabelled) != UNLABELLED[name]:
+                    raise ValueError(f'{name}: samples without a label changed: {len(unlabelled)}')
+                labelled = ~np.isin(ids, unlabelled.sample_id)
+                matrix, ids = matrix.tocsc()[:, labelled], np.array(ids)[labelled].tolist()
+            prepare_matrix(name, matrix, features, ids, study.copy(),
                 source_study=name, target_column=target, negative_label=negative,
                 positive_label=positive, destination=output)
+            if name in UNLABELLED:
+                unlabelled.to_csv(output / 'excluded_samples.csv', index=False)
         else:
             # Labelled samples of this study, then their values from the stratified table
             subprocess.run([str(R), '-e',
