@@ -10,7 +10,7 @@ from functools import lru_cache, partial
 
 from numba import njit
 import numpy as np
-from scipy import sparse, stats
+from scipy import linalg, sparse, stats
 from scipy.special import gammaln, logsumexp, xlogy
 
 CHUNK = 2000
@@ -553,6 +553,77 @@ def upper_tail(values, weights):
     distinct, inverse = np.unique(values, return_inverse=True)
     mass = np.bincount(inverse, weights, minlength=len(distinct))
     return np.minimum(1, np.cumsum(mass[::-1])[::-1][inverse])
+
+
+# ---------------------------------------------------------------- Scores adjusted for the shift of a species (E26)
+# Under shuffled labels the Mann-Whitney scores of a species' genes have the correlations of their ranks, z = b W + noise with one dominant
+# factor W: a chance association of the species as a whole. Removing b W is the dependence-adjusted procedure of Fan, Han & Gu (2012).
+
+LOADING_RANGE = (.01, .975)  # of |b|; at 1 nothing of the gene's own would be left
+
+
+def factor_loadings(values):
+    """How closely every gene follows its species: the correlation of its ranks with the first principal component of the
+    species' ranks.
+
+    Args:
+        values: Samples × genes of one species, dense, without constant columns.
+
+    Returns:
+        Loading b per gene (|b| clipped to LOADING_RANGE), and the ranks, centred and scaled to unit length.
+    """
+    ranks = stats.rankdata(values, axis=0)
+    ranks -= ranks.mean(axis=0)
+    ranks /= np.sqrt((ranks ** 2).sum(axis=0))
+    last = len(ranks) - 1
+    component = linalg.eigh(ranks @ ranks.T, subset_by_index=[last, last])[1][:, 0]
+    loadings = component @ ranks
+    return np.copysign(np.clip(np.abs(loadings), *LOADING_RANGE), loadings), ranks
+
+
+@njit(cache=True)
+def species_shifts(z, loadings, starts, rounds=8, trim=2.):
+    """The realised shift W of every species: the L1 fit of z = b W (the median of z / b with weights |b|), repeated on the
+    genes within trim residual SDs of the last fit, so that a signal in a minority of the genes drops out.
+
+    Args:
+        z: Signed normal score per gene, genes sorted by species.
+        loadings: Loading b per gene (factor_loadings).
+        starts: First position of every species, then the number of genes.
+        rounds: Largest number of fits.
+        trim: Distance |z - b W|, in SDs sqrt(1 - b^2), up to which a gene takes part in the next fit. The fits stop when fewer than
+            half of the genes are that close.
+
+    Returns:
+        W per species.
+    """
+    shifts = np.zeros(len(starts) - 1)
+    for i in range(len(shifts)):
+        score, b = z[starts[i]:starts[i + 1]], loadings[starts[i]:starts[i + 1]]
+        ratio, weight, spread = score / b, np.abs(b), np.sqrt(1 - b ** 2)
+        order = np.argsort(ratio)
+        used = np.ones(len(b), np.bool_)
+        for _ in range(rounds):
+            total = np.cumsum(np.where(used[order], weight[order], 0.))
+            shifts[i] = ratio[order[np.searchsorted(total, total[-1] / 2)]]
+            near = np.abs(score - b * shifts[i]) <= trim * spread
+            if 2 * near.sum() < len(b):
+                break
+            used = near
+    return shifts
+
+
+def beyond_shift(z, loadings, shifts):
+    """How far a gene goes beyond the shift of its species, in either direction: max(0, |z| - |b W|) / sqrt(1 - b^2).
+
+    Args:
+        z, loadings: Signed normal score and loading b per gene.
+        shifts: Shift W of the gene's species, per gene.
+
+    Returns:
+        Score per gene, in SDs of the gene's own part. Its null distribution comes from shuffled labels.
+    """
+    return np.maximum(0, np.abs(z) - np.abs(loadings * shifts)) / np.sqrt(1 - loadings ** 2)
 
 
 # ---------------------------------------------------------------- Bins e-value

@@ -69,6 +69,82 @@ def recall_per_unit(found, associated, units):
     return np.mean(hits[true > 0] / true[true > 0]) if associated.any() else np.nan
 
 
+# Counts for nested lists, with units that may overlap (E27)
+
+def first_list(first, level):
+    """The first list of a nested family that reports each unit. A unit is reported if one of its genes is.
+
+    Args:
+        first: Per gene, the first list (0..n_lists-1) that holds it, uint8; 255 if none does.
+        level: (members, units, n_units): gene and unit of every membership. A gene can be in several units.
+
+    Returns:
+        First list per unit, 255 for units never reported.
+    """
+    members, units, n_units = level
+    nowhere = np.iinfo(first.dtype).max
+    out, values = np.full(n_units, nowhere, dtype=first.dtype), first[members]
+    listed = np.flatnonzero(values != nowhere)
+    np.minimum.at(out, units[listed], values[listed])
+    return out
+
+
+def units_with(mask, level):
+    """Units that hold at least one gene of a mask.
+
+    Args:
+        mask: Boolean per gene.
+        level: As in first_list.
+
+    Returns:
+        Boolean per unit.
+    """
+    members, units, n_units = level
+    out = np.zeros(n_units, dtype=bool)
+    out[units[mask[members]]] = True
+    return out
+
+
+def nested_counts(first, truth, true_units, level, n_lists):
+    """Reported, false and found units of every list of a nested family (definitions: level_scores; found: the unit holds a gene that is both
+    reported and true).
+
+    Args:
+        first: As in first_list.
+        truth: Boolean mask of the true genes.
+        true_units: Units with a true gene, units_with(truth, level).
+        level: As in first_list.
+        n_lists: Number of lists.
+
+    Returns:
+        R, V and F, each with one value per list.
+    """
+    members, units, n_units = level
+    listed = np.flatnonzero((first != np.iinfo(first.dtype).max)[members])  # memberships of the reported genes, usually a small part
+    genes, hit = members[listed], units[listed]
+    true = truth[genes]
+    reported = first_list(first, (genes, hit, n_units))
+    found = first_list(first, (genes[true], hit[true], n_units))
+    return [np.cumsum(np.bincount(values, minlength=n_lists)[:n_lists]) for values in (reported, reported[~true_units], found)]
+
+
+def rsp(real, shuffled, beta):
+    """Real-to-shuffled-positive score (RSP; Shtossel et al. 2024): (beta RP - SP) / (beta RP + SP), so (beta - e) / (beta + e) with the
+    estimated error e = SP / RP. It measures error, not power.
+
+    Args:
+        real: Reported units on the real labels, RP.
+        shuffled: Reported units on shuffled labels, SP.
+        beta: Tolerated error.
+
+    Returns:
+        RSP in [-1, 1]; NaN if nothing is reported at all.
+    """
+    total = beta * np.asarray(real, dtype=float) + shuffled
+    with np.errstate(invalid="ignore"):
+        return np.where(total > 0, (beta * np.asarray(real, dtype=float) - shuffled) / total, np.nan)
+
+
 # Estimators of the number of false units, for lists whose truth is unknown
 
 def units_hit(found, units):

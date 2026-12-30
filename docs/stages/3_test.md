@@ -508,3 +508,148 @@ $$
 $$
 
   If $\pi_u$ is the chance that the null unit $u$ is reported, it is unreported with probability $1 - \pi_u$ and then adds about $\pi_u / (1 - \pi_u)$, so on average $\pi_u$; associated units that were missed only add to it. Works for any method.
+
+## New methods for the error at every level (E26)
+Code: `methods/correction.py` (`filter_and_narrow`, `two_question_tree`, `two_trees` and their parts), `methods/statistical_tests.py` (`factor_loadings`, `species_shifts`, `beyond_shift`), `experiments/level_methods.py` (designs, null distributions, scores), `experiments/level_summary.py` (tables, decision rule).
+Design and decision rule: `docs/goal_signal_level_error.md`. Reasons, scores and verdict: research log, E26. **None of the three met the rule**; they are kept as defined here, and their guarantee is *empirical*. Below, *the tree* is TreeBH species → gene and *the filter* is BH, species with 10% of genes.
+
+**Two questions per species.** *Broad:* is the species associated at all (Mann-Whitney p-values $p_g$)? *Narrow:* does a gene go beyond the shift of its whole species? The lists are joined; at every level the error of a union is at most the sum of the errors of its parts (*derived here*), so q is shared between the questions:
+
+$$
+\mathrm{FDP}_s(L_1 \cup L_2) \le \mathrm{FDP}_s(L_1) + \mathrm{FDP}_s(L_2)
+$$
+
+**Beyond the shift** (*adapted*: Fan, Han & Gu 2012). Under shuffled labels the normal scores of a species share one factor, $z_g = b_g W_i + \epsilon_g$. $b_g$ is the correlation of the gene's ranks with the first principal component of the species' ranks;
+$\hat W_i$ is the $L_1$ fit of $z$ on $b$, repeated on the genes within 2 residual SDs. The sign of $b$ is arbitrary and cancels. The score counts only what exceeds the shift:
+
+$$
+s_g = \frac{\max \left( 0, \; \lvert z_g \rvert - \lvert b_g \hat W_i \rvert \right)}{\sqrt{1 - b_g^2}}
+$$
+
+$\tilde p_g$ is the share of larger scores under the label shuffles of the cohort; genes with $p_g > 0.01$ are left out. With $W_i = 0$ and $b_g = 0$ it is the test of $\lvert z_g \rvert$ itself.
+
+**1. Filter + narrow question.** The filter at $2q/3$. In species where it reports nothing, the narrow question at $q/3$: BH over the $m$ species ($R$ selected), then at level $(q/3) R/m$ inside, with the discoveries counted in the cohort's SAL clusters: up to the largest $t$ with $n_i t \le \alpha_i U_i(t)$, where $U_i(t)$ counts the clusters with a gene at or below $t$. With single-gene clusters this is BH.
+
+**2. Two-question tree.** As 1, but the filter is replaced by a direct test of "at least a tenth of the genes", Simes over the ranks from $n_i / 10$ on; the species are selected by label shuffles (*after* Yekutieli & Benjamini 1999), and inside, the cluster-counted step runs at $q / (3 \hat \pi_i)$.
+
+**3. Two trees, shuffle level.** Each question is a tree that runs at one level $a$, on the evidence $x_g = p_g$ (broad) or $x_g = \tilde p_g$ (narrow). A species enters if its Simes p-value is at most $a$. Inside, the generalised p-filter (Ramdas et al. 2019) reports the largest set of $K_i$ genes in $U_i$ SAL clusters with
+
+$$
+x_g \le \frac{a}{\hat \pi_i} \cdot \frac{K_i}{n_i}, \qquad P_C \le \frac{a}{\hat \pi_i} \cdot \frac{n_C U_i}{n_i}
+$$
+
+for every reported gene $g$ and cluster $C$ ($n_C$ genes, Simes p-value $P_C$). $\hat \pi_i$ is Storey's share of null genes at $\lambda = 0.01$ (narrow: 1). $a$ is the largest of 26 values from 0.0002 to 0.05 at which the shuffles predict a small enough share of chance findings; $V_b(a)$ is what the same tree reports under shuffle $b$, $R(a)$ what it reports in the data:
+
+$$
+\frac{1}{B} \sum_{b=1}^{B} \min \left( 1, \; \frac{V_b(a)}{R(a)} \right) \le \frac{q}{4}
+$$
+
+Broad: in genes, clusters and species. Narrow: genes under the shuffles over clusters in the data, and species over species. So $q/2$ is spent on species that enter by chance; the other half is left for null genes inside associated species, which shuffles of all labels do not show.
+
+## One combined comparison (E27)
+Code: `experiments/full_comparison_data.py` (label shuffles, planted data sets), `experiments/full_comparison.py` (levels, lists, scores, redundancy), `experiments/full_comparison_summary.py` (tables, figures), `evaluation/levels.py` (`first_list`, `nested_counts`, `rsp`), `datasets/annotations.py` (`gene_positions`).
+Four methods (BH, the filter, the tree, TreeBH + SAL) on the same data; design, looks and results: research log, E27. Exploratory.
+
+**Levels.** A level $s$ maps genes to units (the protein domain level may put a gene in several). A method returns genes; a unit is *reported* if it holds a reported gene, *true* if it holds a true gene, *false* if it is reported and holds no true gene.
+- *Genomic window* (`block` in code and tables; *adapted*: fixed genomic windows of human genetics): 10 neighbouring positions of one genome, from the locus tags of ChocoPhlAn v201901_v31. The position is the number in the tag divided by the genome's most common step.
+- *Protein domain* (`domain` in code and tables): the genes of one species that share a Pfam domain.
+- A gene without a position or a domain is a unit of its own. *Sensitivity:* windows of 20; only genes with a position or a domain; correlation clusters of JieZ_2017 (r = 0.7, average and complete linkage); SAL's own clusters, which favour SAL by construction.
+
+**A. Planted signal: counted.** $R_s$ reported units, $V_s$ false ones, $T_s$ true units, $F_s$ true units in which a true gene is reported:
+
+$$
+\mathrm{FDP}_s = \frac{V_s}{\max(R_s, 1)}
+$$
+
+$$
+\mathrm{Power}_s = E \left[ \frac{F_s}{T_s} \right]
+$$
+
+FDR for groups: Barber & Ramdas 2017; Katsevich & Sabatti 2019. Average power: Benjamini & Liu 1999. *Adapted, stricter:* the reported gene must itself be true. The strict error $1 - F_s / R_s$ (*ours*, E25) also counts a true unit in which only other genes were reported; with one unit per gene it is the FDP.
+*False genes inside true species* (*ours*, descriptive): among the reported genes of species with a true gene, the share that is not true.
+
+**B. Real against shuffled labels: estimated.** $RP_s$ and $SP_s$: units reported with the real labels and with shuffled labels alone (mean of 999 shuffles). The method runs separately on each, as in Shtossel et al. 2024.
+
+$$
+\hat e_s = \frac{SP_s}{RP_s}, \qquad \mathrm{RSP}_s(\beta) = \frac{\beta \, RP_s - SP_s}{\beta \, RP_s + SP_s} = \frac{\beta - \hat e_s}{\beta + \hat e_s}
+$$
+
+So RSP is a function of $\hat e_s$ only (*derived here*); it says nothing about power. The estimated number of true discoveries is
+
+$$
+\widehat{TD}_s = RP_s - SP_s
+$$
+
+The number of true units of a cohort is the same for every method, so $\widehat{TD}_s$ orders the methods as power does (*derived here*; if the estimate is unbiased). Checked on the planted data, where $R_s - V_s$ is known.
+Limits: a confounder that separates the groups counts as signal. **$\hat e_s$ is not an estimate of the FDR:** without signal BH uses a stricter cutoff, so $SP_s$ misses the false discoveries that real signal lets in. On planted data $\hat e_s$ is 0.013 for BH genes where the counted error is 0.108, and 0.016 against 0.723 for BH species. $\widehat{TD}_s$ is then too high (BH species: 34 against 10).
+
+**C. Leave one cohort out.** The replicated genes are those of E24 (Fisher partial conjunction, at least two other cohorts, BY at 10%). $F_s$: units with a replicated gene reported in the right direction; $R_s$: reported units among genes that at least two other cohorts test:
+
+$$
+\mathrm{Unconfirmed}_s = 1 - \frac{F_s}{R_s}
+$$
+
+It is not an FDR: weaker real genes are missing from the list. It has the same rule for every method, also inside species with replicated genes.
+
+**Redundancy.** E22's mean and nearest-neighbour correlation over the Top-K genes, and over the best gene of each of the K best genomic windows or species; reported genes per reported unit over the whole list.
+**Chance level.** Random genes, as many as the method reports, scored in the same way.
+**The K best of every list (power@K, FDR@K).** Lists differ in length, so error and power are also computed for the K best units of each list at $q = 0.10$. Genes are ranked by p-value, a species by its smallest reported p-value. With $R_K = \min(K, R)$ units kept, $V_K$ of them without a true gene and $F_K$ of them with a true gene reported *anywhere in the list*:
+
+$$
+\mathrm{FDR@K} = E\left[ \frac{V_K}{\max(R_K, 1)} \right]
+$$
+
+$$
+\mathrm{Power@K} = E\left[ \frac{F_K}{T} \right]
+$$
+
+A list with fewer than K units counts as a whole, so no data set is dropped; for such lists the lengths are *not* equal. Power@K is at most $K / T$. For leave one cohort out, the unconfirmed share of the K best is $1 - F_K / R_K$. No longer drawn; the log uses K = 1,000 genes and 10 species, the largest round numbers that every method reaches in all five colorectal cancer cohorts. All K from 1 to 100,000 are in `tables/cohorts_at_k.csv.gz`. The definitions are precision and recall at K from information retrieval; using them on these lists is *adapted*, and exploratory.
+
+**Replicated genes as the list grows (figure 4).** Real labels, $q = 0.10$, genes that at least two other cohorts test. With $F(k)$ replicated genes among the $k$ best of a list and $T$ replicated genes in total, the power is $F(k) / T$ and the unconfirmed share $1 - F(k) / k$, for $k$ up to the shortest list of the four methods in the cohort. At the same $k$, more power therefore always means a lower unconfirmed share. Exact values at about 200 values of $k$ per cohort: `tables/cohorts_curves.csv`.
+
+**Power at equal error.** All lists at $q$ = 0.01 to 0.50; power against the counted, estimated or unconfirmed error (*after* iCOBRA, Soneson & Robinson 2016). The lists are nested in $q$, so one number per gene (the smallest $q$ that reports it) stores them.
+
+## Groups that overlap: pathways (E28)
+Code: `methods/correction.py` (`tree_bh_overlapping`, `one_per_group`, `dagger`, `bh_min_share_overlapping`), `datasets/annotations.py` (`pathway_pairs`), `experiments/pathway_comparison.py`, `experiments/pathway_comparison_summary.py`.
+Design, looks and results: research log, E28. Exploratory.
+
+**Setup.** $L$ genes, each in at least one of $m$ pathways; $n_a$ genes in pathway $a$; $k_g$ pathways that hold gene $g$. Genes without a pathway are left out for every method. A gene has one p-value $p_g$ and one *copy* in each of its pathways. The copies form a tree (pathway → copy, or pathway → cluster → copy), so TreeBH runs on them as it is. A gene is reported if one of its copies is kept.
+- *Clusters:* signed average linkage at $r = 0.7$ inside each pathway, over all its species. A gene can sit in different clusters in different pathways.
+- *Pathway p-value* $Q_a$: Simes over the p-values of its clusters, or of its genes without clusters. Its null hypothesis: no gene of the pathway is associated.
+- *Pathway groups:* average linkage on one minus the Jaccard index of their gene sets, cut at 0.5. They use no labels and no p-values.
+
+**Focused BH over the pathways.** $N(t)$ is the number of groups with a pathway at $Q_a \le t$. For the largest $t$ with
+
+$$
+\frac{m \, t}{N(t)} \le q
+$$
+
+the best pathway of each of the $R = N(t)$ groups is kept. Inside a kept pathway the levels are those of TreeBH: $q R / m$ over its clusters, and that level times the share of its clusters that are kept over the genes of a kept cluster.
+- *Known* (Katsevich et al. 2023, Theorem 1): FDR of the kept pathways at most $q$ if the filter is monotone and the $Q_a$ are PRDS, or Simes p-values of PRDS genes. One pathway per fixed group is monotone: more rejected pathways never hit fewer groups.
+- *Not covered as stated:* Simes over cluster p-values, and the pooled gene list. A gene in several kept pathways has several chances to enter.
+- *Limiting cases* (tested): one pathway per group gives TreeBH; if each gene also has one pathway, it is the TreeBH of E20b and E27.
+
+**DAGGER** (Ramdas et al., arXiv 1709.10250; two layers, as published). A gene is tested only if all its pathways are rejected. With $\ell_a$ the effective number of genes, each gene shared equally by its pathways,
+
+$$
+\ell_a = \sum_{g \in a} \frac{1}{k_g}
+$$
+
+pathway $a$ is rejected at the largest $r$ for which at least $r$ pathways have
+
+$$
+Q_a \le q \, \frac{\ell_a}{L} \, \frac{\ell_a + r}{\ell_a + 1}
+$$
+
+With $R_1$ pathways rejected, the open genes are rejected at the largest $r$ for which at least $r$ of them have $p_g \le q (r + R_1) / L$. *Known:* FDR over pathways and genes together at most $q$ if the genes are PRDS and the pathways have Simes p-values of their genes. This is one FDR for both layers, not one per layer. Without pathways it is BH.
+
+**BH + 10% filter:** BH over the genes; a pathway counts if at least 10% of its genes are reported, and a gene is kept if one of its pathways counts. No guarantee.
+
+**Levels and scores.** Gene; pathway; pathway group. A pathway is *true* if it holds a true gene, a group if one of its pathways is true.
+- *Reported pathways:* those a method keeps (TreeBH, Focused BH), rejects (DAGGER) or counts (the filter). BH selects no pathway: all pathways with a reported gene. This second rule is also in the tables for every method (`pathway, touched`).
+- With $R_s$ reported, $V_s$ of them false and $T_s$ true units: FDR as in E27, and power $E[(R_s - V_s) / T_s]$. For genes this is E27's power; for pathways E27 also asked that the reported gene itself is true.
+- *Redundancy:* reported pathways per reported group.
+
+**Planted signal.** Shuffled labels; 10 pathways of 10 different groups, 50 to 2,000 genes each, with a cluster of at least 10 genes. *Whole pathway:* all its genes, species by species, in one direction. *One cluster:* one of its clusters with at least 10 genes. *Scattered genes:* as many random genes of the pathway, in alternating directions. The implantation and both strengths are those of E26. The clusters of every pathway with a planted gene are fitted again.
+
+**Leave one cohort out.** As in E27, at gene level. E24's rule is applied to the genes with a pathway, so the list of replicated genes and the methods cover the same genes.

@@ -997,5 +997,93 @@ Question: how do other fields define one discovery and redundancy, and is the li
 - **Chumbley, Worsley, Flandin & Friston 2010.** Topological FDR. *NeuroImage* 49 ([PMC3221040](https://pmc.ncbi.nlm.nih.gov/articles/PMC3221040); read). Controls "the false-discovery rate of peaks, not voxels"; the unit is a feature of the statistic, not a partition fixed before, so it does not carry over to genes without coordinates.
 - **Supek et al. 2011.** REVIGO. *PLoS ONE* 6 ([PMC3138752](https://pmc.ncbi.nlm.nih.gov/articles/PMC3138752); read). Redundancy "confounds interpretation and inflates the perceived number of biologically relevant results"; one representative per cluster of similar terms.
 - **Katsevich, Sabatti & Bogomolov 2023.** Focused BH ([arXiv 1809.01792](https://arxiv.org/abs/1809.01792); read). Filtering a list for redundancy after BH can invalidate its FDR; the filter must be part of the procedure.
-- **Wirbel et al. 2024.** *Genome Biol.* 25 ([PMC11423519](https://pmc.ncbi.nlm.nih.gov/articles/PMC11423519); implantation methods read). Random groups; "count values in one group were multiplied with a scaling factor"; "identifying non-zero counts in one group and randomly exchanging a specific percentage of those with occurrences of zero abundances in the other group"; the group that gets the signal alternates between features. Their single moderate setting is scaling 2 and prevalence shift 0.2. The protocol of design B.
+- **Wirbel et al. 2024.** *Genome Biol.* 25 ([PMC11423519](https://pmc.ncbi.nlm.nih.gov/articles/PMC11423519); implantation methods read). Random groups; "count values in one group were multiplied with a scaling factor"; "identifying non-zero counts in one group and randomly exchanging a specific percentage of those with occurrences of zero abundances in the other group"; the group that gets the signal alternates between features. Their single moderate setting is scaling 2 and prevalence shift 0.2. The protocol of design B. Full grid: scaling 1, 1.25, 1.5, 2, 5, 10, 20 and shift 0, 0.1, 0.2, 0.3; "a scaling factor of less than 10" was "the most realistic" (read 2026-12-23, for the strong signal of goal 2).
 - **Savitski et al. 2015.** Picked protein FDR. *Mol. Cell. Proteomics* 14 ([PMC4563723](https://pmc.ncbi.nlm.nih.gov/articles/PMC4563723); read in part). The plain decoy count overestimates the protein error in large data sets, because true proteins are hit by chance too: the bias of our shuffle plug-in.
+
+## Finding a species-wide signal and a gene that stands out from its species (search 2026-12-23, for E26)
+Question: is there a published procedure that could beat both TreeBH species → gene and the 10% filter, and which parts of ours are known? *Read* = the paper's own text, in the parts used; the others are known from abstracts or search summaries only.
+**Not found:** a procedure that asks a species-wide and a gene-specific question in every group and controls the FDR of the joint gene list; a species-then-gene FDR scheme made for microbiome genes.
+
+*Two questions per group*
+- **Liu et al. 2019.** ACAT. *AJHG* 104 ([PubMed 30849328](https://pubmed.ncbi.nlm.nih.gov/30849328/); search summary). ACAT-O combines tests for dense and for sparse signals in a variant set, because no single test is best for both. The same principle; the result is one p-value per set, not a list of variants.
+- **Ebrahimpoor et al. 2020.** *Brief. Bioinform.* ([PMC7373179](https://pmc.ncbi.nlm.nih.gov/articles/PMC7373179); search summary). Self-contained and competitive questions about gene sets in one framework. Our broad question is a self-contained one with a minimum share.
+- **Benjamini & Heller 2007.** *JASA* 102 ([RePEc](https://ideas.repec.org/a/bes/jnlasa/v102y2007mdecemberp1272-1281.html); abstract). FDR for clusters, with testing inside the discovered ones.
+- **microSLAM** ([PMC12136445](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC12136445/); read in part) tests, inside one species, the strain structure (a random effect) and then each gene given that structure. The closest idea for microbiome genes. It uses gene presence, and a local FDR for each of the two tests on its own; no control of the joint list or of coarser levels is described in the parts read.
+
+*A gene beyond the shift of its species*
+- **Fan, Han & Gu 2012.** *JASA* 107 ([arXiv 1010.6056](https://arxiv.org/abs/1010.6056); sections 3.2 to 3.4 read). With test statistics $z = \mu + b W + \epsilon$, the realised factor $W$ is estimated by an $L_1$ regression on the genes with small scores, and $(z - b \hat W)/\sqrt{1 - b^2}$ has a higher signal-to-noise ratio
+  ("dependence-adjusted procedure"). Our narrow question uses it with one factor per species, a trimmed fit, a null that lets a gene count only beyond its species' shift in either direction, and shuffled labels instead of the normal tail.
+- **Fan et al. 2019.** FarmTest. *JASA* ([arXiv 1711.05386](https://arxiv.org/abs/1711.05386); read in part): the same idea from the data matrix, with heavy tails. **Efron 2007** ([RePEc](https://econpapers.repec.org/RePEc:bes:jnlasa:v:102:y:2007:p:93-103); abstract): an FDR conditional on the realised dependence.
+
+*Levels set by shuffled labels*
+- **Yekutieli & Benjamini 1999.** *J. Stat. Plan. Inference* 82 ([record](https://cris.tau.ac.il/en/publications/resampling-based-false-discovery-rate-controlling-multiple-test-p/); abstract). FDR adjustment with resampled counts of false discoveries. It assumes subset pivotality and independence of null and associated genes ([arXiv 2008.10108](https://arxiv.org/pdf/2008.10108); search summary). Our rule for the broad question is
+  in this spirit; the exact form of their estimator was not checked.
+- **Blanchard & Roquain 2009.** *JMLR* 10 ([paper](https://jmlr.csail.mit.edu/papers/v10/blanchard09a.html); search summary). Storey's estimate of the null share with $\lambda$ at the level itself instead of 0.5 stays robust under dependence: the reason for a small $\lambda$ (0.05).
+
+*Hierarchical and grouped FDR, considered and not used as candidates*
+- **Heller, Chatterjee, Krieger & Shi 2018** ([bioRxiv](https://www.biorxiv.org/content/10.1101/058404.full.pdf); read in part), **Lynch & Guo 2016** ([arXiv 1612.04467](https://arxiv.org/pdf/1612.04467); read in part), **Ramdas, Barber, Wainwright & Jordan 2019**, the generalised p-filter ([arXiv 1703.06222](https://arxiv.org/abs/1703.06222); read in part): select
+  groups, then test inside at an adjusted level, or control several partitions at once with weights and estimated null shares. As the tree, they ask one question per group, so a signal in part of a species is tested against the noise of the whole species.
+- **Hu, Zhao & Zhou 2010** ([PMC3175141](https://pmc.ncbi.nlm.nih.gov/articles/PMC3175141); search summary) and **sGBH** ([arXiv 1908.05319](https://arxiv.org/abs/1908.05319); abstract): weights from the estimated null share of each group, with the error controlled for genes only. On our data a gene-level guarantee fails at the coarser levels (E25).
+- **TreeQTL** ([Bioinformatics 2016](https://academic.oup.com/bioinformatics/article/32/16/2556/1743546)) and **eigenMT** ([PMC4716687](https://pmc.ncbi.nlm.nih.gov/articles/PMC4716687)) (search summaries): gene-then-variant FDR, and an effective number of tests from the correlation matrix. On our toy the effective number gave no gain.
+
+*Genes and clusters reported together, and a level for the whole rule from shuffles (second search, for candidate 3)*
+- **Ramdas, Barber, Wainwright & Jordan 2019.** *Ann. Statist.* 47 ([arXiv 1703.06222](https://arxiv.org/abs/1703.06222); rule 3.2 and Theorem 3.1 read). The generalised p-filter reports a gene if its group passes in every layer, with group weights that average one. With Simes p-values for the groups and PRDS, the FDR is at most $\alpha$ in every layer at once (Theorem 3.1b);
+  with estimated null shares only under independence. Candidate 3 runs it inside each species, with the genes and the cohort's own clusters as layers.
+- **Genovese, Roeder & Wasserman 2006.** *Biometrika* 93 ([RePEc](https://econpapers.repec.org/RePEc:oup:biomet:v:93:y:2006:i:3:p:509-524); abstract): BH with weights that average one. In **Benjamini & Heller 2007** (above) the weights of the clusters are proportional to their sizes ([arXiv 1307.3286](https://arxiv.org/pdf/1307.3286); search summary), as in our cluster layer.
+- **Tusher, Tibshirani & Chu 2001.** SAM. *PNAS* 98 ([PMC33173](https://pmc.ncbi.nlm.nih.gov/articles/PMC33173); search summary): a threshold is chosen by the share of calls that shuffled samples would make. The same principle for a whole list of species, clusters and genes gives candidate 3 its level.
+- **Li & Ghosh 2014.** *BMC Bioinformatics* 15:108 ([paper](https://link.springer.com/article/10.1186/1471-2105-15-108); search summary): select gene sets, then test inside them, with one FDR over sets. **Sohn et al. 2011.** *BMC Bioinformatics* 12:209 ([PMC3131260](https://pmc.ncbi.nlm.nih.gov/articles/PMC3131260); search summary): an FDR for gene sets from permutations. Neither combines the two.
+- **Soloff, Xiang & Fithian 2024.** *Ann. Statist.* 52 ([arXiv 2207.07299](https://arxiv.org/abs/2207.07299); search summary) and **Mostow & Xiang 2026** ([arXiv 2603.26955](https://arxiv.org/html/2603.26955v1); definition and theorem read): the support line procedure bounds the chance that the *last* discovery is false, under independence. Tried on the toy against stray genes next to
+  a large module, and rejected: used inside species it doubled that error.
+- **Not found:** a published procedure that sets one level for selecting species and testing inside them from shuffled labels, or that takes the union of two such trees.
+
+## Measuring error and power with shuffled labels, and genome blocks (search 2026-12-23, for E27)
+Question: is there an established estimator of power that compares discoveries under real and shuffled labels, and are our counting units known? *Read* = the paper's own text, in the parts used.
+**Not found:** a paper that uses $RP - SP$ as an estimator of power in this form; a metagenomic gene test whose discoveries are counted in genome windows.
+
+*Real against shuffled labels*
+- **Shtossel, Finkelstein & Louzoun 2024.** miMic. *Genome Biol.* 25:113 ([PMC11064322](https://pmc.ncbi.nlm.nih.gov/articles/PMC11064322); passages on RSP read, and the authors' code). $\mathrm{RSP}(\beta) = (\beta RP - SP) / (\beta RP + SP)$; $SP$ is "the number of significant taxa when the test is applied on the same microbial data, but shuffled labels" (separate runs).
+  $\beta = 0.05$ "implies a willingness to forgo 20 RP to avoid 1 SP". The authors present RSP as covering both real positives and the control of shuffled ones. It depends on $SP / RP$ only (*derived here*), so a list with one safe discovery gets the best score: we report $RP - SP$ next to it.
+- **Storey 2002.** *JRSS-B* 64:479–498 ([PDF](http://genomics.princeton.edu/storeylab/papers/directfdr.pdf); sections 3 and 5 read). For a fixed rejection region the FDR is estimated as $\hat \pi_0 m \gamma / R(\gamma)$: expected null rejections over all rejections. Our $SP$ is not this numerator: it comes from separate runs, each with its own cutoff, not from a fixed region.
+  Methods are compared by power at the same estimated error, as in our power-against-error figure.
+- **Storey 2007.** Optimal discovery procedure. *JRSS-B* 69:347–368 ([record](https://biostats.bepress.com/uwbiostat/paper259/); abstract). "Maximize the number of expected true positives for each fixed number of expected false positives": the target that $RP - SP$ estimates.
+- **Kursa & Rudnicki 2010.** Boruta. *J. Stat. Softw.* 36(11) ([paper](https://www.jstatsoft.org/article/view/v036i11); section 2 read). Every attribute gets a "shadow" attribute, "obtained by shuffling values of the original attribute across objects"; real and shadow attributes go into one run, repeated with new shuffles. Not used in E27 since 2026-12-27, when the joint test was removed.
+- **Elias & Gygi 2007; 2010** ([PMC2922680](https://pmc.ncbi.nlm.nih.gov/articles/PMC2922680)): target-decoy search in proteomics. *Not read* (the pages refuse automated reading).
+
+*Power and its comparison*
+- **Soneson & Robinson 2016.** iCOBRA. *Nat. Methods* 13:283 ([bioRxiv 033431](https://www.biorxiv.org/content/10.1101/033431v1.full); read in part). Observed TPR against observed FDR at adjusted p-value cutoffs, with the full curve over all cutoffs: the form of our power-against-error figure.
+- **Benjamini & Liu 1999** and **Dudoit, Shaffer & Boldrick 2003** (average power): *not read* (no readable copy found); cited for the name only.
+
+*Units*
+- **Pfam coverage** ([Sci. Data 2024](https://doi.org/10.1038/s41597-024-03131-4); search summary): about 38% of the UHGP-50 gut protein clusters have a Pfam domain; among our tested genes, 67 to 69%.
+- **Neighbouring genes** ([PMC3735515](https://pmc.ncbi.nlm.nih.gov/articles/PMC3735515); search summary): genes close together on a bacterial genome often share function and regulation (operons, "guilt by association"). Our windows are not operons.
+
+## Pathway tests and hierarchies with overlapping groups (search 2026-12-24)
+Question: how are pathways tested in microbiome studies, and can such a test be the parent of gene tests? *Read* = the relevant passages of the paper or code.
+
+*How a pathway gets a value or a p-value*
+- **HUMAnN 3** ([readme v3.9](https://github.com/biobakery/humann/blob/v3.9/readme.md), [modules.py](https://github.com/biobakery/humann/blob/v3.9/humann/quantify/modules.py); read). Pathway abundance is the harmonic mean of its required reactions, the maximum over alternative routes, after filling one gap. It is computed for the community and again per species; the community value is not the sum of the species values.
+- **Wallen et al. 2022** (our WallenZD_2022, [PMC9663292](https://pmc.ncbi.nlm.nih.gov/articles/PMC9663292); passages read): 407 MetaCyc pathways tested one by one with MaAsLin2 and ANCOM-BC. KO groups were tested separately, not as children.
+- **Anpan** ([PMC11741421](https://pmc.ncbi.nlm.nih.gov/articles/PMC11741421); pathway model read): log pathway abundance on log species abundance, with random intercepts and group effects per pathway, inside one species. Hits come from posterior intervals, not p-values; zeros are discarded.
+- **Goeman & Bühlmann 2007** ([Bioinformatics 23:980](https://doi.org/10.1093/bioinformatics/btm051); search summary): self-contained against competitive tests of gene sets, see the entry above.
+- **ReporterScore** ([CRAN](https://cran.r-project.org/package=ReporterScore); search summary): pathway score from the summed Z-scores of its KOs, standardised against random KOs, hence competitive.
+
+*Hierarchies*
+- **TreeBH, conditions on the parents** (Bogomolov et al. 2021, [arXiv 1705.07529](https://arxiv.org/abs/1705.07529); theorems read). It accepts "any collection of valid p-values for the hypotheses in the tree". Theorem 1: any valid p-values, under positive dependence across relatives. Theorem 3 (PRDS leaves only) needs parents that are monotone combinations of the children's p-values, which a pathway-abundance test is not. Theorem 4: arbitrary dependence, stricter levels.
+- **DAGGER** (Ramdas, Chen, Wainwright & Jordan, [arXiv 1709.10250](https://arxiv.org/abs/1709.10250); section 3 read). FDR over all rejected nodes of a DAG; a node is tested only if all its parents are rejected; a shared child gives an equal part of its count to each parent.
+- **Toy** (scratchpad; 100 against 100 samples, 10 genes per pathway, 2,000 runs, level 0.05): the abundance test beats Simes when all genes shift weakly the same way (0.65 against 0.56 at correlation 0.5) and misses one strong gene (0.09 against 1.00) and opposite shifts (0.10 against 1.00).
+
+## Overlapping groups: from the tree to a DAG (search 2026-12-29, E28)
+Question: which published procedures test a hierarchy in which a gene has several parents, and what do they guarantee? *Read* = the paper's own text, in the parts used.
+
+- **Focused BH** (Katsevich, Sabatti & Bogomolov 2023, [arXiv 1809.01792](https://arxiv.org/abs/1809.01792); filters and Theorem 1 read). Largest $t$ with $m t / \lvert F(t) \rvert \le q$, where $F(t)$ is what the filter keeps of the hypotheses with $p \le t$.
+  Theorem 1: FDR at most $q$ for a monotone filter and PRDS p-values. "The best pathway of every fixed group" is monotone, because the number of groups with a pathway below $t$ only grows with $t$ (*derived here*). The theorem covers the list of pathways, not the genes tested inside them afterwards.
+- **DAGGER** (Ramdas, Chen, Wainwright & Jordan, [arXiv 1709.10250](https://arxiv.org/abs/1709.10250); read, and the [authors' code](https://github.com/Jianbo-Lab/DAGGER)). Goes down the DAG layer by layer; a node is tested only if *all* its parents are rejected. Our two-layer version has the same critical values as the code (compared by reading).
+  Consequence for pathways: one unselected pathway blocks a gene, also when its other pathways have nothing to do with it.
+- **Meijer & Goeman 2015** (*Biometrical J.* 57; search summary): a DAG procedure for GO that controls the FWER, with the "all parents" or the "any parent" rule. Stricter error rate than ours, not run.
+- **Bogomolov & Nandi 2025** ([arXiv 2509.15444](https://arxiv.org/abs/2509.15444); search summary): weights in Focused BH, against its loss of power. Left for later.
+- **p-filter with overlapping groups** (Ramdas, Barber, Wainwright & Jordan 2019, [arXiv 1703.06222](https://arxiv.org/abs/1703.06222)): *not read* (no readable copy), so not used as a baseline.
+- **Not found:** a published guarantee for the gene list of TreeBH when genes are copied under each of their parents. Its error is therefore measured (E28, scenario A), not claimed.
+
+*Data*
+- **HUMAnN 3.9 pathway files** (`metacyc_reactions_level4ec_only.uniref.bz2`, `metacyc_pathways_structured_filtered_v24_subreactions`): reactions with their UniRef90 families, and pathways with their reactions, as HUMAnN uses by default. Our copy and its origin are in `cache/annotations/metacyc/`.
+- **GSEABenchmarkeR** ([Bioconductor vignette](https://bioconductor.org/packages/GSEABenchmarkeR); read): 42 public human expression data sets, each with a disease and its target KEGG pathway (Tarca et al.). A possible example outside the microbiome.

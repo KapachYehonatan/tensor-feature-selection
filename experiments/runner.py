@@ -65,6 +65,11 @@ FOLDERS = {
     "cohort_power_fisher_pilot": "3_test/E24_power_fisher_truth/pilot",
     "discovery_levels": "3_test/E25_discovery_levels",
     "discovery_levels_pilot": "3_test/E25_discovery_levels/pilot",
+    "level_methods": "3_test/E26_level_methods",
+    "full_comparison": "3_test/E27_full_comparison",
+    "full_comparison_pilot": "3_test/E27_full_comparison/pilot",
+    "pathway_comparison": "3_test/E28_pathway_comparison",
+    "pathway_comparison_pilot": "3_test/E28_pathway_comparison/pilot",
 }
 
 

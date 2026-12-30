@@ -3,11 +3,13 @@
 Used to build known-structure clusterings and to score cluster coherence.
 Results are cached per cohort in cache/annotations/<cohort>.npz.
 """
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 import bz2
 import gzip
 import pickle
+import re
 
 import numpy as np
 from scipy import sparse
@@ -16,8 +18,14 @@ from datasets.loading import INPUTS
 
 METAPHLAN = Path("/shared/databases/metaphlan_db/mpa_vJun23_CHOCOPhlAnSGB_202307.pkl")
 HUMANN_MAPPING = Path("/shared/databases/humann_db/utility_mapping")
+PANGENOMES = Path("/shared/databases/humann_db/chocophlan")
+LOCUS_TAG = re.compile(r"^(.*?)(\d{3,})$")  # genome and running number, e.g. B5G17_00005
+TAG_STEPS = (1, 2, 5, 10)  # usual differences between the numbers of neighbouring genes
 CACHE = Path(__file__).resolve().parents[1] / "cache" / "annotations"
 GO_ONTOLOGY = CACHE / "go-basic.obo"  # GO release 2026-07-26, from https://current.geneontology.org/ontology/
+METACYC = CACHE / "metacyc"  # the pathway files of HUMAnN 3.9 (origin and checksums: ORIGIN.txt there)
+PATHWAY_REACTIONS = "metacyc_pathways_structured_filtered_v24_subreactions"  # pathway -> reactions, "-" marks an optional one
+REACTION_GENES = "metacyc_reactions_level4ec_only.uniref.bz2"  # reaction -> EC number, UniRef families
 FUNCTION_BRANCHES = ("biological_process", "molecular_function")  # GO lift pools both; cellular component is left out
 RANKS = ("species", "genus", "family", "order", "class", "phylum")
 RANK_PREFIXES = ("s__", "g__", "f__", "o__", "c__", "p__")
@@ -238,3 +246,70 @@ def read_mapping(filename, keep):
             kept = [member for member in members if member in keep]
             if kept:
                 yield key, kept
+
+
+def gene_positions(species, folder=PANGENOMES):
+    """Order of the genes on their genome, from the locus tags in HUMAnN's pangenome file of one species (E27).
+
+    A tag such as B5G17_00005 is a genome and a running number. The numbers of a genome grow in fixed steps; the step is the most common
+    difference (of TAG_STEPS) between neighbouring numbers of the whole file, so a position does not depend on the genes a cohort holds.
+
+    Args:
+        species: Species name as in the data ("g__Bacteroides.s__Bacteroides_uniformis").
+        folder: Folder of the pangenome files.
+
+    Returns:
+        Dict gene family -> (genome, position); empty without a file. A family without a locus tag is left out, and one that occurs twice
+        keeps its first position.
+    """
+    file = Path(folder) / f"{species}.centroids.v201901_v31.ffn.gz"
+    if not file.exists():
+        return {}
+    numbers, places = {}, {}
+    with gzip.open(file, "rt") as handle:
+        for line in handle:
+            if not line.startswith(">"):
+                continue
+            name, _, family = line[1:].split("|")[:3]
+            tag = LOCUS_TAG.match(name.split("__")[-1])
+            if tag:
+                genome, number = tag[1], int(tag[2])
+                numbers.setdefault(genome, []).append(number)
+                places.setdefault(family, (genome, number))
+    steps = {}
+    for genome, values in numbers.items():
+        gaps = np.diff(np.unique(values))
+        steps[genome] = max(TAG_STEPS, key=lambda step: (np.count_nonzero(gaps == step), -step))
+    return {family: (genome, number // steps[genome]) for family, (genome, number) in places.items()}
+
+
+def pathway_pairs(families, folder=METACYC):
+    """The MetaCyc pathways of every gene (E28): a gene belongs to a pathway if its UniRef90 family catalyses one of the pathway's reactions,
+    optional ones included. A gene can be in several pathways or in none.
+
+    Args:
+        families: UniRef90 family per gene (the same family can occur in several species).
+        folder: Folder of the two HUMAnN files.
+
+    Returns:
+        genes, pathways (one entry per pair, sorted by pathway, then gene) and the pathway names; pathways without a gene are left out.
+    """
+    pathways_of = defaultdict(set)
+    with open(Path(folder) / PATHWAY_REACTIONS) as handle:
+        for line in handle:
+            name, structure = line.rstrip("\n").split("\t", 1)
+            for reaction in re.findall(r"[^\s(),+]+", structure):
+                pathways_of[reaction.removeprefix("-")].add(name)
+    genes_of = defaultdict(list)
+    for gene, family in enumerate(families):
+        genes_of[family].append(gene)
+    pairs = set()
+    with bz2.open(Path(folder) / REACTION_GENES, "rt") as handle:
+        for line in handle:
+            reaction, _, *members = line.rstrip("\n").split("\t")
+            genes = [gene for member in members if member in genes_of for gene in genes_of[member]] if reaction in pathways_of else []
+            pairs.update((name, gene) for name in pathways_of.get(reaction, ()) for gene in genes)
+    names, pathways = np.unique([name for name, _ in pairs], return_inverse=True)
+    genes = np.array([gene for _, gene in pairs], dtype=np.int64)
+    order = np.lexsort((genes, pathways))
+    return genes[order], pathways[order], names

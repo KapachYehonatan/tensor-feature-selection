@@ -3009,6 +3009,510 @@ Every error below is the *counted* FDR (truth known) unless an estimator is name
   9. *Redundancy of the top 20 (E22):* drop as a metric; report genes per unit.
   10. *Scope:* ask first whether goal 2 is still worth a run, since the room above the two repairs is at most about 0.01 of recall in A and B if each is used where it is best.
 
+## 2026-12-23 E26, stage 1: the design of goal 2, extended and checked  [experiment]
+Spec: `docs/goal_signal_level_error.md`, approved by the user on 2026-12-23 by starting the run. Code: `experiments/level_methods.py` (lists, scores), `experiments/level_summary.py` (tables, decision rule, figures), `tests/test_level_methods.py`; outputs: `outputs/3_test/E26_level_methods/`.
+- **Added to E25's design.** The strong signal (scaling 5, prevalence shift 0.3), "nothing planted" as a scored cell, 200 lists per cohort and cell. The first 48 lists are E25's own; both strengths plant the same genes in the same samples. The planted lists are built once and saved (`cache/planted_lists/`), so every method is scored on the same ones.
+- **Units of the 13 confirmation cohorts** fitted in JieZ_2017 and QinJ_2012 into new files (`cache/reference_units/*_confirmation.npz`). No cell was computed on these cohorts.
+- **Checks, before the full scoring; all pass.**
+  1. *E25 reproduced:* on its 48 lists, all 145,200 error rows and 13,200 power rows are identical.
+  2. *Strong above moderate in every kind, no median above 0.13.* Median AUROC deviation of the planted genes, range over the five cohorts: moderate 0.029 to 0.059, strong 0.042 to 0.090 (predicted 0.04 to 0.11). Planted genes with p ≤ 0.01: 14 to 46%, and 26 to 72%.
+  3. *Unplanted genes, share with p ≤ 0.01 divided by 0.01* (allowed 0.80 to 1.20): JoS 1.03, Wirbel 0.87, Yachida 1.08, YuJ 0.92, Zeller 0.93. Wirbel's 0.67 in E25 was the draw of 48 lists, as concluded there.
+  4. *Eligible species* (at least 20): 61, 120, 147, 143, 140. Share of genes that JieZ_2017 holds: 0.72, 0.84, 0.89, 0.92, 0.80.
+- **Deviations.** (a) Check 1 needs the methods to run on E25's 48 lists, so the baselines were scored on those before checks 2 to 4 were complete for all cohorts. No new method existed. (b) The decision rule was coded and tested before the first full table.
+
+## 2026-12-23 E26, stage 2: the baselines on eight cells  [experiment]
+Five development cohorts, 200 lists per cohort and cell, nominal q = 0.10. FDR is the mean FDP over the lists, then over the cohorts; for B the highest of the six cells. **Bold:** above 0.10. Tables: `outputs/3_test/E26_level_methods/tables/development/`; figure: `figures/error_by_level_development.png`.
+
+| Method | A, largest level | B gene | B 0.9 | B 0.7 | B 0.5 | B species | Nothing planted | Recall A | Recall B | B moderate | B strong |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| BH | **0.65** | 0.08 | **0.19** | **0.67** | **0.66** | **0.81** | 0.03 | 0.484 | 0.193 | 0.118 | 0.267 |
+| BY | 0.08 | 0.01 | 0.02 | **0.18** | **0.18** | **0.45** | 0.00 | 0.058 | 0.137 | 0.071 | 0.202 |
+| BH inside each species | **0.36** | **0.85** | **0.93** | **1.00** | **0.99** | **0.68** | **1.00** | 0.655 | 0.379 | 0.290 | 0.468 |
+| **The filter** (BH, 10% of genes) | 0.07 | 0.03 | 0.04 | 0.098 | 0.09 | 0.07 | 0.01 | 0.474 | 0.164 | 0.099 | 0.228 |
+| **The tree** (TreeBH species → gene) | 0.03 | 0.06 | 0.05 | **0.145** | **0.13** | 0.03 | 0.02 | 0.371 | 0.196 | 0.120 | 0.272 |
+| TreeBH, Random clusters | 0.03 | 0.05 | 0.04 | **0.12** | **0.11** | 0.03 | 0.02 | 0.335 | 0.182 | 0.107 | 0.256 |
+| TreeBH, SAL | 0.03 | 0.02 | 0.02 | 0.06 | 0.06 | 0.04 | 0.03 | 0.157 | 0.148 | 0.079 | 0.218 |
+| Focused BH, one per species | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.000 | 0.001 | 0.000 | 0.001 |
+| Focused BH, one per SAL cluster | 0.10 | 0.03 | 0.04 | 0.09 | **0.12** | **0.35** | 0.02 | 0.002 | 0.029 | 0.014 | 0.043 |
+| p-filter, gene + species | 0.03 | 0.03 | 0.03 | **0.145** | **0.13** | 0.02 | 0.02 | 0.329 | 0.184 | 0.112 | 0.257 |
+| p-filter, all levels | 0.02 | 0.01 | 0.01 | 0.02 | 0.02 | 0.02 | 0.01 | 0.209 | 0.137 | 0.069 | 0.205 |
+
+- **The strong signal changes E25's picture.** With strong modules the tree's FDR at r = 0.7 is 0.145 (SE 0.030, cohorts 0.07 to 0.25). It holds by the baselines' rule (0.10 + 2 SE) and would not pass the rule for a new method. The filter is at 0.098 there.
+- **What a new method needs:** recall in B of at least 0.215 (1.10 × the tree's 0.196), recall in A of at least 0.427 (0.90 × the filter's 0.474), and at most 0.10 at r = 0.7 with strong modules.
+- **Where the tree loses recall in B** (every fifth list): 57 to 85% of the planted genes are in species it does not select; 2 to 17% are missed inside selected species, most of them for whole-species and scattered signals. A species cut five times looser reaches 12 to 21% more of the planted genes and selects 0.4 to 1.5 null species per list.
+- **Where the tree's error with strong modules comes from:** 0.08 of the 0.15 occurs in lists without a false species: null genes inside truly associated species. A module is one unit, so a few false genes weigh as much as the finding. The rest is chance species, which report 17 false units per list on average.
+- **Where the tree loses recall in A:** in YuJ and Zeller, species with 10 to 20% of the replicated genes each have Simes p-values of 0.0015 to 0.0051, just above the cut. They would enter if Simes were 1.2 to 1.5 times less conservative. Under shuffled labels P(Simes ≤ c) is only 0.2 to 0.4 times c.
+- **Shared noise.** Under shuffled labels 66 to 82% of the variance of a gene's Mann-Whitney z is shared by its species (species with 500 to 5,000 genes). Chance findings are therefore species-wide bursts, and a signal in part of a species is tested against noise that is mostly not its own.
+
+## 2026-12-23 E26, stage 3: candidates 1 and 2  [method; written before either was scored]
+Literature: `docs/references.md`, "Finding a species-wide signal and a gene that stands out from its species". Code: `methods/correction.py` (`narrow_question`, `filter_and_narrow`, `two_question_tree`), `methods/statistical_tests.py` (`factor_loadings`,
+`species_shifts`, `beyond_shift`), inputs in `experiments/level_methods.py`; brute-force tests for each.
+
+**Idea.** The tree asks one question per species: is any of its genes associated? The filter asks another: is a tenth of them? A signal in part of a species is missed by the filter, and by the tree because it is tested against noise that the whole species shares.
+Both candidates ask two questions per species, a *broad* and a *narrow* one, and report the union. Its error is bounded by the sum of the errors of its parts, at every level (*derived here*: a false unit of the union is false in one of the parts, and the union reports at least as many units as each part):
+
+$$
+\mathrm{FDP}_s(L_1 \cup L_2) \le \mathrm{FDP}_s(L_1) + \mathrm{FDP}_s(L_2)
+$$
+
+So q is shared: q/3 for each of the three sources of false findings, namely false species in the broad question, false genes inside its true species, and the narrow question.
+
+**Narrow question: does a gene go beyond the shift of its species?** Under shuffled labels the Mann-Whitney scores of a species share one dominant factor, $z_g = b_g W_i + \epsilon_g$, with $b_g$ the correlation of the gene's ranks with their first principal component in species $i$. As in Fan, Han & Gu (2012) the realised shift
+$W_i$ is estimated from the scores (an $L_1$ fit, repeated on the genes within 2 residual SDs) and removed. A gene counts only for what exceeds its species' shift, in either direction:
+
+$$
+s_g = \frac{\max \left( 0, \; \left| z_g \right| - \left| b_g \hat W_i \right| \right)}{\sqrt{1 - b_g^2}}
+$$
+
+Its p-value $\tilde p_g$ is the share of larger scores under the cohort's label shuffles; genes with a Mann-Whitney p above 0.01 are left out. Then TreeBH as before (BH over the m species, R selected, level (q/3) R/m inside), except that inside a species the discoveries are counted in clusters of similar genes, so that many genes
+of one block cannot pay for a false one elsewhere: report up to the largest t with $n_i t \le \alpha_i U_i(t)$, where $U_i(t)$ counts the cohort's own SAL clusters with a gene at or below t.
+
+**Candidate 1, "Filter + narrow question".** The filter at 2q/3, then the narrow question at q/3 in the species where the filter reports nothing. One change to the filter.
+
+**Candidate 2, "Two-question tree".** Candidate 1 with its broad part changed: the filter is replaced by the same question asked directly. Species p-value: Simes over the ranks from a tenth of the genes on,
+
+$$
+P_i = \min_{k \ge n_i / 10} \frac{n_i \, p_{(k)}}{k}
+$$
+
+The species with the r smallest $P_i$ are taken, for the largest r at which the false share expected from the shuffles, the mean of $\min(1, V/r)$, is at most q/3 (after Yekutieli & Benjamini 1999), both in species and in the clusters they report. Inside: the cluster-counted step above on the Mann-Whitney p-values, at q/3 divided by
+the estimated share of null genes (Storey, $\lambda = 0.05$).
+
+**Reasons, from stage 2.**
+- *Narrow question:* 57 to 85% of the planted genes lie in species the tree does not select, and 66 to 82% of the variance of a gene's score is shared by its species. Removing the shared part divides the noise of a gene by 1.7 to 2.4.
+- *Clusters inside:* half of the tree's 0.145 at r = 0.7 comes from null genes inside true species. One block is one unit there, so false genes must be paid for in units.
+- *Broad question instead of the filter:* in A, YuJ and Zeller lose species whose Simes p-value lies just above the cut, while under shuffles the probability of a value below c is only 0.2 to 0.4 times c. Shuffles measure this slack; BH cannot use it.
+
+**Constants, fixed now.** Share 10% (the filter's), $\lambda = 0.05$, screen p ≤ 0.01, no broad species above p = 0.05, 8 fits, 2 SD, loadings between 0.01 and 0.975, SAL clusters, 199 shuffles (the list's own shuffle is left out). They were chosen on the toy; no setting was tried on a list with known truth.
+
+**Reading of "one change".** The brief allows "a published method, or one change to the tree or to the filter". Candidate 1 satisfies it. Candidate 2 is one change to candidate 1, so two steps from the filter; it is not one change on a strict reading, and it has more parts than any baseline. It is scored because no single change passed the toy (below).
+If the strict reading is meant, only candidate 1 counts, and a success of candidate 2 is a proposal for a further experiment.
+
+**Assumptions.** (a) Labels are exchangeable for null species: true here by construction, not for confounded real labels. (b) One dominant factor per species: the first component holds 67 to 77% of the rank variance. (c) A narrow signal is in a minority of the species' genes. (d) The cohort's own clusters resemble the units in which the error is counted.
+(e) BH over species: independence or PRDS across species, as for the tree.
+**Guarantee: *empirical*.** Known parts: BH under (e), the adjustment for a known factor, the union bound. Not proven: the estimated shift, the pooled null distribution, the cluster-counted step, the shuffle-set level when many species are associated.
+
+**Toy (rejects, does not support).** Simulated scores on the real partitions of the five cohorts, 100 data sets each; ratios of recall in B.
+
+| Rule | Largest FDR | to the tree | to the filter | lowest cell, tree | lowest cell, filter | A, filter |
+|---|---|---|---|---|---|---|
+| The tree | 0.17 | 1.00 | 1.20 | 1.00 | 0.86 | 0.86 |
+| The filter | 0.14 | 0.84 | 1.00 | 0.65 | 1.00 | 1.00 |
+| Candidate 1 | 0.09 | 1.04 | 1.24 | 0.97 | 0.93 | 0.93 |
+| Candidate 1 with the tree as broad part | 0.13 | 1.02 | 1.21 | 0.94 | 0.81 | 0.81 |
+| Candidate 2 | 0.11 | 1.14 | 1.36 | 1.00 | 1.08 | 1.12 |
+
+- *Rejected single changes:* a shuffle-set level for the tree (1.02 to 1.03 × the tree); a looser step inside species (error 0.32); at most 0.05 false clusters per species (0.91 to 0.99); reporting whole clusters (error 0.49); an effective number of clusters (0.95 to 1.03); the published factor adjustment with normal p-values (0.49 with nothing planted).
+- *Real shuffles, no planted list:* the narrow question spends 15 to 45% of its q/3 at its first step in four cohorts, 135% in JoS_2022 (9 events in 200 shuffles). Beyond 5 SD the adjusted scores have 2 to 10 times the normal tail in four cohorts, which is why shuffles set their p-values.
+
+**Predictions.** Candidate 1: valid, 1.00 to 1.06 × the tree, fails condition 2. Candidate 2: 1.08 to 1.15 × the tree and at least 1.25 × the filter; largest FDR 0.08 to 0.11, at r = 0.7 with planted modules. Qualifying is about an even chance; the main risks are that error and a smaller gain from the narrow question than on the toy.
+
+**Check of the scoring, not of the methods.** The null distributions come from shuffles of the unplanted abundances. In real use they would come from the data at hand, so for the 20 planted species they are an approximation. It is checked on a few lists by an exact recomputation.
+
+## 2026-12-23 E26, stage 3: candidate 3  [method; written before it was scored]
+Literature: `docs/references.md`, same section, "Genes and clusters reported together". Code: `methods/correction.py` (`p_filter_within`, `tree_reports`, `two_tree_reports`, `two_trees`), inputs in `experiments/level_methods.py`; brute-force tests for each.
+It was designed after candidates 1 and 2 had been scored (table in the next entry): both are valid, and both find too little, 0.95 and 1.04 times the recall of the tree in B.
+
+**Idea, "Two trees, shuffle level".** Keep the two questions, and answer each with a tree species → gene that runs at one level $a$. Label shuffles, not a formula, set that level. Report the union.
+For the broad question the evidence $x_g$ of a gene is its Mann-Whitney p-value $p_g$; for the narrow one it is the adjusted $\tilde p_g$ of candidates 1 and 2, now with a null distribution per species, and genes with $p_g > 0.01$ are left out. At level $a$:
+1. *Species:* species $i$ enters if its Simes p-value is at most $a$.
+2. *Inside:* the generalised p-filter (Ramdas et al. 2019) with the genes and the cohort's SAL clusters as layers. It reports the largest set of genes for which both conditions hold, where $K_i$ genes and $U_i$ clusters are in the set, and cluster $C$ has $n_C$ of the species' $n_i$ genes and the Simes p-value $P_C$:
+
+$$
+x_g \le \frac{a}{\hat \pi_i} \cdot \frac{K_i}{n_i}, \qquad P_C \le \frac{a}{\hat \pi_i} \cdot \frac{n_C U_i}{n_i}
+$$
+
+3. *Level:* $a$ is the largest of 26 values between 0.0002 and 0.05 at which the shuffles predict a small enough share of chance findings. With $V_b(a)$ what the same tree reports under shuffle $b$, and $R(a)$ what it reports in the list,
+
+$$
+\frac{1}{B} \sum_{b=1}^{B} \min \left( 1, \; \frac{V_b(a)}{R(a)} \right) \le \frac{q}{4}
+$$
+
+Broad: $V$ and $R$ are counted in genes, in clusters and in species, and all three must hold. Narrow: the genes of the shuffles against the clusters of the list, which is stricter, and species against species.
+Here $\hat \pi_i$ is the estimated share of null genes (Storey, $\lambda = 0.01$; for the narrow question 1).
+So $q/2$ is spent on species that enter by chance, a quarter for each question. The other $q/2$ is left for false genes inside associated species, which the shuffles do not count.
+
+**Reasons, from stage 2 and from candidate 2.**
+- *Level from shuffles:* in A, YuJ and Zeller lose species just above the tree's cut, while under shuffles a Simes p-value below c is only 0.2 to 0.4 times as likely as c. BH cannot use this slack.
+- *p-filter inside:* candidate 2 counted its discoveries in clusters only. On the scored lists this loses large blocks: species in Wirbel and YuJ whose 350 to 1,000 replicated genes fall into 2 to 12 clusters (recall 0.07 to 0.40, tree 0.25 to 0.92). The p-filter sets genes against genes and clusters against clusters,
+  so a block pays for itself, and a stray single gene still has to pass as a cluster.
+- *Two questions kept:* the narrow one carries the gain for scattered genes (candidate 2: 1.28 and 1.12 times the tree). A null per species, because the tails of the adjusted scores differ between species.
+- *The filter's 10% rule is dropped:* it brought nothing once the level came from the shuffles.
+
+**Constants, fixed now.** $q/4$ per question, 26 levels, 0.01 for both $\lambda$ and the screen, SAL clusters, 199 shuffles, and those of the shift adjustment above.
+
+**Reading of "one change".** As for candidate 2: seen from the tree it changes the level, the step inside species and the number of questions. It is not one change. A success would be a proposal for a further experiment on a strict reading.
+
+**Assumptions.** Those of candidates 1 and 2. **Guarantee: *empirical*.** Known: at a fixed level, without the null share, the p-filter controls the FDR of genes and of clusters inside a species under PRDS (Theorem 3.1b); the union bound; the shuffle estimate counts every species as null, so it is conservative for a fixed $a$.
+Not proven: the choice of $a$ from the data, $\hat \pi_i$, and that false genes inside associated species stay within the remaining $q/2$ at the coarser levels. That last point is the weak one.
+
+**Toy (rejects, does not support), and what it used.** The noise is the cohorts' own shuffled scores; signals are additive shifts. The first version flattered candidate 2 (1.17 times the tree; measured 1.04), so the shifts were redrawn from the measured effect of planting (by cohort, module cover, size and loading), and the changes of the clusters were matched too.
+200 lists per cell and cohort; recall in B as a ratio to the tree:
+
+| Method | Ratio, toy | Ratio, measured | Largest FDR, toy | Largest FDR, measured |
+|---|---|---|---|---|
+| The tree | 1.00 | 1.00 | 0.136 | 0.145 |
+| The filter | 0.83 | 0.84 | 0.084 | 0.098 |
+| Candidate 1 | 0.97 | 0.95 | 0.055 | 0.062 |
+| Candidate 2 | 1.09 | 1.04 | 0.087 | 0.090 |
+| **Candidate 3** | **1.13** | – | **0.089** | – |
+
+- *Rejected on the toy* (more than 80 variants in all; reference in brackets, at the same calibration): $q/3$ per question, 1.21 at 0.126 [1.16 at 0.099]; $q/5$, 1.11 at 0.079 [1.14 at 0.099]; both levels chosen together, 1.19 at 0.115 [1.16 at 0.099]; stray genes estimated from the shuffles, 1.11 at 0.088 but 0.83 times the tree for weak whole species;
+  one direction per species, and the adaptive support line, 0.003 to 0.006 less error each; the narrow question only where the broad one finds nothing, 1.03; $\lambda$ from 0.02 to 0.5, more error for at most 0.03 more recall; a test of the species' common factor instead of Simes, no gain.
+- *A limit, empirical:* on the toy every design ends on the same curve, about 1.10 times the tree at an error of 0.08 and 1.16 at 0.10. At equal chance no species-level statistic beat Simes by more than 4%.
+
+**What the development data already shaped.** No variant of candidate 3 was run on a list with known truth. But the toy was tuned to the planted lists of the five cohorts, and the diagnosis of candidate 2 used their truth, in A too. Its development scores are therefore not independent evidence; only the confirmation cohorts are.
+
+**Predictions.** Largest FDR 0.09 to 0.10, at r = 0.7 with strong modules (the toy understates the scored methods by 0.003 to 0.014). Recall in B 1.08 to 1.13 times the tree and at least 1.3 times the filter; recall in A 0.40 to 0.50 (0.427 is needed). It qualifies with a chance of about one in four.
+
+## 2026-12-23 E26, stage 3: results of the three candidates  [experiment]
+**Decision: none of the three qualifies, so stage 4 runs without a new method.** Candidate 3 comes close: it is valid and finds 1.13 times the tree and 1.36 times the filter in B, but only 0.86 times the filter in A, where 0.90 is required.
+Five development cohorts, 200 lists per cohort and cell, nominal q = 0.10; every candidate scored once, with the settings logged above. FDR is the mean over the lists, then over the cohorts; for B the highest of the six cells. **Bold:** above 0.10. Tables: `outputs/3_test/E26_level_methods/tables/development/`.
+
+| Method | A gene | A 0.9 | A 0.7 | A 0.5 | A species | B gene | B 0.9 | B 0.7 | B 0.5 | B species | Nothing planted | Recall A | Recall B |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **3: Two trees, shuffle level** | 0.01 | 0.01 | 0.01 | 0.01 | 0.02 | 0.03 | 0.04 | 0.08 | 0.07 | 0.03 | 0.04 | 0.405 | 0.222 |
+| **2: Two-question tree** | 0.02 | 0.01 | 0.01 | 0.01 | 0.03 | 0.04 | 0.05 | 0.09 | 0.08 | 0.03 | 0.05 | 0.366 | 0.202 |
+| **1: Filter + narrow question** | 0.02 | 0.01 | 0.01 | 0.01 | 0.03 | 0.02 | 0.03 | 0.06 | 0.06 | 0.05 | 0.03 | 0.342 | 0.187 |
+| The tree | 0.03 | 0.01 | 0.01 | 0.01 | 0.03 | 0.06 | 0.05 | **0.15** | **0.13** | 0.03 | 0.02 | 0.371 | 0.196 |
+| The filter | 0.03 | 0.03 | 0.03 | 0.03 | 0.07 | 0.03 | 0.04 | 0.098 | 0.09 | 0.07 | 0.01 | 0.474 | 0.164 |
+| BH | 0.07 | 0.08 | 0.100 | **0.11** | **0.65** | 0.08 | **0.19** | **0.67** | **0.66** | **0.81** | 0.03 | 0.484 | 0.193 |
+| BY | 0.00 | 0.00 | 0.01 | 0.01 | 0.08 | 0.01 | 0.02 | **0.18** | **0.18** | **0.45** | 0.00 | 0.058 | 0.137 |
+| BH inside each species | **0.21** | **0.18** | **0.23** | **0.25** | **0.36** | **0.85** | **0.93** | **1.00** | **0.99** | **0.68** | **1.00** | 0.655 | 0.379 |
+| TreeBH, Random clusters | 0.02 | 0.01 | 0.01 | 0.01 | 0.03 | 0.05 | 0.04 | **0.12** | **0.11** | 0.03 | 0.02 | 0.335 | 0.182 |
+| TreeBH, SAL | 0.02 | 0.01 | 0.01 | 0.01 | 0.03 | 0.02 | 0.02 | 0.06 | 0.06 | 0.04 | 0.03 | 0.157 | 0.148 |
+| Focused BH, one per species | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.000 | 0.001 |
+| Focused BH, one per SAL cluster | 0.02 | 0.02 | 0.02 | 0.02 | 0.099 | 0.03 | 0.04 | 0.09 | **0.12** | **0.35** | 0.02 | 0.002 | 0.029 |
+| p-filter, gene + species | 0.02 | 0.01 | 0.01 | 0.01 | 0.03 | 0.03 | 0.03 | **0.15** | **0.13** | 0.02 | 0.02 | 0.329 | 0.184 |
+| p-filter, all levels | 0.01 | 0.01 | 0.01 | 0.01 | 0.02 | 0.01 | 0.01 | 0.02 | 0.02 | 0.02 | 0.01 | 0.209 | 0.137 |
+
+The rule (needed: largest FDR at most 0.10, recall in B at least 1.10 times both, no single cell below 0.90 times either):
+
+| Candidate | Largest FDR | B, to the tree | B, to the filter | Lowest cell, tree | Lowest cell, filter | Qualifies |
+|---|---|---|---|---|---|---|
+| 1 | 0.062 | 0.954 | 1.141 | 0.875 (module, strong) | 0.722 (A) | no |
+| 2 | 0.090 | 1.035 | 1.238 | 0.844 (module, strong) | 0.773 (A) | no |
+| 3 | 0.076 | 1.133 | 1.355 | 1.017 (module, strong) | **0.856 (A)** | no |
+
+Recall per cell:
+
+| Cell | The tree | The filter | 1 | 2 | 3 |
+|---|---|---|---|---|---|
+| A: real | 0.371 | 0.474 | 0.342 | 0.366 | 0.405 |
+| Whole species, moderate | 0.123 | 0.133 | 0.120 | 0.143 | 0.128 |
+| Module, moderate | 0.121 | 0.095 | 0.110 | 0.103 | 0.133 |
+| Scattered, moderate | 0.115 | 0.071 | 0.118 | 0.147 | 0.175 |
+| Whole species, strong | 0.270 | 0.288 | 0.271 | 0.288 | 0.275 |
+| Module, strong | 0.281 | 0.213 | 0.246 | 0.237 | 0.286 |
+| Scattered, strong | 0.264 | 0.182 | 0.255 | 0.296 | 0.333 |
+
+- **Candidate 3 against the tree:** more recall in every cell (1.02 to 1.52 times) and in B in every cohort (1.08 to 1.30 times), with half the error at r = 0.7 (0.076 against 0.145). Most of the gain is in scattered genes, where the narrow question works.
+- **Against the filter:** more recall in modules and scattered genes, slightly less in whole species (0.96), clearly less in A.
+- **The miss in A is one cohort.** Recall of candidate 3 and of the filter: YuJ 0.19 and 0.60; Zeller 0.73 and 0.68; Wirbel 0.91 and 0.90; Yachida 0.19 and 0.19; JoS 0.01 and 0.00. In YuJ half of the replicated genes are in three species with Simes p-values of 0.0025 to 0.0047. At that level the shuffles predict 4 to 6% chance findings;
+  candidate 3 allows 2.5% per question, and the narrow question, which holds the other quarter of q, finds nothing in YuJ. So the miss is the price of splitting q between two questions and two sources of error, not an error of the code.
+- **Candidate 1** is valid but trades the filter's level for a narrow question that gains only in scattered genes. **Candidate 2** loses large blocks, because it counts clusters only (reasons of candidate 3).
+
+**What was not done.** The bar in A is not moved, no fourth candidate is scored, and candidate 3 is not run on the confirmation cohorts: the brief lets only a qualified method go on. They therefore stay unseen for it.
+**What limits these numbers.** Candidate 3 was designed on these five cohorts, with candidate 2's losses known, so its gain here may be optimistic. Its nulls are approximate for planted species: with exact ones recall changes by −0.004 on average (24 lists; largest −0.064), which would bring 1.13 to about 1.11. The FDP changes by at most 0.001. For candidates 1 and 2 at most one gene changes.
+**Predictions.** Candidate 1 as predicted (valid, no gain; 0.95 against 1.00 to 1.06 predicted). Candidate 2 found less than predicted (1.035 against 1.08 to 1.15). Candidate 3: recall as predicted (upper end), error lower than predicted (0.076 against 0.09 to 0.10).
+**Deviations.** (a) Candidates 2 and 3 are not "one change" on a strict reading, as logged before their scoring. (b) The table of the null check was extended by candidate 3; the earlier version is kept beside it (`*_candidates_1_2.csv`).
+
+## 2026-12-23 E26, stage 4: freeze  [decision; written before any confirmation list was built or scored]
+**Frozen: no new method goes on.** None of the three candidates met the rule in development, so by the brief the confirmation runs without one, and the outcome "No new method beats both" is fixed whatever it shows. Its question is now: **do the tree and the filter hold at all five levels in new cohorts?**
+
+**Methods and settings, each at nominal q = 0.10 on exact Mann-Whitney p-values:**
+- *the tree:* TreeBH species → gene, a species p-value by Simes, BH over the species, BH inside each selected one;
+- *the filter:* BH over all genes, then only species in which it finds at least 10% of the genes;
+- *BH* over all genes; *TreeBH, SAL:* species → SAL cluster → gene.
+
+**Data.** Cells B (six) and 0 in the 11 planted cohorts: QinJ_2012, LiJ_2017, NielsenHB_2014_unique, RubelMA_2020, ZhuF_2020, QinN_2014, MetaCardis_2020_a, WallenZD_2022, BoktorJC_2023, NishiwakiH_2024, MetaCardis_2020_a_IHD; the two MetaCardis cohorts are averaged, so 10 values.
+Cell A in FengQ_2015 and DuruIC_2024. 200 lists per cohort and cell (shuffles 1 to 200), units from JieZ_2017, already fitted. Each cohort is scored once.
+
+**Checks before the scoring.** (1) The strong signal is larger than the moderate one in every kind, and no median AUROC deviation exceeds 0.13. (2) Unplanted genes: the share with p ≤ 0.01, divided by 0.01, is 0.80 to 1.20. (3) At least 20 eligible species. A cohort that fails (2) or (3) is left out before any method is scored on it; with fewer than 8 values left the run stops.
+
+**Decision rule, unchanged.** A new method would have needed: valid in all seven cells (mean FDP at most 0.10 at five levels), recall in B at least 1.10 times the tree and the filter with an exact two-sided sign-flip p < 0.05 for both, and at least 0.90 times each of them in every cell of B. With no method frozen it is not applied.
+The baselines are read by E25's rule: a method *holds* if its mean FDP over the 10 values is at most 0.10 + 2 SE in every cell and at every level.
+
+**Which repair the report recommends** (the brief asks for one but does not say how to choose; this order is *ours*, fixed here before the data):
+1. If only one of the two holds, that one.
+2. If both hold or both fail: the one with the higher recall in B, if the exact two-sided sign-flip test over the 10 values gives p < 0.05. If both fail, the report says so first.
+3. Otherwise neither is preferred, and the report says which is better for which kind of signal.
+In every case the report gives design A next to it, and says so if A points the other way.
+
+**Predictions.** BH fails, with a species-level FDR above 0.5. The tree has its largest error at r = 0.7 with strong modules, 0.09 to 0.16; about an even chance that it holds. The filter: 0.07 to 0.12, holds. SAL: 0.04 to 0.08, holds. Recall in B: the tree 1.1 to 1.3 times the filter. In FengQ and Duru every method finds little (at most 0.15).
+
+**Code state** (uncommitted; base commit 04afaa0), first 12 digits of SHA-256: `level_methods.py` 642c5b7302f6, `level_errors.py` 5c0fb947f03f, `level_definitions.py` ff5157b81572, `methods/correction.py` 71e33d62ebf6, `methods/statistical_tests.py` af8695ab2f5c, `evaluation/levels.py` cdd4f686394a.
+
+## 2026-12-23 E26, stage 4: the confirmation cohorts  [experiment]
+**Verdict of the frozen rule: no new method beats both (none was frozen). And neither repair holds in new cohorts:** with strong modules the FDR at r = 0.7 is 0.206 for the tree (limit 0.150) and 0.149 for the filter (limit 0.143).
+Scored once, with the frozen code (checksums as above). Tables: `outputs/3_test/E26_level_methods/tables/confirmation/`; figures: `error_by_level_confirmation.png`, `recall_by_cell_confirmation.png`.
+
+**Checks before the scoring; all pass, so no cohort is left out.** (1) Median AUROC deviation: moderate 0.024 to 0.067, strong 0.034 to 0.109; strong above moderate in every kind and cohort. (2) Unplanted p ≤ 0.01, divided by 0.01: 0.91 to 1.09. (3) Eligible species: 46 to 140.
+
+FDR over the 10 values, for B the highest of the six cells. **Bold:** above 0.10; *star:* above 0.10 + 2 SE, so it does not hold.
+
+| Method | B gene | B 0.9 | B 0.7 | B 0.5 | B species | Nothing planted | Holds | Recall B |
+|---|---|---|---|---|---|---|---|---|
+| The tree | 0.08 | 0.08 | **0.21*** | **0.19*** | 0.04 | 0.04 | no | 0.243 |
+| The filter | 0.04 | 0.06 | **0.15*** | **0.14*** | 0.095 | 0.02 | no | 0.202 |
+| BH | 0.09 | **0.26*** | **0.72*** | **0.70*** | **0.78*** | 0.05 | no | 0.241 |
+| TreeBH, SAL | 0.03 | 0.03 | **0.12** | **0.11** | 0.055 | 0.06 | yes | 0.202 |
+
+- **Where the repairs fail:** only with strong modules, at r = 0.7 and 0.5. In the other cells their largest FDR is 0.130 (the tree, moderate modules; holds) and 0.095 (the filter). The filter's failure is marginal (0.149 against 0.143; 0.1406 against 0.1405).
+- **Why there:** a planted module is one unit at r = 0.7, and the tree reports about 6 true units per list, so one false unit already makes 14%. Split of the error (every fifth list): the tree 0.11 from chance species and 0.10 from null genes inside associated ones; the filter 0.09 and 0.06; SAL 0.09 and 0.02.
+- **It is worse than in development** for all three: the tree 0.206 against 0.145, the filter 0.149 against 0.098, SAL 0.118 against 0.061. For the tree the three largest cohorts are the highest (WallenZD_2022 and both MetaCardis, 0.275 to 0.312), closely followed by ZhuF_2020 (0.274, 171 samples); the lowest, BoktorJC_2023 and NishiwakiH_2024 (0.08), find least.
+
+**The tree against the filter** (recall):
+
+| Cell | The tree | The filter | Ratio | Tree higher in |
+|---|---|---|---|---|
+| Whole species, moderate | 0.145 | 0.159 | 0.91 | 1 of 10 |
+| Module, moderate | 0.152 | 0.116 | 1.32 | 10 |
+| Scattered, moderate | 0.175 | 0.110 | 1.60 | 10 |
+| Whole species, strong | 0.313 | 0.335 | 0.93 | 0 |
+| Module, strong | 0.321 | 0.248 | 1.30 | 10 |
+| Scattered, strong | 0.354 | 0.242 | 1.46 | 10 |
+| **B** | **0.243** | **0.202** | **1.21** | **10 (p = 0.002)** |
+
+**Recommended repair, by the order fixed in the freeze:** both fail, so that is said first; then the tree, for its higher recall in B. *Design A points the other way:* in development the filter finds more (0.474 against 0.371). The tree's error with strong modules is also the larger one.
+
+**Real signal in the two held-out cohorts says nothing here.** Every FDR is at most 0.042, but recall is at most 0.004 for all four methods. This is not a bug: with real labels in every species, E24's recalls come back (FengQ: BH 0.097, the tree 0.089; Duru: 0.139 and 0.000). Design A shuffles the species without a replicated gene, most of the signal goes with them, and BH's cut-off tightens.
+
+**Sensitivities, not deciding** (largest FDR over cells and levels; the tree, the filter, SAL): units from QinJ_2012 0.101, 0.095, 0.060; average linkage 0.174, 0.131, 0.100; only genes the reference holds 0.162, 0.122, 0.086; strict false units 0.206, 0.149, 0.118; MetaCardis cohorts separately 0.214, 0.160, 0.126. Recall in B, moderate and strong: the tree 0.157 and 0.329, the filter 0.128 and 0.275.
+So the failure depends on the units: the planted modules are JieZ_2017's units, and counted in QinJ_2012's units both repairs are at about 0.10. The definition is fixed and is not reopened; the point is reported as a finding.
+
+**What changes.** The brief started from "the error problem is solved by existing methods; a new method is justified only by power". That no longer stands: with strong modules a new method is also justified by its error.
+**Predictions.** Right: BH fails, SAL holds, the tree finds 1.1 to 1.3 times the filter, little is found in FengQ and Duru. Wrong: the errors were higher than predicted for the tree (0.206; 0.09 to 0.16), the filter (0.149 and failing; 0.07 to 0.12 and holding) and SAL (0.118; 0.04 to 0.08).
+**Deviations.** (a) The design checks were first looked at for the finished cohorts while others were still being built; no method was involved. (b) The table `repairs` (test fixed in the freeze) was added to `level_summary.py` after the freeze and before the scoring. (c) MetaCardis_2020_a_IHD was built by two processes at once; each list depends only on its seed. (d) The split of the error and the check of FengQ and Duru were made after the scoring.
+
+## 2026-12-23 E26, stage 5: report  [decision]
+Report: `docs/report_signal_level_error.md`. Definitions of the three new methods: `docs/stages/3_test.md`; run commands: `README.md`. E25's report has a dated note that its conclusion on the repairs no longer stands in full. The full unit test suite passes (170 tests).
+- **Answer to goal 2:** no new method beats both. Neither repair holds in new cohorts with strong modules. The tree is preferred over the filter by the order fixed in the freeze.
+- **Recommended next step, for the user to decide:** a new experiment that tests candidate 3 unchanged on the 11 planted confirmation cohorts, with its rule fixed first. They are unseen for it. Its error may well exceed 0.10 there: 0.076 times the growth seen in the other methods (1.4 to 1.9) is 0.11 to 0.15.
+- **Until then** candidate 3 must not be scored on these cohorts, not even for a look.
+
+## 2026-12-23 E27: one combined comparison of BH, BH + 10% filter, TreeBH and TreeBH + SAL  [exploratory; spec approved 2026-12-23]
+- **Question (user):** how do the four methods compare in error, power and redundancy, on the same data and at the same discovery levels? Results so far are spread over E22 to E26 with different methods, cohorts and levels.
+- **Status:** descriptive. All cohorts were seen before, so there is no win/lose rule. Tables and figures show the actual value of each method, never a ratio to a baseline.
+- **Methods:** as in E26, exact Mann-Whitney, nominal $q = 0.10$; also $q$ = 0.01, 0.025, 0.05, 0.20, 0.30, 0.50 to compare them at equal error.
+- **Three scenarios, never averaged:**
+  - *A, planted signal* (15 cohorts): the six planted cells of E26 and nothing planted, 999 shuffles each. Error and power are counted.
+  - *B, real against shuffled labels* (17 cohorts). *Joint test (main):* every gene is tested with the real labels and, as a null copy, with shuffled ones; the method runs once on both. $RP$ and $SP$ are the reported units among real genes and copies. *Separate runs:* as published for RSP (Shtossel et al. 2024).
+    Measures: $SP / RP$, $\mathrm{RSP}(\beta) = (\beta RP - SP) / (\beta RP + SP)$, and $RP - SP$, the estimated number of true discoveries. Averages over the 999 shuffles are taken before dividing.
+  - *C, leave one cohort out* (7 cohorts, E24's true list): power is the share of the replicated genes found. Every other reported gene counts as *unconfirmed*, also inside a species with replicated genes (user).
+- **Levels.** A method returns genes; a unit is reported if it holds a reported gene, true if it holds a true one, false if reported and not true. Gene; **block** (10 neighbouring positions on the genome); **domain** (Pfam, inside a species); species. A gene without a position or domain is its own unit.
+  - *Why these (user):* they must come from outside. Correlation clusters judge SAL by its own idea, and a map trusted enough to score with should be the discovery itself. Blocks and domains use no abundances and no labels, and no method sees them.
+  - *Positions* come from the locus tags in HUMAnN's pangenome files (ChocoPhlAn v201901_v31). This corrects E25, stage 2 ("gene coordinates are not in our data"): the order of the genes on the genome is available; strand and distances are not.
+  - *Side check, full table only:* correlation clusters of JieZ_2017 at r = 0.7 (average linkage; complete, as in E26) and SAL's own clusters.
+- **Redundancy:** mean absolute Spearman correlation and nearest neighbour over the Top-K (20 genes, 20 blocks, 5 species; curves for K = 10 to 1,000); genes per unit.
+- **Change to the cohorts (user):** MetaCardis_2020_a_IHD is dropped, so that every cohort is one independent value.
+- **Looks before this entry** (planning, labels unused unless said):
+  - Two maps of correlation clusters from separate halves of the cohorts agree with an adjusted Rand index of 0.43 to 0.71 (average linkage) and 0.17 to 0.27 (complete linkage; 15 to 24 random species, two tested cohorts). Complete linkage, used in E25 and E26, therefore gives borders that mostly do not come back.
+  - Similarity of two genes against their distance on the genome: the share with $r \ge 0.7$ falls from 0.61 to 0.78 for neighbours to 0.44 to 0.60 at 20 positions and is flat after that (3 cohorts). Hence windows of 10; windows of 20 are the sensitivity.
+  - Coverage: a position for 85 to 88% of the genes, a Pfam domain for 67 to 69%.
+  - *Scores were seen:* the four methods in blocks on 5 planted lists per cell in JoS_2022, WirbelJ_2018 and ZellerG_2014 (mean power 0.21 BH, 0.17 filter, 0.20 TreeBH, 0.17 SAL; largest FDR 0.09 for BH, at most 0.02 for the others), and the joint test at gene, cluster and species level in 3 cohorts.
+- **Checks:** scores on the first 200 shuffles equal E26's rows; scenario C equals E24's at gene level; the estimates of B are compared with the count on planted data, and an estimate that misses the number of true discoveries by more than 25% there is marked "not reliable" for real labels.
+- **Prediction:** blocks and domains order the methods as genes do. BH keeps its error near 10% for genes, blocks and domains and fails for species. SAL has the lowest error but finds fewer true blocks than TreeBH, except for scattered signals.
+- **Saved for later changes:** all p-values, planted data sets, every gene list at every $q$, and one row of scores per data set (`experiments/full_comparison_data.py`, `experiments/full_comparison.py`).
+- **Deviation from the plan, before the run:** the new planted data sets are built in a new module, not in `level_methods.py`, whose checksum is part of E26's freeze. The new builder gives E26's saved data set exactly (one shuffle, all six cells, JoS_2022).
+- **Pilot (JoS_2022, 37 data sets per cell; no conclusions drawn):** R, V and gene recall equal E26 (9,176 values, largest difference $10^{-16}$), scenario C equals E24 ($10^{-16}$), BH's Top-20 redundancy equals E22 ($3 \times 10^{-8}$, single precision), and lists made again equal the saved ones.
+  Changed after the pilot: the unit counts are computed faster (all pilot counts identical); figures show the chance level for power, not for FDR. The definitions did not change.
+  Small pilots of ZellerG_2014 (planted) and FengQ_2015 (real labels only) passed the same checks; E22 does not cover these two. They showed that a cohort in which a method reports nothing left the averages at some $q$ only. Each power-against-error curve now uses the same cohorts at every $q$, from $q = 0.05$ on in B and C.
+
+## 2026-12-24 E27: results  [exploratory]
+All 17 cohorts are complete (999 shuffles). Tables: `outputs/3_test/E27_full_comparison/tables/`; report: `docs/report_full_comparison.md`. Values at $q = 0.10$. A: mean of 15 cohorts and six cells. B: median of 17 cohorts, joint test. C: mean of 7 cohorts (unconfirmed share: 6, because TreeBH and SAL report nothing in DuruIC_2024).
+
+| Level | Method | A: FDR | A: highest cell | A: power | B: $SP / RP$ | B: $RP - SP$ | C: unconfirmed | C: power |
+|---|---|---|---|---|---|---|---|---|
+| Gene | BH | 0.07 | 0.08 | 0.23 | 0.05 | 26,468 | 0.95 | 0.44 |
+| Gene | BH + 10% filter | 0.03 | 0.03 | 0.19 | 0.03 | 22,591 | 0.94 | 0.44 |
+| Gene | TreeBH | 0.04 | 0.07 | 0.23 | 0.02 | 13,525 | 0.91 | 0.40 |
+| Gene | TreeBH + SAL | 0.02 | 0.02 | 0.19 | 0.00 | 4,659 | 0.71 | 0.19 |
+| Block | BH | 0.09 | **0.13*** | 0.27 | 0.07 | 15,334 | 0.94 | 0.45 |
+| Block | BH + 10% filter | 0.03 | 0.04 | 0.22 | 0.03 | 12,540 | 0.92 | 0.44 |
+| Block | TreeBH | 0.03 | 0.05 | 0.26 | 0.02 | 5,303 | 0.89 | 0.40 |
+| Block | TreeBH + SAL | 0.01 | 0.02 | 0.22 | 0.01 | 1,243 | 0.72 | 0.15 |
+| Species | BH | 0.56 | **0.79*** | 0.47 | 0.63 | 42 | 0.88 | 0.50 |
+| Species | BH + 10% filter | 0.04 | 0.09 | 0.15 | 0.06 | 19 | 0.67 | 0.33 |
+| Species | TreeBH | 0.03 | 0.03 | 0.31 | 0.02 | 15 | 0.69 | 0.24 |
+| Species | TreeBH + SAL | 0.05 | 0.05 | 0.29 | 0.03 | 11 | 0.83 | 0.15 |
+
+*Star:* above 0.10 + 2 SE. Domains follow the genes (summary table).
+
+- **Equal error (A).** Power at a counted FDR of 0.05: genes 0.214 BH, 0.208 filter, 0.238 TreeBH, 0.216 SAL; blocks 0.248, 0.231, 0.276, 0.252. The gap between SAL and TreeBH shrinks (genes 0.044 to 0.022) but does not close: TreeBH is higher in 15 of 15 cohorts at both levels. By signal type, SAL is higher only for scattered genes (genes 0.257 against 0.231; modules 0.180 against 0.238). These values are interpolated between the seven $q$ and were computed after the results were seen.
+- **Redundancy.** No method gives a less redundant list: mean $\lvert \rho \rvert$ of the Top-20 genes 0.62 to 0.63, nearest neighbour 0.85 to 0.86 (14 cohorts; shuffled labels 0.26 and 0.60); 2.1 to 2.3 genes per block. The Top-K barely differ because all methods rank by the same p-values.
+- **B against A.** On planted data the joint test gives the number of true discoveries within 25% for every method and level; BH at species level is the furthest off (7.2 against 8.6). Separate runs, the published form, give 33.9 against 9.5 there: *not reliable*. For real labels the unit counts of B order the methods by list length, with BH first, unlike A.
+- **C.** SAL has the lowest unconfirmed share for genes, blocks and domains, but not for species, and about half of TreeBH's power. The share varies much between cohorts (SAL, genes: 0.30 to 0.98). At species level only BH is above random lists of the same length in power.
+- **Almost no signal:** in BoktorJC_2023 and LiJ_2017, $SP \ge RP$ for nearly every method, so the *mean* of $SP / RP$ over cohorts is meaningless; medians are used. The sign-flip rows for `B, error` in `sign_flips.csv` compare such means and should not be read. SAL also finds nothing in the joint test in YuJ_2015 and ZellerG_2014, where the other methods estimate 3,397 to 33,737 true genes.
+- **Side check, correlation clusters** (average linkage, strong modules): FDR 0.68 BH, 0.11 filter, 0.15 TreeBH, 0.08 SAL. The failure of TreeBH in E26 therefore appears only in correlation clusters, not in blocks (0.04) or domains.
+
+**Prediction.** Right: blocks and domains order the methods nearly as genes do; BH fails for species; SAL has the lowest error (genes, blocks, domains) and finds fewer true blocks except for scattered signals. Wrong in part: BH also exceeds 0.10 for blocks with a whole-species signal (0.106 moderate, 0.127 strong), and at species level SAL's error is above TreeBH's (0.045 against 0.032).
+**Checks.** All 17 cohorts: E26 (49,600 values per planted cohort) and E24 agree to $10^{-16}$, E22 to $3 \times 10^{-8}$; nothing planted gives $V = R$ and $RP = SP$ on average (largest $\lvert t \rvert$ 1.7); lists made again equal the saved ones. Full unit suite: 186 tests pass.
+**Deviations.** The check script looked for E26's confirmation scores under the wrong file name and stopped the job before the summary; the file name was fixed and the remaining checks and the summary were run afterwards. No score was affected. Two figures got new axes or titles.
+
+## 2026-12-27 E27: joint test removed  [decision; user]
+Scenario B now uses separate runs only, as published for RSP (Shtossel et al. 2024): the method runs on the real labels ($RP$), then on each shuffle alone ($SP$). The joint test is removed from code, tests, tables, figures and report. The E27 entries above stay as written; their B columns (joint test) are superseded by the values below.
+- **Reason (user):** real and shuffled p-values in one list are dependent by structure, because they come from the same abundances. *Our position:* the joint test was an estimate checked on planted data, without a proof.
+- **Values at $q = 0.10$** (median over cohorts, $RP - SP$; BH, filter, TreeBH, SAL): genes 71,128, 59,218, 30,574, 12,601; blocks 33,669, 28,722, 14,981, 4,131; species 148 (*not reliable*), 41, 26, 33.
+- **Consequence:** $SP / RP$ is no longer called an estimated error. On planted data it is far below the counted error (total false / total reported): BH genes 0.013 against 0.108, BH species 0.016 against 0.723, TreeBH genes 0.006 against 0.037. RSP(0.10) is at least 0.92 for every method and level, so it does not separate the methods. $RP - SP$ stays within 25% of the count for all methods at the four main levels, except BH species (34 against 10).
+- **So** the error is judged by scenario A alone, with C as support. That BH fails for species rests on A.
+- **Unchanged:** A, C and redundancy, and the values of the separate runs (compared with the tables from before). The exploratory sign-flip tests of $SP / RP$ are dropped.
+- **Kept on disk, no longer read:** the saved lists and counts of the joint test (`*_with_copies*`).
+
+## 2026-12-27 E27: no "not reliable" marks  [decision; user]
+Figures and tables show the values only; the reader interprets them. The 25% rule and its marks ("not reliable" in figure 3, "?" in the summary table) are removed, and the third row of figure 3 is now labelled $RP - SP$, not "estimated true discoveries". No value changed. The comparison with planted data stays in `estimate_check.csv` and in the report.
+
+## 2026-12-27 E27: random level removed from figure 2  [decision; user]
+The line for random gene lists is no longer drawn in the power row of figure 2 (planted signal). At species level it is high by construction, because one true gene is enough to find a species and random genes spread over nearly all species, so it is not a useful reference for lists that concentrate on few species. The FDR next to it shows what a long, unselective list costs. No value changed; the random level stays in the full table and in figure 4.
+
+## 2026-12-27 E27: random level removed from figure 4  [decision; user]
+For the same reason as in figure 2, the line for random gene lists is no longer drawn in figure 4 (leave one cohort out), and the sentence based on it is removed from the report. This supersedes "and in figure 4" in the entry above. No value changed; the random level stays in the full table.
+
+## 2026-12-27 E27: scenario C only for colorectal cancer  [decision; user]
+Scenario C now uses the five colorectal cancer cohorts. JoS_2022 and DuruIC_2024 (Parkinson) are removed from figures 4, 5 and 7, the tables and the report.
+- **Reason (user):** the Parkinson part was unsuccessful for reasons outside the methods, and the scenario should cover one phenotype.
+- **Decided after seeing the results,** so the removed values stay on record (gene power; BH, filter, TreeBH, SAL): JoS_2022 0.008, 0.005, 0.005, 0.004; DuruIC_2024 0.139, 0.114, 0, 0. JoS_2022 is low for every method. In DuruIC_2024 the methods differ: TreeBH and SAL report nothing, BH finds 655 replicated genes.
+- **New means** (power / unconfirmed; BH, filter, TreeBH, SAL): genes 0.59 / 0.94, 0.59 / 0.92, 0.56 / 0.90, 0.26 / 0.66; species 0.59 / 0.87, 0.41 / 0.65, 0.33 / 0.65, 0.20 / 0.80. The order of the methods for genes is as before.
+- **Consequence:** with 5 cohorts the smallest possible two-sided sign-flip p-value is 0.0625.
+- **Unchanged:** A and B, which keep the Parkinson cohorts. The saved scores of the two cohorts stay on disk.
+
+## 2026-12-27 E27: scenario C removed from figure 5  [decision; user]
+Figure 5 (power against error over $q$) no longer shows scenario C. The unconfirmed share does not have to grow with $q$, and with 5 cohorts one of them can bend the whole line (SAL's hook comes from lists of 1 and 10 genes in ZellerG_2014 and YuJ_2015 at $q = 0.05$). Scenario C at $q = 0.10$ stays in figures 4 and 7, and its values for every $q$ in `full.csv.gz`.
+
+## 2026-12-27 E27: figure 7 removed  [decision; user]
+Figure 7 (TreeBH and TreeBH + SAL side by side, per cohort; versions for blocks and genes) and its code are removed. It showed values that are also in figures 2, 3, 4 and 6 and in the tables, so no result is lost. Scenario C is now drawn in figure 4 only.
+
+## 2026-12-27 E27: correction on DuruIC_2024
+Two entries above ("E27: results" and "scenario C only for colorectal cancer") say that TreeBH reports nothing in DuruIC_2024. That is wrong. With the real labels at $q = 0.10$ TreeBH reports 1,491 genes of one species. None of them is tested by at least two of the other Parkinson cohorts, so scenario C could not confirm any of them and counted the list as empty. TreeBH + SAL does report nothing. No value changes: the power of both is 0 and the unconfirmed share undefined. The report is corrected.
+
+## 2026-12-27 E27: new names for two levels  [decision; user]
+"Block" is now called *genomic window* and "domain" *protein domain* in the figures, the report and the stage doc. Code, tables and the entries above keep `block` and `domain`. The definitions and values are unchanged.
+
+## 2026-12-27 E27: figures show only genes and species  [decision; user]
+Genomic windows (`block`) and protein domains (`domain`) are removed from all figures, because they follow the gene level. One difference stays in the tables and the report: with whole-species signals the FDR of BH is above 0.10 for windows (0.106 moderate, 0.127 strong) but not for genes (0.075, 0.084). The definitions, tables and values are unchanged.
+
+## 2026-12-27 E27: scenario A uses the same 15 cohorts everywhere  [decision; user]
+FengQ_2015 and DuruIC_2024 never got planted data (in E26 they were kept for real labels), but they were still counted under "nothing planted" (17 cohorts). They are now left out there too, so every part of scenario A has the same 15 cohorts.
+- **Effect:** only the values for "nothing planted" change. Median error at $q = 0.10$, 17 → 15 cohorts: BH 0.031 → 0.033, filter 0.014 → 0.014, TreeBH 0.023 → 0.028, SAL 0.030 → 0.045.
+- **Unchanged:** scenario B keeps 17 cohorts, scenario C its 5, which include FengQ_2015.
+
+## 2026-12-27 E27: power and FDR of the K best (figures 2 and 4)  [exploratory; user's request]
+**Why.** Lists differ in length, so power and FDR of whole lists mix the quality of a ranking with the number of discoveries. Figures 2 and 4 get a second version for the K best units of every list, in the same form. My first objection (data sets with short lists would have to be dropped) does not hold: a list with fewer than K units counts as a whole.
+**Definition.** `docs/stages/3_test.md`, "The K best of every list". K = 1,000 genes and 10 species: the largest round numbers that every method reaches in all five colorectal cancer cohorts, fixed before the values of all cohorts were seen (but after looks at a few cohorts). All K from 1 to 100,000 are saved.
+**Checks.** At the largest K, error and power equal the saved values of the whole lists in all 95 cohort-cell pairs (difference below 1e-15), except QinN_2014 with strong whole-species signal, where one list of BH and one of the filter exceed 100,000 genes (difference 1e-5). 186 unit tests pass.
+**Planted signal, medians over 15 cohorts (moderate / strong).**
+
+| | BH | BH + 10% filter | TreeBH | TreeBH + SAL |
+|---|---|---|---|---|
+| Gene FDR@1,000, module | 0.035 / 0.022 | 0.012 / 0.009 | 0.023 / 0.015 | 0.015 / 0.006 |
+| Gene FDR@1,000, scattered | 0.038 / 0.019 | 0.015 / 0.010 | 0.032 / 0.017 | 0.015 / 0.007 |
+| Gene power@1,000, module | 0.081 / 0.142 | 0.068 / 0.120 | 0.087 / 0.146 | 0.053 / 0.126 |
+| Gene power@1,000, scattered | 0.094 / 0.147 | 0.069 / 0.116 | 0.103 / 0.149 | 0.101 / 0.147 |
+| Species FDR@10, whole species | 0.403 / 0.224 | 0.058 / 0.052 | 0.030 / 0.024 | 0.035 / 0.033 |
+| Species FDR@10, module | 0.332 / 0.306 | 0.021 / 0.027 | 0.030 / 0.027 | 0.037 / 0.035 |
+| Species FDR@10, scattered | 0.211 / 0.083 | 0.020 / 0.031 | 0.024 / 0.017 | 0.030 / 0.020 |
+
+With whole-species signal, gene power@1,000 is about 0.02 for every method, which is its ceiling K / T.
+**Leave one cohort out (all lists have exactly K units), medians over 5 cohorts, unconfirmed share:** genes 0.864, 0.868, 0.868, 0.477; species 0.60, 0.50, 0.80, 0.90 (BH, filter, TreeBH, TreeBH + SAL). The gene advantage of SAL comes from YuJ_2015 (0.477 against 0.868 for TreeBH) and ZellerG_2014 (0.342 against 0.697); the other three cohorts differ by at most 0.02.
+**Reading.** (1) BH's species error is not only a matter of long lists: among its ten best species the FDR is still above 0.10 in five of six planted scenarios. (2) Lists of planted data are often shorter than K (module, moderate: 523 genes for TreeBH, 328 for SAL), so there the lengths are not equal and the lower power of SAL still reflects its shorter lists. (3) SAL's replicated genes are concentrated in few species: best for genes, worst for species.
+**Not made.** Figure 3: with real labels every method reports exactly K. Figure 5 compares at equal error. Figure 6 already uses the K best.
+
+## 2026-12-28 E27: new figure 4, one panel per cohort  [decision; user]
+Figure 4 now shows, for each of the five colorectal cancer cohorts, the power and the unconfirmed share among the k best genes, up to the shortest list (always TreeBH + SAL). It replaces both earlier versions (whole lists; K = 1,000 genes and 10 species). Reason: averages over five very different cohorts hide the signal, and lists of different length are not comparable. Species are no longer drawn; all values for species and whole lists stay in `tables/cohorts_C.csv` and `tables/cohorts_at_k.csv.gz`.
+**New step 8** (`--step curves`): exact counts at about 200 values of k. They equal the saved counts of step 7 wherever both have the same k.
+**Replicated genes at the shortest list (power / unconfirmed share).**
+
+| Cohort | k | BH | BH + 10% filter | TreeBH | TreeBH + SAL |
+|---|---|---|---|---|---|
+| WirbelJ_2018 | 47,538 | 0.77 / 0.95 | 0.81 / 0.95 | 0.86 / 0.95 | 0.55 / 0.97 |
+| YachidaS_2019 | 1,976 | 0.16 / 0.42 | 0.16 / 0.41 | 0.16 / 0.40 | 0.19 / 0.30 |
+| YuJ_2015 | 2,586 | 0.10 / 0.82 | 0.10 / 0.82 | 0.10 / 0.82 | 0.16 / 0.70 |
+| ZellerG_2014 | 1,262 | 0.15 / 0.74 | 0.16 / 0.71 | 0.16 / 0.71 | 0.32 / 0.43 |
+| FengQ_2015 | 11,653 | 0.004 / 1.00 | 0.004 / 1.00 | 0.004 / 1.00 | 0.09 / 0.90 |
+
+**Read with care.** The end point is set by TreeBH + SAL itself, and the figure does not show that the other methods find more genes later (whole lists: TreeBH 0.09 to 0.95, TreeBH + SAL 0.09 to 0.55). For species at equal length, TreeBH + SAL is lowest or tied for lowest in all five cohorts.
+
+## 2026-12-28 E27: new figure 2, power against true discovery rate  [decision; user]
+Figure 2 is now one row of three panels (planted scenario: whole species, module, scattered genes), genes only, at q = 0.10: x = 1 − FDR, y = power, one dot per cohort (15; mean of moderate and strong), median, and the ellipse that holds the central half of a fitted normal. It replaces the four earlier versions (moderate and strong, whole lists and K best). No longer drawn, but kept in `tables/cohorts_A.csv.gz` and `tables/cohorts_at_k.csv.gz`: species, "nothing planted", false genes inside the true species, the K best.
+**Medians, 1 − FDR / power.**
+
+| Planted scenario | BH | BH + 10% filter | TreeBH | TreeBH + SAL |
+|---|---|---|---|---|
+| Whole species | 0.918 / 0.24 | 0.968 / 0.24 | 0.987 / 0.22 | 0.995 / 0.16 |
+| Module | 0.931 / 0.21 | 0.976 / 0.18 | 0.963 / 0.23 | 0.984 / 0.15 |
+| Scattered genes | 0.926 / 0.21 | 0.975 / 0.16 | 0.942 / 0.23 | 0.974 / 0.23 |
+
+**Note.** The ellipse was dropped for E12-type figures because a fitted normal at 95% reaches past the data; here it holds only 50% and the dots are drawn. Overlap of ellipses is not a test: the cohorts are paired.
+
+## 2026-12-29 From a tree to overlapping groups: MetaCyc pathways as parents  [exploratory]
+**Why (user).** TreeBH + SAL needs a tree, species → cluster → gene. Groups such as pathways overlap, so the hierarchy is a DAG. Ideas to look at: DAGGER, and Focused BH as a filter at one level. No labels were used below, unless said.
+**Coverage of our tested genes** (HUMAnN 3.9 files, pathway file without subreactions). A reaction for 13 to 15% and a pathway for 7 to 10% of the genes (17 cohorts: 27,858 to 82,738 genes in 821 to 897 pathways); KO 7 to 8%; GO biological process 27 to 28% (3 cohorts each). In JoS_2022 a gene with a pathway is in 4 of them (median; 79% in more than one), and a pathway has 196 genes from 69 species (medians). (Species, pathway) units have 3 genes in the median, too few to test.
+**Overlap and truth.** If 5, 10 or 20 whole pathways of JoS_2022 carry a signal, 156, 265 or 411 of its 870 pathways hold a true gene. E27's planted data cannot be reused: its signal sits in species, and 510 to 723 pathways would hold a true gene.
+**Toy:** pathways and overlap of JoS_2022, synthetic independent normal p-values (shift 3), 20 pathways with a signal in all, 10% or 5 of their genes, no clusters, 60 runs, q = 0.10 (largest SE of the FDP 0.021).
+
+| Method | Gene power | Gene FDP | Pathways reported (whole pathway) |
+|---|---|---|---|
+| BH | 0.68 / 0.36 / 0.11 | 0.08 / 0.10 / 0.10 | |
+| DAGGER | 0.66 / 0.22 / 0.03 | 0.01 / 0.02 / 0.05 | 337 |
+| TreeBH, genes copied under each pathway | 0.83 / 0.50 / 0.22 | 0.04 / 0.09 / **0.20** | 412 |
+| Focused BH on pathways, then BH inside | 0.66 / 0.32 / 0.12 | 0.01 / 0.03 / 0.08 | 148 |
+
+**Reading.** DAGGER tests a gene only if *all* its pathways are selected, so one unrelated pathway blocks it. Copying the genes removes this, but a false gene gets one chance per pathway and the pooled gene list has no guarantee. Focused BH with fixed groups of overlapping pathways reports one pathway per group; that lowers the number of chances. The toy has independent p-values: it can reject an idea, not validate it.
+**SAL inside every pathway** (JoS_2022, across species): 15 CPU seconds, 137,378 clusters, 2.4 genes per cluster (SAL inside species: 4.0); 15% of the clusters with at least two genes span several species.
+**Leave one cohort out:** 345 to 1,724 of E24's replicated genes have a pathway (labels used; list sizes only).
+
+## 2026-12-29 E28: pathways as overlapping parents: Focused BH + TreeBH + SAL against six baselines  [exploratory; spec approved 2026-12-29]
+- **Question (user):** can the method be generalized to overlapping groups with few changes, and how does it compare with the baselines in error, power and redundancy?
+- **Status:** descriptive, no win/lose rule, as E27. All cohorts were seen before.
+- **What changes against E27:** the hierarchy. Pathways → clusters → genes replaces species → clusters → genes. **Fixed:** cohorts, exact Mann-Whitney p-values, the 999 shuffles, nominal $q = 0.10$ (and 0.01 to 0.50), strengths of the planted signal.
+- **Family (user):** only genes with a MetaCyc pathway, for every method, BH included.
+- **Method** (definitions: `docs/stages/3_test.md`, E28). Every gene is copied under each of its pathways, which makes the DAG a tree of copies; a gene is reported if one of its copies is kept.
+  1. SAL (r = 0.7) inside each pathway, across species (user); Simes p-value per cluster, then per pathway from its clusters.
+  2. Focused BH over the pathways (user), one per group of overlapping pathways. Groups: average linkage on 1 − Jaccard index of the tested genes, cut at 0.5; fixed before any label is read.
+  3. BH over the clusters of a kept pathway and over the genes of a kept cluster, at the levels of TreeBH.
+- **Seven methods:** BH; BH + 10% filter (pathways in which BH reports at least 10% of the genes); TreeBH and TreeBH + SAL on the copies; Focused BH and Focused BH + SAL; DAGGER (pathway → gene, baseline only: user).
+- **Guarantees.** *Known:* the FDR of the kept pathways (Katsevich et al. 2023, Theorem 1: monotone filter, Simes p-values of PRDS genes). *Not covered as stated:* Simes over cluster p-values, and the pooled gene list. Scenario A judges both.
+- **Scenarios:** A, planted signal (15 cohorts): 10 pathways of 10 different groups, 50 to 2,000 genes each, with a SAL cluster of at least 10; whole pathway, one cluster, or as many scattered genes; moderate and strong; and nothing planted. B, real against shuffled labels, separate runs (17 cohorts). C, leave one cohort out (5 colorectal cancer cohorts), with E24's rule applied to the pathway genes only.
+- **Levels:** gene; pathway; pathway group. A pathway is true if it holds a true gene (user), which is the hypothesis its Simes p-value tests.
+- **Choices (ours, shown to the user with the plan):**
+  - A method that selects pathways is scored on the pathways it keeps, BH on all pathways with a reported gene. The second rule for every method is in the tables.
+  - A whole pathway is planted species by species, all in one direction, because the implantation exchanges samples in which the genes occur together. Scattered genes alternate in direction.
+  - Optional reactions of a pathway count; no smallest pathway size.
+- **Redundancy:** reported pathways per reported group.
+- **Prediction.** (1) Genes: BH and TreeBH come close to 0.10 or above it for one cluster and scattered genes; both Focused BH methods and DAGGER stay below. (2) Power: TreeBH highest, DAGGER lowest, Focused BH near BH. (3) Pathways: BH far above 0.10; the selecting methods below. (4) SAL costs power when one cluster carries the signal and gains for scattered genes, as in E27.
+- **Checks before any score:** E27's saved TreeBH and TreeBH + SAL lists come back exactly when species are the parents; limiting cases and brute force in the unit tests; with nothing planted, every reported unit is false.
+- **Scale:** pilot JoS_2022, 37 data sets per cell; then 999 per cell if that takes at most a night on 48 cores.
+
+## 2026-12-30 E27, figure 2: FDR instead of 1 − FDR  [decision; user]
+Figure 2 of E27 now has the counted FDR on the x axis, linear like the power; up and to the left is better. Same data, same medians (1 minus the values in the entry of 2026-12-28). The two planted-signal figures of E28 have the same form.
+
+## 2026-12-30 E28: results  [exploratory; descriptive]
+**Question.** Can TreeBH + SAL be generalized to groups that overlap, and what do Focused BH, SAL and DAGGER each add?
+**Ran.** The approved spec: 17 cohorts, 999 data sets per cell, 48 cores, 8 h 19 min. `outputs/3_test/E28_pathway_comparison/`; report: `docs/report_pathway_comparison.md`. $q = 0.10$. A: means over 15 cohorts and six planted signals; B: medians over 17 cohorts; C: means over 5 cohorts.
+
+| Method | A: gene FDR (highest) | A: gene power | A: pathway FDR (highest) | A: group power | B: pathways / groups reported | C: gene power | C: unconfirmed |
+|---|---|---|---|---|---|---|---|
+| BH | 0.07 (0.08) | 0.29 | 0.17 (0.43) | 0.64 | 752 / 333 | 0.59 | 0.89 |
+| BH + 10% filter | 0.02 (0.03) | 0.12 | 0.02 (0.03) | 0.15 | 468 / 221 | 0.45 | 0.83 |
+| TreeBH | 0.06 (0.10) | 0.32 | 0.05 (0.05) | 0.60 | 690 / 314 | 0.56 | 0.88 |
+| TreeBH + SAL | 0.06 (0.11) | 0.31 | 0.05 (0.06) | 0.60 | 703 / 313 | 0.51 | 0.86 |
+| Focused BH | 0.03 (0.05) | 0.28 | 0.02 (0.03) | 0.58 | 262 / 262 | 0.36 | 0.80 |
+| Focused BH + SAL | 0.03 (0.05) | 0.27 | 0.03 (0.03) | 0.58 | 260 / 260 | 0.25 | 0.78 |
+| DAGGER | 0.02 (0.03) | 0.27 | 0.00 (0.00) | 0.53 | 243 / 106 | 0.04 | 0.84 (3 cohorts) |
+
+**Answer** (*empirical*)
+1. **The generalization works.** With copies of the genes, every selecting method keeps the pathway FDR at or below 0.06. The gene FDR of TreeBH + SAL is 0.11 for moderate scattered genes, above 0.10 + 2 SE: copies give a gene several chances, as feared in the spec.
+2. **Focused BH shortens the pathway list, it does not find genes better.** It reports one pathway per group with nearly the group power of TreeBH (0.58 against 0.60). For genes it is a stricter TreeBH: less FDR and less power in 15 of 15 cohorts, and the same power at a counted FDR of 0.05 (0.307 against 0.309).
+3. **SAL costs power** (15 of 15 cohorts, with and without Focused BH) without lowering the gene FDR. At a counted FDR of 0.05, one cluster: 0.23 against 0.26; scattered genes: 0.28 against 0.27. Same pattern as E27.
+4. **DAGGER fails on real labels.** Good with planted signal, but no gene in YuJ_2015 and ZellerG_2014.
+
+**Predictions.** (1) Partly wrong: TreeBH reaches 0.10 only for scattered genes, not for one cluster (0.05 to 0.06), and BH stays at 0.05 to 0.06 for both. Focused BH and DAGGER stay below, as predicted. (2) Right, except that the 10% filter, not DAGGER, has the lowest power. (3) Right only for whole pathways (BH 0.35 and 0.43); for the other signals BH has 0.04 to 0.07. (4) Right.
+**Why genes are lost on real labels** (exploratory, `tables/lost_replicated_genes.csv`, 5 cohorts). Focused BH misses 1,244 replicated genes that TreeBH finds: 1,070 (86%) are in a kept pathway but fail its stricter level $q R / m$, because $R$ is 198 to 327 instead of 551 to 763; 135 (11%) are only in a pathway that a similar one replaced; 39 have no pathway in a kept group. DAGGER selects 0 to 243 pathways where TreeBH selects 551 to 763, because its cutoff for a pathway is about 0.001 (one budget for all pathways and genes). Blocking comes on top: of the replicated genes with a selected pathway, 41% (WirbelJ_2018), 65% (YachidaS_2019) and 44% (FengQ_2015) have all of them selected.
+**What this does not show.** (a) On real labels TreeBH selects 690 of about 880 pathways (median): one associated gene makes a pathway non-null, so "selected" says little about the pathway. (b) Only 7 to 10% of the tested genes have a pathway. (c) C covers five colorectal cancer cohorts; more than half of the pathways hold a replicated gene, so it is read for genes only. (d) Planted clusters hold rarer genes, so "one cluster" has a weaker effect at the same planned strength. (e) All cohorts had been used before.
+**Checks.** With nothing planted every reported unit is false, and the FDR is 0.01 to 0.04. The pilot's data sets come back identically. E27's lists come back exactly with species as parents (438 lists).
+**Deviations.** The check "DAGGER without edges gives BH" cannot be written for a two-layer function; brute force and a comparison with the authors' code replace it. Replicated genes: 720 in WirbelJ_2018, against 425 of E24's list, because BY now runs over the pathway genes only. Added after the results: power at equal FDR, and the table of lost genes.
+**Recommendation.** Drop SAL and DAGGER for overlapping groups. Use Focused BH when the pathway list is the result, and TreeBH when the genes are. Next step not chosen; the first candidate is a stricter pathway hypothesis, see (a).
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real

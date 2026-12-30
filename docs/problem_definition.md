@@ -103,4 +103,6 @@ Five cohorts, two diseases. The planted signals are weaker than the replicated r
 ## 8. What a new method would have to prove
 No new method is needed to control the error at the levels people read: TreeBH species → gene already does. What is missing is one method that does well on every kind of signal. The room is small: the better of the two repairs already reaches BH's own recall in each design (A: 0.47 against 0.48 with the filter; B: 0.118 against 0.116 with the tree).
 
+**Update (E26, 2026-12-23).** This no longer stands in full. With a stronger planted signal in ten new cohorts, both repairs exceed the limit when whole modules are associated (FDR at r = 0.7: 0.21 for TreeBH species → gene, 0.15 for the 10% filter). See `docs/report_signal_level_error.md`.
+
 **The claim:** at nominal $q = 0.10$, the new method keeps the FDR at or below 10% at all five levels in both designs, and finds a larger share of the associated genes than both TreeBH species → gene and BH with the 10% species filter, with real and with planted signal.

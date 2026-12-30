@@ -88,6 +88,13 @@
   section only, not the effect statistic); $r$, the smallest correlation inside a unit in the reference cohort; $R$, the reported genes and $V$ the false ones
   among them; $R_s$, $V_s$, the reported and the false units; $\mathrm{FDP}_s$, $\mathrm{FDR}_s$, their ratio and its mean; $\lvert R \rvert / R_s$, the redundancy
   (reported genes per reported unit); $\pi_u$, the chance that a null unit is reported; $h_u$, the shuffles in which unit $u$ is reported; $\hat V_s$, an estimate of $V_s$.
+- New methods for the error at every level (`docs/stages/3_test.md`, E26): $W_i$, the realised shift of species $i$, and $b_g$, the loading of gene $g$ on it; $s_g$, how far the
+  gene goes beyond the shift, and $\tilde p_g$, its p-value; $x_g$, the evidence a tree runs on ($p_g$ or $\tilde p_g$); $K_i$ and $U_i$, the genes and SAL clusters reported in species $i$;
+  $n_C$ and $P_C$, the size and Simes p-value of cluster $C$; $\hat \pi_i$, the estimated share of null genes; $a$, the level of a tree; $V_b(a)$, its reports under shuffle $b$.
+- One combined comparison (`docs/stages/3_test.md`, E27): $T_s$, the true units of level $s$; $F_s$, those in which a true gene is reported; $RP_s$ and $SP_s$, the units reported with the real labels
+  and with shuffled labels alone; $\hat e_s = SP_s / RP_s$, their ratio (not an FDR estimate); $\beta$, the error that RSP tolerates; $\widehat{TD}_s$, the estimated number of true discoveries.
+- Overlapping groups (`docs/stages/3_test.md`, E28): $a = 1, \dots, m$, the pathways; $L$, the genes with a pathway; $n_a$, the genes of pathway $a$; $k_g$, the pathways of gene $g$; copy, one (gene, pathway) pair;
+  $Q_a$, the Simes p-value of pathway $a$; pathway group, a fixed set of pathways with many genes in common; $N(t)$, the groups with a pathway at $Q_a \le t$; $\ell_a$, the effective number of genes of $a$ in DAGGER; $R_1$, the pathways DAGGER rejects.
 
 ## Fitting rule
 Stages 1 and 2 never use $y$, except where a stage doc says so. Everything is fitted on the

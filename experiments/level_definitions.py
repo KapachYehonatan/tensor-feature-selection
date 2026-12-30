@@ -91,7 +91,7 @@ def same_data_clusters(values, species):
     return np.unique(labels, return_inverse=True)[1]
 
 
-def baseline_lists(p, species, sal, random_clusters, levels, alpha=Q):
+def baseline_lists(p, species, sal, random_clusters, levels, alpha=Q, names=None):
     """The gene list of every existing method of the brief, as published, at nominal level alpha.
 
     Args:
@@ -100,6 +100,7 @@ def baseline_lists(p, species, sal, random_clusters, levels, alpha=Q):
         sal, random_clusters: Clusters 0..m-1 per gene, each inside one species.
         levels: Dict level name -> units, for the p-filter with all levels.
         alpha: Nominal level of every method.
+        names: The methods to run (default: all).
 
     Returns:
         Dict method name -> boolean mask over the genes.
@@ -122,19 +123,20 @@ def baseline_lists(p, species, sal, random_clusters, levels, alpha=Q):
         leads = order[np.unique(clusters[order], return_index=True)[1]]
         return mask(leads[p[leads] <= focused_bh(cluster_leads(p, clusters, clusters.max() + 1), len(p), alpha)])
 
-    return {
-        "BH": mask(step_up(p, alpha)),
-        "BY": mask(step_up(p, alpha, "by")),
-        "BH inside each species": bh_within(p, species, alpha),
-        "BH, species with 10% of genes": bh_min_share(p, species, .10, alpha),
-        "TreeBH species → gene": discoveries(p, species, np.bincount(species), None, alpha),
-        "TreeBH, Random clusters": tree(random_clusters),
-        "TreeBH, SAL": tree(sal),
-        "Focused BH, one per species": focused(species),
-        "Focused BH, one per SAL cluster": focused(sal),
-        "p-filter, gene + species": p_filter(p, [levels["gene"], species], alpha),
-        "p-filter, all levels": p_filter(p, list(levels.values()), alpha),
+    methods = {
+        "BH": lambda: mask(step_up(p, alpha)),
+        "BY": lambda: mask(step_up(p, alpha, "by")),
+        "BH inside each species": lambda: bh_within(p, species, alpha),
+        "BH, species with 10% of genes": lambda: bh_min_share(p, species, .10, alpha),
+        "TreeBH species → gene": lambda: discoveries(p, species, np.bincount(species), None, alpha),
+        "TreeBH, Random clusters": lambda: tree(random_clusters),
+        "TreeBH, SAL": lambda: tree(sal),
+        "Focused BH, one per species": lambda: focused(species),
+        "Focused BH, one per SAL cluster": lambda: focused(sal),
+        "p-filter, gene + species": lambda: p_filter(p, [levels["gene"], species], alpha),
+        "p-filter, all levels": lambda: p_filter(p, list(levels.values()), alpha),
     }
+    return {name: methods[name]() for name in names or methods}
 
 
 def p_values(values, y):

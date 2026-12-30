@@ -154,6 +154,40 @@ setsid nohup .venv/bin/python -m experiments.run_limited experiments.level_error
 .venv/bin/python -m experiments.level_errors --summarize
 ```
 
+`experiments.level_methods` (E26, needs E24's cache) scores the baselines and new methods on the same two designs, with a second, stronger planted signal and 200 lists per cohort and cell; brief: `docs/goal_signal_level_error.md`.
+The planted lists are built once (`cache/planted_lists/`, `--build`), then checked (`--checks`) and scored (`--run <name> --methods ...`). The new methods also need the loadings of the genes on their species (`--factors`, `cache/species_factors/`).
+`experiments.level_summary` writes the tables, applies the decision rule and draws the two figures; `scripts.check_planted_null` checks the null distributions of the new methods:
+```bash
+setsid nohup .venv/bin/python -m experiments.run_limited experiments.level_methods --cpus 48 --build --datasets JoS_2022 --processes 45 > /dev/null 2>&1 < /dev/null &
+.venv/bin/python -m experiments.level_methods --checks --datasets JoS_2022
+setsid nohup .venv/bin/python -m experiments.run_limited experiments.level_methods --cpus 48 --run baselines --datasets JoS_2022 --processes 45 > /dev/null 2>&1 < /dev/null &
+.venv/bin/python -m experiments.level_summary development
+```
+
+`experiments.full_comparison` (E27, needs E24's and E26's caches) compares BH, the 10% filter, TreeBH and TreeBH + SAL in three scenarios (planted signal, real against shuffled labels, leave one cohort out), counted as genes, genomic windows, protein domains and species.
+Every step reads only the files of the step before, so a later change restarts at the step it touches; finished files are skipped, so a stopped run can be started again with the same command:
+
+| Step | Command | Saved in |
+|---|---|---|
+| 1, 2 | `experiments.full_comparison_data --p-values --plant` | `cache/label_p/`, `cache/planted_lists/` |
+| 3 to 6 | `experiments.full_comparison --step maps lists scores redundancy` | `cache/level_maps/`, `cache/gene_lists/`, `outputs/3_test/E27_full_comparison/tables/parts/` |
+| tables, figures | `experiments.full_comparison_summary` | `outputs/3_test/E27_full_comparison/` |
+
+```bash
+setsid nohup .venv/bin/python -m experiments.run_limited experiments.full_comparison_data --cpus 24 --processes 24 --p-values --plant --datasets JoS_2022 > /dev/null 2>&1 < /dev/null &
+setsid nohup .venv/bin/python -m experiments.run_limited experiments.full_comparison --cpus 48 --processes 46 --step maps lists scores redundancy --datasets JoS_2022 > /dev/null 2>&1 < /dev/null &
+.venv/bin/python -m scripts.check_full_comparison --datasets JoS_2022
+.venv/bin/python -m experiments.full_comparison_summary
+```
+
+`experiments.pathway_comparison` (E28, needs E24's caches and E27's p-values and maps) repeats the comparison on overlapping groups, MetaCyc pathway → SAL cluster → gene, with Focused BH and DAGGER.
+Its steps are `maps plant lists scores` (`cache/pathways/`, `cache/pathway_planted/`, `cache/pathway_lists/`, `outputs/3_test/E28_pathway_comparison/tables/parts/`); finished files are skipped. The full run took 8 h 19 min on 48 cores.
+
+```bash
+setsid nohup .venv/bin/python -m experiments.run_limited experiments.pathway_comparison --cpus 48 --processes 48 > /dev/null 2>&1 < /dev/null &
+.venv/bin/python -m experiments.pathway_comparison_summary
+```
+
 An experiment writes all its tables after each dataset:
 `clustering.csv`, `predictions.csv.gz`, `prediction_summary.csv`, `topk_redundancy.csv` and
 `discoveries.csv`.

@@ -35,6 +35,16 @@ METHOD_COLORS = {
     "TreeBH, Random clusters": "#e377c2",
     "BH, species with 10% of genes": "#8b0000",
     "p-filter, all levels": "#6a3d9a",
+    # E26: the new methods
+    "Filter + narrow question": "#4c9f70",
+    "Two-question tree": "#1f4e9c",
+    "Two trees, shuffle level": "#d62728",
+    # E28: the same procedures with pathways as parents, and the new ones (chosen to stay apart under colour blindness)
+    "TreeBH pathway → gene": "#ff7f0e",
+    "BH, pathways with 10% of genes": "#8b0000",
+    "Focused BH pathway → gene": "#008300",
+    "Focused BH, SAL": "#5b2a86",
+    "DAGGER": "#2a78d6",
 }
 
 PALETTE = {"Bacteria-collapsed": "tab:orange", "Gene-collapsed": "tab:green", "Bernoulli-join": "tab:blue"}
@@ -1801,21 +1811,31 @@ def plot_power_by_definition(experiment, results, units, methods):
     save_figure(fig, experiment, "power_by_definition.png")
 
 
-def plot_error_by_level(experiment, summary, settings, levels, methods, q):
-    """E25: counted FDR at every level, one panel per design; the mean over the cohorts, with the range of the cohorts.
+def plot_error_by_level(experiment, summary, settings, levels, methods, q, columns=None, n_cohorts=5, filename="error_by_level.png", root_scale=False):
+    """E25, E26: counted FDR at every level, one panel per design; the mean over the cohorts, with the range of the cohorts.
 
     Args:
         experiment: The Experiment.
-        summary: One row per setting, method and level: fdr (mean over cohorts), lowest and highest cohort.
+        summary: One row per setting (column "setting" or "cell"), method and level: fdr (mean over cohorts), lowest and
+            highest cohort.
         settings: Setting name -> panel title, in display order.
         levels: Level name -> tick label, from fine to coarse.
         methods: Method name -> marker, in drawing order.
         q: Nominal level.
+        columns: Panels per row (default: one row).
+        n_cohorts: Cohorts behind a mean, for the title.
+        filename: Name of the figure.
+        root_scale: Square-root axis, which spreads the errors around q.
     """
-    fig, axes = plt.subplots(1, len(settings), figsize=(3.9 * len(settings), 4.4), sharey=True)
-    for ax, (setting, title) in zip(axes, settings.items()):
+    columns = columns or len(settings)
+    rows = -(-len(settings) // columns)
+    panel_of = summary["setting" if "setting" in summary else "cell"]
+    fig, axes = plt.subplots(rows, columns, figsize=(3.9 * columns, 4.4 * rows), sharey=True, squeeze=False)
+    for ax in axes.flat[len(settings):]:
+        ax.set_visible(False)
+    for ax, (setting, title) in zip(axes.flat, settings.items()):
         for k, (method, marker) in enumerate(methods.items()):
-            part = summary[summary.setting.eq(setting) & summary.method.eq(method)].set_index("level").loc[list(levels)]
+            part = summary[panel_of.eq(setting) & summary.method.eq(method)].set_index("level").loc[list(levels)]
             x = np.arange(len(levels)) + (k - (len(methods) - 1) / 2) * .09
             ax.vlines(x, part.lowest, part.highest, color=METHOD_COLORS[method], lw=1.2, alpha=.5, zorder=2)
             ax.plot(x, part.fdr, color=METHOD_COLORS[method], marker=marker, ms=7, lw=2, mec="white", mew=.8, label=method, zorder=3)
@@ -1825,11 +1845,356 @@ def plot_error_by_level(experiment, summary, settings, levels, methods, q):
         ax.set_xlabel("What counts as one discovery")
         ax.grid(axis="y", alpha=.2)
         ax.spines[["top", "right"]].set_visible(False)
-    axes[0].set_ylabel("Counted FDR (share of false units)")
-    axes[0].set_ylim(0, 1)
-    axes[-1].text(.02, q + .012, f"nominal {q:.2f}", fontsize=8, transform=axes[-1].get_yaxis_transform())
-    handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", ncol=len(methods), frameon=False, bbox_to_anchor=(.5, -.06))
-    fig.suptitle("Error of the same gene lists, counted in units of growing size (mean of 5 cohorts; bars: range of the cohorts)", fontsize=11)
+    for ax in axes[:, 0]:
+        ax.set_ylabel(f"Counted FDR ({'square-root scale' if root_scale else 'share of false units'})")
+    if root_scale:
+        axes[0, 0].set_yscale("function", functions=(lambda v: np.sqrt(np.maximum(v, 0)), np.square))
+        axes[0, 0].set_yticks([0, .01, .05, .1, .2, .4, .6, .8, 1])
+    axes[0, 0].set_ylim(0, 1)
+    last = axes.flat[len(settings) - 1]
+    last.text(.02, q + .012, f"nominal {q:.2f}", fontsize=8, transform=last.get_yaxis_transform())
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=len(methods), frameon=False, bbox_to_anchor=(.5, -.06 / rows))
+    fig.suptitle(f"Error of the same gene lists, counted in units of growing size (mean of {n_cohorts} cohorts; bars: range of the cohorts)", fontsize=11)
     fig.tight_layout()
-    save_figure(fig, experiment, "error_by_level.png")
+    save_figure(fig, experiment, filename)
+
+
+def plot_recall_by_cell(experiment, recall, cells, methods, filename):
+    """E26: gene recall per cell of data, one point-range per method (cohort dots, median and quartiles).
+
+    Args:
+        experiment: The Experiment.
+        recall: DataFrame (cell, method) × cohorts, mean recall over the lists.
+        cells: Cell name -> tick label, in display order.
+        methods: Method names, in drawing order.
+        filename: Name of the figure.
+    """
+    fig, ax = plt.subplots(figsize=(1.9 * len(cells) + 2, 4.6))
+    rng, width = np.random.default_rng(0), .8 / len(methods)
+    for k, method in enumerate(methods):
+        values = [recall.loc[(cell, method)].dropna().to_numpy() for cell in cells]
+        positions = np.arange(len(cells)) + (k - (len(methods) - 1) / 2) * width
+        cohort_ranges(ax, values, positions, [METHOD_COLORS[method]] * len(cells), .15 * width, rng)
+        ax.scatter([], [], color=METHOD_COLORS[method], label=method)
+    ax.set_xticks(np.arange(len(cells)), [title.replace(", ", ",\n") for title in cells.values()], fontsize=9)
+    ax.set_ylabel("Gene recall (share of the true genes found)")
+    ax.set_xlabel("Data with known truth (A: real signal; B: planted signal)")
+    ax.set_title(f"Power of each method at nominal FDR 0.10 (dots: {recall.shape[1]} cohorts; large dot: median; bar: quartiles)", fontsize=11)
+    ax.set_ylim(0, None)
+    ax.grid(axis="y", alpha=.2)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(frameon=False)
+    fig.tight_layout()
+    save_figure(fig, experiment, filename)
+
+
+# ---------- E27: one combined comparison ----------
+
+METHOD_MARKERS = ("o", "s", "D", "^", "v", "P", "X")  # second cue besides the colour, in the order of the methods
+
+
+def method_legend(fig, methods, extra=()):
+    """One legend below the figure: marker and colour of every method, plus other handles.
+
+    Args:
+        fig: The figure.
+        methods: Method name -> display name.
+        extra: Further legend handles.
+    """
+    handles = [Line2D([], [], color=METHOD_COLORS[name], marker=marker, ls="", ms=8, mec="black", mew=.6, label=label)
+               for (name, label), marker in zip(methods.items(), METHOD_MARKERS)]
+    fig.legend(handles=[*handles, *extra], loc="upper center", ncol=len(handles) + len(extra), frameon=False, bbox_to_anchor=(.5, 0))
+
+
+def tidy_axes(ax, grid="y"):
+    """Light grid, no box."""
+    ax.grid(axis=grid, alpha=.2)
+    ax.set_axisbelow(True)
+    ax.spines[["top", "right"]].set_visible(False)
+
+
+def shared_range(axes, axis="y"):
+    """Give panels that show the same measure one range: from the smallest to the largest value drawn in any of them.
+
+    Args:
+        axes: Panels of one measure, on the same type of scale, with everything drawn.
+        axis: "x" or "y".
+    """
+    drawn = np.array([getattr(ax.dataLim, f"interval{axis}") for ax in axes])
+    scale = getattr(axes[0], f"{axis}axis").get_transform()
+    low, high = scale.transform(np.array([drawn.min(), drawn.max()]))
+    margin = .05 * (high - low) or .05  # 5% on the axis scale (linear or log), so that no marker is cut
+    for ax in axes:
+        getattr(ax, f"set_{axis}lim")(scale.inverted().transform(np.array([low - margin, high + margin])))
+
+
+def plot_unit_shares(experiment, rows, levels, methods, filename):
+    """E27, figure 1: what the reported units of an average planted list are, at every level.
+
+    Args:
+        experiment: The Experiment.
+        rows: Planted cells at one q: reported, false and found units per cohort, cell and method.
+        levels: Level name -> display name.
+        methods: Method name -> display name.
+        filename: Name of the figure.
+    """
+    totals = rows.groupby(["dataset", "level", "method"])[["reported", "false", "found"]].mean()
+    shares = totals[["false", "found"]].div(totals.reported, axis=0).groupby(["level", "method"]).mean()
+    counts = totals.reported.groupby(["level", "method"]).mean()
+    fig, axes = plt.subplots(1, len(levels), figsize=(3.4 * len(levels), 4.2), sharey=True)
+    x = np.arange(len(methods))
+    for ax, (level, label) in zip(axes, levels.items()):
+        part = shares.loc[level].loc[list(methods)]
+        colors = [METHOD_COLORS[name] for name in methods]
+        rest = 1 - part.found - part.false
+        ax.bar(x, part.found, .62, color=colors, edgecolor="white", lw=1.5)
+        ax.bar(x, rest, .62, bottom=part.found, color=[to_rgba(color, .35) for color in colors], edgecolor="white", lw=1.5)
+        ax.bar(x, part.false, .62, bottom=1 - part.false, color="white", edgecolor="black", hatch="////", lw=.8)
+        for position, name in enumerate(methods):
+            ax.text(position, 1.02, f"{counts.loc[(level, name)]:,.0f}", ha="center", fontsize=8.5)
+            ax.text(position, 1 - part.false[name] / 2, f"{part.false[name]:.0%}", ha="center", va="center", fontsize=8.5,
+                    bbox=dict(facecolor="white", edgecolor="none", pad=1)) if part.false[name] > .06 else None
+        ax.set_xticks(x, [label.replace(" + ", "\n+ ") for label in methods.values()], fontsize=8.5)
+        ax.set_title(label, fontsize=10, pad=16)
+        ax.set_xlabel("Method")
+        tidy_axes(ax)
+    axes[0].set_ylabel("Share of the reported units")
+    axes[0].set_ylim(0, 1)
+    handles = [plt.Rectangle((0, 0), 1, 1, facecolor="dimgray", label="true, and a true gene was reported"),
+               plt.Rectangle((0, 0), 1, 1, facecolor=to_rgba("dimgray", .35), label="true, but only other genes were reported"),
+               plt.Rectangle((0, 0), 1, 1, facecolor="white", edgecolor="black", hatch="////", label="false: no true gene in the unit")]
+    fig.legend(handles=handles, loc="upper center", ncol=3, frameon=False, bbox_to_anchor=(.5, 0))
+    fig.suptitle(f"The same lists counted as genes and as species\n(planted signal, mean of {rows.dataset.nunique()} cohorts; on top: reported units)", fontsize=11)
+    fig.tight_layout()
+    save_figure(fig, experiment, filename)
+
+
+def plot_planted_tradeoff(experiment, rows, kinds, methods, q, title, filename):
+    """E27 and E28: power against the counted FDR, both on linear axes, one panel per kind of planted signal.
+
+    Args:
+        experiment: The Experiment.
+        rows: One row per cohort, kind and method, with fdr and power.
+        kinds: Kind of planted signal -> display name.
+        methods: Method name -> display name.
+        q: Nominal level.
+        title: Title of the figure.
+        filename: Name of the figure.
+    """
+    fig, axes = plt.subplots(1, len(kinds), figsize=(4.7 * len(kinds), 4.6))
+    for ax, (kind, label) in zip(axes, kinds.items()):
+        for method, marker in zip(methods, METHOD_MARKERS):
+            part, color = rows[(rows.kind == kind) & (rows.method == method)], METHOD_COLORS[method]
+            covariance_ellipse(ax, part.fdr, part.power, color, coverage=.5)
+            ax.scatter(part.fdr, part.power, color=color, marker=marker, s=16, alpha=.6, lw=0)
+            ax.scatter(part.fdr.median(), part.power.median(), color=color, marker=marker, s=90, edgecolor="black", zorder=5)
+        ax.axvline(q, color="dimgray", ls="--", lw=1.2)
+        ax.set_title(f"Planted scenario: {label}", fontsize=11)
+        ax.set_xlabel("FDR")
+        tidy_axes(ax, "both")
+        if ax is not axes[0]:
+            ax.tick_params(labelleft=False)
+    axes[0].set_ylabel("Power")
+    shared_range(axes)
+    shared_range(axes, "x")
+    method_legend(fig, methods, [Line2D([], [], color="dimgray", ls="--", lw=1.2, label=f"nominal level q = {q:.2f}")])
+    fig.suptitle(f"{title}\n(small dots: {rows.dataset.nunique()} cohorts; large marker: median; ellipse: central half of a fitted normal)", fontsize=11)
+    fig.tight_layout()
+    save_figure(fig, experiment, filename)
+
+
+def plot_replicated_curves(experiment, rows, methods, title, filename):
+    """E27, figure 4: power (solid) and unconfirmed share (dashed) among the k best genes, one panel per cohort.
+
+    Every panel ends at the shortest list, so all methods always have the same number of genes.
+
+    Args:
+        experiment: The Experiment.
+        rows: One row per cohort, method and k, with power and unconfirmed.
+        methods: Method name -> display name.
+        title: Title of the figure.
+        filename: Name of the figure.
+    """
+    cohorts, dashes = rows.dataset.unique(), (0, (4, 1.5))
+    fig, axes = plt.subplots(1, len(cohorts), figsize=(3.5 * len(cohorts), 4.3))
+    for ax, cohort in zip(axes, cohorts):
+        part = rows[rows.dataset == cohort]
+        for method, marker, width in zip(methods, METHOD_MARKERS, (4.5, 3.2, 2.2, 2)):  # the first lines are wider, so that equal lines stay visible
+            line, color = part[part.method == method], METHOD_COLORS[method]
+            ax.plot(line.k, line.power, color=color, lw=width, alpha=.85)
+            ax.plot(line.k, line.unconfirmed, color=color, lw=.6 * width, ls=dashes, alpha=.9)
+            ax.scatter(line.k.iloc[-1], line.power.iloc[-1], color=color, marker=marker, s=70, edgecolor="black", zorder=8)
+            ax.scatter(line.k.iloc[-1], line.unconfirmed.iloc[-1], facecolor="white", edgecolor=color, marker=marker, s=55, lw=1.8, zorder=8)
+        ax.set_xscale("log")
+        ax.set_title(f"{cohort}\nup to {part.k.max():,} genes", fontsize=10)
+        ax.set_xlabel("Best genes found")
+        tidy_axes(ax, "both")
+        shared_range([ax], "x")  # every cohort has its own shortest list
+        if ax is not axes[0]:
+            ax.tick_params(labelleft=False)
+    axes[0].set_ylabel("Share")
+    shared_range(axes)
+    method_legend(fig, methods, [Line2D([], [], color="black", lw=2.2, label=r"solid: power $= \dfrac{\mathrm{replicated\ genes\ found}}{\mathrm{all\ replicated\ genes}}$"),
+                                 Line2D([], [], color="black", lw=1.6, ls=dashes, label=r"dashed: unconfirmed share $= 1 - \dfrac{\mathrm{replicated\ genes\ found}}{\mathrm{genes\ found}}$ (lower is better)")])
+    fig.suptitle(title, fontsize=12)
+    fig.tight_layout()
+    save_figure(fig, experiment, filename)
+
+
+def plot_replicated_panels(experiment, rows, methods, title, filename):
+    """E28: power (top) and unconfirmed share (bottom) among the k best genes, one column per cohort. Every line ends at the end of its list.
+
+    Args:
+        experiment: The Experiment.
+        rows: One row per cohort, method and k, with power and unconfirmed.
+        methods: Method name -> display name.
+        title: Title of the figure.
+        filename: Name of the figure.
+    """
+    cohorts = rows.dataset.unique()
+    fig, axes = plt.subplots(2, len(cohorts), figsize=(3.3 * len(cohorts), 7), squeeze=False)
+    for column, cohort in zip(axes.T, cohorts):
+        for ax, measure in zip(column, ("power", "unconfirmed")):
+            for method, marker in zip(methods, METHOD_MARKERS):
+                line, color = rows[(rows.dataset == cohort) & (rows.method == method)], METHOD_COLORS[method]
+                if len(line):  # an empty list has no line
+                    ax.plot(line.k, line[measure], color=color, lw=1.8, alpha=.85)
+                    ax.scatter(line.k.iloc[-1], line[measure].iloc[-1], color=color, marker=marker, s=60, edgecolor="black", zorder=8)
+            ax.set_xscale("log")
+            tidy_axes(ax, "both")
+            if ax not in axes[:, 0]:
+                ax.tick_params(labelleft=False)
+        column[0].set_title(cohort, fontsize=10)
+        column[1].set_xlabel("Best genes found")
+    for row, name in zip(axes, ("Power (higher is better)", "Unconfirmed share (lower is better)")):
+        row[0].set_ylabel(name)
+        shared_range(row)
+        shared_range(row, "x")
+    method_legend(fig, methods)
+    fig.suptitle(title, fontsize=11)
+    fig.tight_layout()
+    save_figure(fig, experiment, filename)
+
+
+def plot_real_against_shuffled(experiment, rows, levels, methods, betas, rsp, filename):
+    """E27, figure 3: positives with real and with shuffled labels, RSP over the tolerated error, and RP - SP.
+
+    Args:
+        experiment: The Experiment.
+        rows: Real labels at one q: RP, SP and discoveries per cohort, method and level.
+        levels: Level name -> display name.
+        methods: Method name -> display name.
+        betas: Values of beta.
+        rsp: Function (RP, SP, beta) -> RSP.
+        filename: Name of the figure.
+    """
+    fig, axes = plt.subplots(3, len(levels), figsize=(max(3.7, .85 * len(methods)) * len(levels), 10.2), sharey="row")
+    rng, x = np.random.default_rng(0), np.arange(len(methods))
+    for column, (level, label) in zip(axes.T, levels.items()):
+        part = rows[rows.level == level]
+        for k, (method, marker) in enumerate(zip(methods, METHOD_MARKERS)):
+            one, color = part[part.method == method], METHOD_COLORS[method]
+            cohort_ranges(column[0], [one.RP.to_numpy()], [k - .17], [color], .06, rng, marker)
+            cohort_ranges(column[0], [one.SP.to_numpy()], [k + .17], ["black"], .06, rng, marker)
+            values = np.array([np.nanmedian(rsp(one.RP, one.SP, beta)) for beta in betas])
+            column[1].plot(betas, values, color=color, lw=2, marker=marker, markevery=4, ms=6, mec="black", mew=.5)
+            cohort_ranges(column[2], [one.discoveries.to_numpy()], [k], [color], .1, rng, marker)
+        column[0].set_title(label, fontsize=10)
+        column[1].set_xlabel("Tolerated error β")
+        column[2].axhline(0, color="dimgray", ls="--", lw=1.3, zorder=1)
+        for ax in column[[0, 2]]:
+            ax.set_xticks(x, [name.replace(" + ", "\n+ ") for name in methods.values()], fontsize=8.5)
+            ax.set_xlabel("Method")
+            ax.set_yscale("symlog", linthresh=1)
+            ax.set_xlim(-.6, len(methods) - .4)
+        for ax in column:
+            tidy_axes(ax)
+    for ax, name in zip(axes[:, 0], ("Reported units (symlog scale)", "RSP(β), median over the cohorts", "Real minus shuffled positives\nRP − SP (symlog scale)")):
+        ax.set_ylabel(name)
+    method_legend(fig, methods, [Line2D([], [], color="black", marker="o", ls="", ms=8, label="black: shuffled labels, SP (coloured: real labels, RP)")])
+    fig.suptitle(f"B. Real against shuffled labels, each tested alone\n(small dots: {rows.dataset.nunique()} cohorts; large marker: median; bar: quartiles)", fontsize=11)
+    fig.tight_layout()
+    save_figure(fig, experiment, filename)
+
+
+def plot_power_against_error(experiment, scenarios, levels, methods, q, filename):
+    """E27, figure 5: power against error when the nominal q changes, one row per scenario and one column per level.
+
+    Args:
+        experiment: The Experiment.
+        scenarios: Row title -> (rows with level, method, q, error, power and n_cohorts, x label, y label, axes on a log scale: "", "x" or "xy").
+        levels: Level name -> display name.
+        methods: Method name -> display name.
+        q: The nominal level that gets the large marker.
+        filename: Name of the figure.
+    """
+    fig, axes = plt.subplots(len(scenarios), len(levels), figsize=(3.6 * len(levels), 3.5 * len(scenarios)), squeeze=False)
+    for row_axes, (title, (rows, xlabel, ylabel, log)) in zip(axes, scenarios.items()):
+        for ax, (level, label) in zip(row_axes, levels.items()):
+            one = rows[rows.level == level]
+            for method, marker in zip(methods, METHOD_MARKERS):
+                part = one[one.method == method].sort_values("q").set_index("q")
+                part = part.assign(error=part.error.where(part.error > 0)) if "x" in log else part  # no place for an error of 0 on a log axis
+                ax.plot(part.error, part.power, color=METHOD_COLORS[method], lw=2, marker=marker, ms=4, zorder=2)
+                ax.scatter(part.error[q], part.power[q], s=85, color=METHOD_COLORS[method], marker=marker, edgecolor="black", lw=.9, zorder=3)
+            if "FDR" in xlabel:
+                ax.axvline(q, color="dimgray", ls="--", lw=1.3, zorder=1)
+            ax.set_title(f"{title[0]}. {label}\n{one.n_cohorts.max()} cohorts", fontsize=10)
+            ax.set_xlabel(xlabel)
+            if "x" in log:
+                ax.set_xscale("log")
+            if "y" in log:
+                ax.set_yscale("log")
+            tidy_axes(ax, "both")
+        shared_range(row_axes, "x")
+        shared_range(row_axes, "y")
+        row_axes[0].set_ylabel(f"{title}\n{ylabel} , q from {rows.q.min():g}".replace(" ,", ","))
+    method_legend(fig, methods, [Line2D([], [], color="dimgray", ls="--", lw=1.3, label=f"FDR = {q:.2f}")])
+    fig.suptitle(f"Power against error when the nominal q grows to 0.50\n(large marker: q = {q:.2f}; up and left is better)", fontsize=11)
+    fig.tight_layout()
+    save_figure(fig, experiment, filename)
+
+
+def plot_redundancy_curves(experiment, redundancy, lists, levels, methods, reference, top_k, filename):
+    """E27, figure 6: correlation inside the Top-K items against K, and the genes per reported unit over the whole list.
+
+    Args:
+        experiment: The Experiment.
+        redundancy: Rows per cohort, method (and the reference), level and K: mean_abs and nnr_abs.
+        lists: Rows per cohort, method and level with genes_per_unit.
+        levels: Level with a Top-K -> display name.
+        methods: Method name -> display name.
+        reference: Name of the reference line in the method column.
+        top_k: Level -> K of the summary table (thin line).
+        filename: Name of the figure.
+    """
+    fig, axes = plt.subplots(2, len(levels) + 1, figsize=(3.8 * (len(levels) + 1), 7.4))
+    for row_axes, (metric, name) in zip(axes, (("mean_abs", "Mean |ρ| over all pairs"), ("nnr_abs", "Mean |ρ| with the nearest neighbour"))):
+        for ax, (level, label) in zip(row_axes, levels.items()):
+            wide = redundancy[redundancy.level == level].pivot(index=["K", "dataset"], columns="method", values=metric).dropna()
+            means, n_cohorts = wide.groupby("K").mean(), wide.groupby("K").size()
+            for method, marker in zip(methods, METHOD_MARKERS):
+                ax.plot(means.index, means[method], color=METHOD_COLORS[method], marker=marker, lw=2, ms=6, mec="black", mew=.5)
+            ax.plot(means.index, means[reference], color="black", ls=":", lw=1.8)
+            ax.axvline(top_k[level], color="lightgray", lw=1, zorder=0)
+            ax.set_xscale("log")
+            ax.set_xticks(means.index, [f"{K}\n({n})" for K, n in n_cohorts.items()], fontsize=8)
+            ax.minorticks_off()
+            ax.set(xlabel="K best items (number of cohorts)", ylabel=name if ax is row_axes[0] else "")
+            ax.set_title(label, fontsize=10)
+            tidy_axes(ax)
+        shared_range(row_axes[:len(levels)])
+    rng = np.random.default_rng(0)
+    ax, part = axes[0, -1], lists[lists.level == "species"]
+    for k, (method, marker) in enumerate(zip(methods, METHOD_MARKERS)):
+        cohort_ranges(ax, [part[part.method == method].genes_per_unit.dropna().to_numpy()], [k], [METHOD_COLORS[method]], .1, rng, marker)
+    ax.set_xticks(range(len(methods)), [label.replace(" + ", "\n+ ") for label in methods.values()], fontsize=8.5)
+    ax.set(xlabel="Method", ylabel="Reported genes per species", yscale="log")
+    ax.set_title("Whole list", fontsize=10)
+    tidy_axes(ax)
+    axes[1, -1].set_visible(False)
+    method_legend(fig, methods, [Line2D([], [], color="black", ls=":", lw=1.8, label="best genes with shuffled labels")])
+    fig.suptitle("Redundancy of the lists with the real labels\n(left: mean over the cohorts in which every method has K items; right: one dot per cohort)", fontsize=11)
+    fig.tight_layout()
+    save_figure(fig, experiment, filename)

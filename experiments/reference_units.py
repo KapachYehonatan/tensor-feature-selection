@@ -86,16 +86,18 @@ def species_task(task):
     return position, labels
 
 
-def reference_units(reference, processes):
-    """Fit and save the units of one reference cohort, for the genes that at least one of FIVE tests.
+def reference_units(reference, processes, cohorts=FIVE, suffix=""):
+    """Fit and save the units of one reference cohort, for the genes that at least one of the tested cohorts holds.
 
     Args:
         reference: Reference cohort.
         processes: Species fitted at once (a quarter of it for the large ones).
+        cohorts: The tested cohorts.
+        suffix: End of the file name, for other cohorts than FIVE.
     """
     start = time.time()
     X, ids, species = tested_genes(reference)
-    wanted = np.unique(np.concatenate([tested_genes(dataset)[1] for dataset in FIVE]))
+    wanted = np.unique(np.concatenate([tested_genes(dataset)[1] for dataset in cohorts if dataset != reference]))
     keep = np.isin(ids, wanted)
     X, ids, species = X[:, keep], ids[keep], species[keep]
     members = cluster_members(species)[1]
@@ -110,11 +112,11 @@ def reference_units(reference, processes):
     # One label per (species, local unit)
     units = {method: np.column_stack([pd.factorize(species * 10**7 + labels[:, m, level])[0]
                                       for level in range(len(R_LEVELS))]) for m, method in enumerate(LINKAGES)}
-    np.savez(UNITS / f"{reference}.npz", gene_ids=ids, species=species, levels=R_LEVELS, **units)
+    np.savez(UNITS / f"{reference}{suffix}.npz", gene_ids=ids, species=species, levels=R_LEVELS, **units)
     print(f"{reference}: units {[units[m].max(axis=0) + 1 for m in LINKAGES]}, {time.time() - start:.0f} s", flush=True)
 
 
-def discovery_levels(gene_ids, species, reference=REFERENCES[0], method="complete"):
+def discovery_levels(gene_ids, species, reference=REFERENCES[0], method="complete", suffix=""):
     """The nested family of levels for the genes of one tested cohort: gene, r = 0.9, 0.7, 0.5, species.
 
     Args:
@@ -122,12 +124,13 @@ def discovery_levels(gene_ids, species, reference=REFERENCES[0], method="complet
         species: Species index per gene.
         reference: Reference cohort.
         method: "complete" or "average" linkage.
+        suffix: End of the file name (reference_units).
 
     Returns:
         Dict level name -> unit 0..U-1 per gene, and the mask of the genes the reference cohort holds. A gene it does
         not hold is a unit of its own below the species level.
     """
-    with np.load(UNITS / f"{reference}.npz") as saved:
+    with np.load(UNITS / f"{reference}{suffix}.npz") as saved:
         position = pd.Index(saved["gene_ids"]).get_indexer(gene_ids)
         units = saved[method]
     held = position >= 0

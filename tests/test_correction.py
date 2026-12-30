@@ -1,5 +1,6 @@
 """Stage 4: BH, BY and e-BH discovery sets, with untested hypotheses in the family; grouped testing (Simes, TreeBH
 with one and two grouping levels) and burst size; held-out replication."""
+from itertools import product
 import unittest
 
 import numpy as np
@@ -9,9 +10,12 @@ from evaluation.correction import (bh_null_count, burst_size, fisher_partial_con
                                    held_out_p_values, non_repeatable_share, p_value_cdf, recall_and_fdp,
                                    replicated_direction, replication_fold, replication_rate,
                                    unit_recall_and_fdp)
+from experiments.cohort_power import discoveries
 from experiments.grouped_testing import shuffle_within
-from methods.correction import (bh, by, cluster_leads, ebh, focused_bh, focused_bh_permutation, kept_gene_mask, simes,
-                                step_up, tree_bh, tree_bh_2_level)
+from methods.correction import (TREE_LEVELS, bh, bh_min_share, bh_min_share_overlapping, bh_within, broad_evidence, by, cluster_bh, cluster_leads, dagger, ebh,
+                                focused_bh, focused_bh_permutation, filter_and_narrow, kept_gene_mask, narrow_question, null_share, one_per_group,
+                                p_filter_within, shuffle_step_up, simes, step_up, tree_bh, tree_bh_2_level, tree_bh_overlapping, tree_reports,
+                                two_question_tree, two_tree_reports, two_trees)
 
 
 class CorrectionTests(unittest.TestCase):
@@ -369,6 +373,346 @@ class ReplicationTests(unittest.TestCase):
         p = np.r_[np.full(24, .01), [.6, .7, .8, .9], np.nan]  # 28 p-values, 4 above 1/2
         self.assertAlmostEqual(replication_rate(p), 1 - 4 / (28 * .5))
         self.assertTrue(np.isnan(replication_rate(p[:10])))
+
+
+class TwoQuestionTests(unittest.TestCase):
+    """The tree with two questions per species, against its definition written with loops."""
+
+    def setUp(self):
+        self.rng = np.random.default_rng(262)
+
+    def species(self, n_species=8, genes=(1, 40), signal=.5):
+        """Species of different sizes in random gene order, clusters inside them, p-values with ties and signals in some species."""
+        species = self.rng.permutation(np.repeat(np.arange(n_species), self.rng.integers(*genes, n_species)))
+        clusters = np.unique(species * 100 + self.rng.integers(0, 12, len(species)), return_inverse=True)[1]
+        associated = (self.rng.random(n_species) < signal)[species]
+        p = np.round(self.rng.random(len(species)) ** np.where(associated, self.rng.choice([2, 6, 12]), 1), 4) + 1e-5
+        return np.minimum(p, 1), species, clusters
+
+    def within(self, p, species, clusters, genes, level):
+        """Definition of cluster_bh in one species: cut-off, clusters reported, smallest level."""
+        hit = lambda t: len({clusters[g] for g in genes if p[g] <= t})
+        needed = {t: len(genes) * t / hit(t) for t in p[genes]}
+        cutoff = max((t for t, value in needed.items() if value <= level), default=-1)
+        return cutoff, hit(cutoff), min(needed.values())
+
+    def broad(self, p, species, clusters, level):
+        """Definition of broad_evidence: p-value, cut-off and clusters per species."""
+        rows = []
+        for i in range(species.max() + 1):
+            genes = np.flatnonzero(species == i)
+            n, values = len(genes), np.sort(p[genes])
+            evidence = min(n * values[k - 1] / k for k in range(1, n + 1) if 10 * k >= n)
+            null_share = min(1, (1 + sum(values > .05)) / (n * .95))
+            cutoff, units, _ = self.within(p, species, clusters, genes, level / null_share)
+            rows.append((evidence if units else 1., cutoff, units))
+        return [np.array(column) for column in zip(*rows)]
+
+    def step_up(self, P, units, chance, n_shuffles, alpha):
+        """Definition of shuffle_step_up."""
+        order, best = np.argsort(P, kind="stable"), 0
+        for r in range(1, len(P) + 1):
+            t = P[order[r - 1]]
+            if t > .05:
+                break
+            false = [[(c[2] if weighted else 1) for c in zip(*chance) if c[0] == b and c[1] <= t] for weighted in (0, 1) for b in range(n_shuffles)]
+            shares = [min(1, sum(x) / r) for x in false[:n_shuffles]], [min(1, sum(x) / units[order[:r]].sum()) for x in false[n_shuffles:]]
+            best = r if max(np.mean(shares[0]), np.mean(shares[1])) <= alpha else best
+        return np.isin(np.arange(len(P)), order[:best])
+
+    def chance(self, n_species, n_shuffles):
+        """A few species with small p-values under each shuffle."""
+        n = self.rng.integers(0, 2 * n_shuffles)
+        return self.rng.integers(0, n_shuffles, n), np.round(self.rng.random(n) * .05, 3), self.rng.integers(1, 9, n)
+
+    def sorted(self, p, species, clusters):
+        """Arguments of the functions that take the genes sorted by species, then by p."""
+        order = np.lexsort((p, species))
+        return p[order], clusters[order], np.r_[0, np.cumsum(np.bincount(species))]
+
+    def test_cluster_bh_matches_its_definition(self):
+        for _ in range(40):
+            p, species, clusters = self.species()
+            level = self.rng.choice([.03, .1, .5], species.max() + 1)
+            result = cluster_bh(*self.sorted(p, species, clusters), level)
+            expected = [self.within(p, species, clusters, np.flatnonzero(species == i), level[i]) for i in range(len(level))]
+            for values, column in zip(result, zip(*expected)):
+                np.testing.assert_allclose(values, column)
+
+    def test_cluster_bh_with_single_gene_clusters_is_bh_and_simes(self):
+        p, species, _ = self.species()
+        genes = np.arange(len(p))
+        cutoff, _, smallest = cluster_bh(*self.sorted(p, species, genes), np.full(species.max() + 1, .1))
+        np.testing.assert_array_equal(p <= cutoff[species], bh_within(p, species, .1))
+        np.testing.assert_allclose(np.minimum(1, smallest), simes(p, np.argsort(p), species, np.bincount(species)))
+
+    def test_broad_evidence_matches_its_definition(self):
+        for _ in range(40):
+            p, species, clusters = self.species()
+            result = broad_evidence(*self.sorted(p, species, clusters), np.full(species.max() + 1, .1 / 3))
+            for values, expected in zip(result, self.broad(p, species, clusters, .1 / 3)):
+                np.testing.assert_allclose(values, expected)
+
+    def test_shuffle_step_up_matches_its_definition(self):
+        for _ in range(60):
+            P, units = np.round(self.rng.random(10) ** 4, 3), self.rng.integers(1, 9, 10)
+            chance = self.chance(10, 12)
+            np.testing.assert_array_equal(shuffle_step_up(P, units, chance, 12, .2), self.step_up(P, units, chance, 12, .2))
+        # Without chance species everything up to the largest p-value is reported; with one in every shuffle, r must reach 1 / alpha
+        none = tuple(np.zeros(0, int) for _ in range(3))
+        np.testing.assert_array_equal(shuffle_step_up(np.array([.2, .05, .01]), np.ones(3), none, 5), [False, True, True])
+        always = np.arange(5), np.zeros(5), np.ones(5)
+        self.assertFalse(shuffle_step_up(np.full(9, .01), np.ones(9), always, 5).any())
+        self.assertTrue(shuffle_step_up(np.full(10, .01), np.ones(10), always, 5).all())
+
+    def narrow(self, p, adjusted, species, clusters, taken, alpha):
+        """Definition of narrow_question."""
+        found, m = np.zeros(len(p), dtype=bool), species.max() + 1
+        screened = np.where(p <= .01, adjusted, 1.)
+        P = np.array([1. if taken[i] else self.within(screened, species, clusters, np.flatnonzero(species == i), 0)[2] for i in range(m)])
+        R = max([r for r in range(1, m + 1) if np.sort(P)[r - 1] <= alpha * r / m], default=0)
+        for i in np.flatnonzero(P <= alpha * R / m) if R else []:
+            genes = np.flatnonzero(species == i)
+            found[genes] = screened[genes] <= self.within(screened, species, clusters, genes, alpha * R / m)[0]
+        return found
+
+    def test_the_narrow_question_and_both_candidates_match_their_definitions(self):
+        counts, third = np.zeros(3, int), .3 / 3
+        for _ in range(150):
+            p, species, clusters = self.species(n_species=12)
+            adjusted = np.minimum(1, np.round(self.rng.random(len(p)) ** self.rng.choice([1, 12], len(p), p=[.7, .3]), 5) + 1e-6)
+            taken = self.rng.random(12) < .3
+            np.testing.assert_array_equal(narrow_question(p, adjusted, species, clusters, taken, .2), self.narrow(p, adjusted, species, clusters, taken, .2))
+            # Candidate 1: BH at 2 alpha / 3, species with a tenth of their genes, and the narrow question in the others
+            found = bh(p, alpha=2 * .3 / 3)
+            share = np.bincount(species, found) / np.bincount(species)
+            kept = found & (share >= .1)[species]
+            first = kept | self.narrow(p, adjusted, species, clusters, np.bincount(species, kept) > 0, third)
+            np.testing.assert_array_equal(filter_and_narrow(p, adjusted, species, clusters, alpha=.3), first)
+            # Candidate 2: the broad question in place of the filter
+            chance = self.chance(12, 10)
+            P, cutoff, units = self.broad(p, species, clusters, third)
+            broad = self.step_up(P, units, chance, 10, third)
+            narrow = self.narrow(p, adjusted, species, clusters, broad, third)
+            second = broad[species] & (p <= cutoff[species]) | narrow
+            np.testing.assert_array_equal(two_question_tree(p, adjusted, species, clusters, chance, 10, alpha=.3), second)
+            counts += (first > kept).any(), broad.any(), broad.any() and narrow.any()
+        self.assertTrue((counts > 20).all(), counts)  # the comparison covers lists with findings of both questions
+
+    def simes(self, values):
+        """Definition of the Simes p-value."""
+        return min(1, min(len(values) * value / rank for rank, value in enumerate(np.sort(values), 1)))
+
+    def largest_set(self, p, clusters, genes, level):
+        """Definition of p_filter_within in one species: the union of all sets of its genes that satisfy both layers (it satisfies them too)."""
+        n, union, cluster_p = len(genes), set(), {c: self.simes(p[genes[clusters[genes] == c]]) for c in clusters[genes]}
+        for choice in product((False, True), repeat=n):
+            chosen = genes[list(choice)]
+            touched = set(clusters[chosen])
+            if all(p[g] <= level * len(chosen) / n for g in chosen) and \
+                    all(cluster_p[c] <= level * len(touched) * np.sum(clusters[genes] == c) / n for c in touched):
+                union |= set(chosen)
+        return union
+
+    def needed(self, p, clusters, starts):
+        """The argument needed of p_filter_within, for sorted genes."""
+        species = np.repeat(np.arange(len(starts) - 1), np.diff(starts))
+        return np.array([self.simes(p[clusters == c]) * np.sum(species == species[clusters == c][0]) / np.sum(clusters == c) for c in range(clusters.max() + 1)])
+
+    def test_p_filter_within_reports_the_largest_set_that_satisfies_both_layers(self):
+        reported = 0
+        for _ in range(40):
+            p, species, clusters = self.species(n_species=4, genes=(1, 9))
+            clusters = np.unique(species * 100 + clusters % 3, return_inverse=True)[1]
+            p, clusters, starts = self.sorted(p, species, clusters)
+            level = self.rng.choice([-1, .1, .4, .9], 4)
+            found = p_filter_within(p, clusters, starts, self.needed(p, clusters, starts), level)
+            expected = set().union(*(self.largest_set(p, clusters, np.arange(starts[i], starts[i + 1]), level[i]) for i in range(4)))
+            self.assertEqual(set(np.flatnonzero(found)), expected)
+            reported += len(expected)
+        self.assertGreater(reported, 100)
+
+    def test_p_filter_within_with_single_gene_clusters_is_bh(self):
+        p, species, _ = self.species()
+        p, genes, starts = self.sorted(p, species, np.arange(len(p)))
+        found = p_filter_within(p, np.arange(len(p)), starts, self.needed(p, np.arange(len(p)), starts), np.full(len(starts) - 1, .1))
+        np.testing.assert_array_equal(found, bh_within(p, np.repeat(np.arange(len(starts) - 1), np.diff(starts)), .1))
+
+    def tree(self, p, species, clusters, share, a):
+        """Definition of tree_reports at one level a, with the genes in any order."""
+        found, m = np.zeros(len(p), dtype=bool), species.max() + 1
+        for i in range(m):
+            genes = np.flatnonzero(species == i)
+            if self.simes(p[genes]) <= a:
+                genes = genes[np.argsort(p[genes], kind="stable")]
+                local = np.unique(clusters[genes], return_inverse=True)[1]
+                starts = np.array([0, len(genes)])
+                found[genes] = p_filter_within(p[genes], local, starts, self.needed(p[genes], local, starts), np.array([min(1, a / share[i])]))
+        return found, (found.sum(), len(set(clusters[found])), len(set(species[found])))
+
+    def test_tree_reports_match_their_definition(self):
+        p, species, clusters = self.species()
+        order = np.lexsort((p, species))
+        share = self.rng.choice([.2, .6, 1.], species.max() + 1)
+        masks, counts = tree_reports(*self.sorted(p, species, clusters), share)
+        for k in (0, 10, 20, 25):
+            found, expected = self.tree(p, species, clusters, share, TREE_LEVELS[k])
+            np.testing.assert_array_equal(masks[k], found[order])
+            self.assertEqual(tuple(counts[k]), expected)
+        self.assertGreater(counts[25, 1], counts[25, 2])
+
+    def test_two_trees_match_their_definition(self):
+        both = bound = 0
+        for _ in range(15):
+            p, species, clusters = self.species(n_species=12)
+            adjusted = np.minimum(1, np.round(self.rng.random(len(p)) ** self.rng.choice([1, 12], len(p), p=[.7, .3]), 5) + 1e-6)
+            chance = [self.rng.integers(0, 3, (10, len(TREE_LEVELS), 3)).cumsum(axis=1) * [9, 3, 1] // 24 for _ in range(2)]
+            null = [min(1, (1 + np.sum(p[species == i] > .01)) / (np.sum(species == i) * .99)) for i in range(12)]
+            np.testing.assert_allclose(null_share(*self.sorted(p, species, clusters)[::2], .01), null)
+            union, parts = np.zeros(len(p), dtype=bool), 0
+            for tree, (evidence, share) in enumerate(((p, null), (np.where(p <= .01, adjusted, 1.), np.ones(12)))):
+                kept, largest = np.zeros(len(p), dtype=bool), -1
+                for k, a in enumerate(TREE_LEVELS):
+                    found, (genes, units, n_species) = self.tree(evidence, species, clusters, share, a)
+                    V = chance[tree][:, k]
+                    pairs = zip(V.T, (genes, units, n_species)) if tree == 0 else ((V[:, 0], units), (V[:, 2], n_species))
+                    if found.any() and all(np.mean([min(1, v / R) for v in false]) <= .4 / 4 for false, R in pairs):
+                        kept, largest = found, k
+                bound += 0 <= largest < len(TREE_LEVELS) - 1
+                union, parts = union | kept, parts + kept.any()
+            np.testing.assert_array_equal(two_trees(p, adjusted, species, clusters, chance, alpha=.4), union)
+            both += parts == 2
+        self.assertGreater(min(both, bound), 2)  # lists with findings of both trees, and trees that the shuffles stop before the last level
+
+
+class OverlappingGroupTests(unittest.TestCase):
+    """E28: parents (pathways) that share genes, against direct definitions with sets and loops."""
+
+    def example(self, rng, n_genes=40, n_parents=12):
+        """Random overlapping parents (every gene in at least one), a cluster per copy, a family per parent, and p-values with signal."""
+        member = rng.random((n_genes, n_parents)) < .15
+        member[np.arange(n_genes), rng.integers(n_parents, size=n_genes)] = True
+        member = member[:, member.any(axis=0)]
+        parents, genes = np.nonzero(member.T)
+        clusters = np.unique(parents * 100 + rng.integers(4, size=len(genes)), return_inverse=True)[1]
+        families = np.unique(rng.integers(6, size=member.shape[1]), return_inverse=True)[1]
+        p = rng.uniform(size=n_genes) ** np.where(rng.random(n_genes) < .4, 6, 1)
+        return p, genes, parents, clusters, families
+
+    def simes_p(self, values):
+        """Simes p-value of a list."""
+        return min(1, min(len(values) * value / rank for rank, value in enumerate(sorted(values), 1)))
+
+    def bh_set(self, values, level):
+        """Keys rejected by BH among a dict key -> p-value."""
+        cuts = [value for value in values.values() if value <= level * sum(v <= value for v in values.values()) / len(values)]
+        return {key for key, value in values.items() if cuts and value <= max(cuts)}
+
+    def tree(self, p, genes, parents, clusters, families, q):
+        """Definition of tree_bh_overlapping: reported genes and kept parents."""
+        copies = lambda parent, cluster=None: [g for g, a, c in zip(genes, parents, clusters) if a == parent and cluster in (None, c)]
+        inside = {a: {c: self.simes_p(p[copies(a, c)]) for c in set(clusters[parents == a])} for a in set(parents)}
+        Q = {a: self.simes_p(list(values.values())) for a, values in inside.items()}
+        m = len(Q)
+        if families is None:
+            top = self.bh_set(Q, q)
+        else:
+            # The largest rejection set (threshold at one of the p-values) whose estimated false share m t / families is at most q
+            hit = lambda t: {families[a] for a in Q if Q[a] <= t}
+            passing = [len(hit(t)) for t in Q.values() if m * t / len(hit(t)) <= q]
+            t = q * max(passing) / m if passing else -1
+            top = {min((a for a in Q if families[a] == f), key=lambda a: (Q[a], a)) for f in hit(t)}
+        found = set()
+        for a in top:
+            kept = self.bh_set(inside[a], q * len(top) / m)
+            for c in kept:
+                found |= self.bh_set({g: p[g] for g in copies(a, c)}, q * len(top) / m * len(kept) / len(inside[a]))
+        return found, top
+
+    def test_tree_of_copies_matches_its_definition(self):
+        rng = np.random.default_rng(281)
+        reported = 0
+        for _ in range(150):
+            p, genes, parents, clusters, families = self.example(rng)
+            for q in (.1, .3):
+                for family in (None, families):
+                    found, kept = tree_bh_overlapping(p, genes, parents, clusters, family, q)
+                    expected = self.tree(p, genes, parents, clusters, family, q)
+                    self.assertEqual((set(np.flatnonzero(found)), set(np.flatnonzero(kept))), expected)
+                    # Without clusters: the same as clusters of one gene each, because Simes of single genes is their p-value
+                    single = tree_bh_overlapping(p, genes, parents, np.arange(len(genes)), family, q)
+                    direct = tree_bh_overlapping(p, genes, parents, None, family, q)
+                    np.testing.assert_array_equal(single[1], direct[1])
+                    np.testing.assert_array_equal(single[0], direct[0])
+                    reported += len(expected[0])
+        self.assertGreater(reported, 500)
+
+    def test_limiting_cases(self):
+        rng = np.random.default_rng(282)
+        for _ in range(60):
+            p, genes, parents, clusters, families = self.example(rng)
+            alone = np.arange(len(families))
+            # One parent per family: Focused BH is BH
+            np.testing.assert_array_equal(np.sort(one_per_group(p, np.arange(len(p)), .2)), np.sort(step_up(p, .2)))
+            for groups in (None, clusters):
+                for a, b in zip(tree_bh_overlapping(p, genes, parents, groups, alone, .2), tree_bh_overlapping(p, genes, parents, groups, None, .2)):
+                    np.testing.assert_array_equal(a, b)
+            # One parent per gene: the methods of E27
+            species = np.sort(rng.integers(5, size=len(p)))
+            species = np.unique(species, return_inverse=True)[1]
+            sal = np.unique(species * 100 + rng.integers(3, size=len(p)), return_inverse=True)[1]
+            parent = np.empty(sal.max() + 1, dtype=int)
+            parent[sal] = species
+            identity = np.arange(len(p))
+            np.testing.assert_array_equal(tree_bh_overlapping(p, identity, species, None, None, .2)[0],
+                                          discoveries(p, species, np.bincount(species), None, .2))
+            np.testing.assert_array_equal(tree_bh_overlapping(p, identity, species, sal, None, .2)[0],
+                                          discoveries(p, sal, np.bincount(sal), (parent, np.bincount(parent)), .2))
+            np.testing.assert_array_equal(bh_min_share_overlapping(p, identity, species, .3, .2)[0], bh_min_share(p, species, .3, .2))
+
+    def test_every_kept_parent_reports_a_gene_and_groups_keep_one_parent(self):
+        rng = np.random.default_rng(283)
+        for _ in range(60):
+            p, genes, parents, clusters, families = self.example(rng)
+            found, kept = tree_bh_overlapping(p, genes, parents, clusters, families, .3)
+            self.assertTrue(np.all(np.bincount(parents, found[genes])[kept] > 0))
+            self.assertLessEqual(np.bincount(families[kept], minlength=1).max(), 1)
+            np.testing.assert_array_equal(np.flatnonzero(found), np.unique(genes[found[genes]]))
+
+    def test_dagger_matches_its_definition(self):
+        rng = np.random.default_rng(284)
+        n_found = 0
+        for _ in range(150):
+            p, genes, parents, _, _ = self.example(rng)
+            L, m = len(p), parents.max() + 1
+            children = [set(genes[parents == a]) for a in range(m)]
+            above = [{a for a in range(m) if g in children[a]} for g in range(L)]
+            leaves = [sum(1 / len(above[g]) for g in children[a]) for a in range(m)]
+            nodes = [1 + value for value in leaves]
+            Q = [self.simes_p([p[g] for g in children[a]]) for a in range(m)]
+            for q in (.1, .3):
+                # Equations 5a and 6a of the paper, layer by layer
+                level = lambda a, r: q * leaves[a] / L * (nodes[a] + r - 1) / nodes[a]
+                first = max([r for r in range(1, m + 1) if sum(Q[a] <= level(a, r) for a in range(m)) >= r], default=0)
+                top = {a for a in range(m) if first and Q[a] <= level(a, first)}
+                allowed = [g for g in range(L) if above[g] <= top]
+                second = max([r for r in range(1, L + 1) if sum(p[g] <= q / L * (r + len(top)) for g in allowed) >= r], default=0)
+                expected = {g for g in allowed if second and p[g] <= q / L * (second + len(top))}
+                found, rejected = dagger(p, genes, parents, q)
+                self.assertEqual((set(np.flatnonzero(found)), set(np.flatnonzero(rejected))), (expected, top))
+                n_found += len(expected)
+        self.assertGreater(n_found, 200)
+
+    def test_overlapping_filter_matches_its_definition(self):
+        rng = np.random.default_rng(285)
+        for _ in range(60):
+            p, genes, parents, _, _ = self.example(rng)
+            found = set(np.flatnonzero(bh(p, alpha=.2)))
+            members = [set(genes[parents == a]) for a in range(parents.max() + 1)]
+            kept = {a for a, inside in enumerate(members) if len(inside & found) >= .4 * len(inside) and inside & found}
+            result = bh_min_share_overlapping(p, genes, parents, .4, .2)
+            self.assertEqual((set(np.flatnonzero(result[0])), set(np.flatnonzero(result[1]))),
+                             ({g for g in found if any(g in members[a] for a in kept)}, kept))
 
 
 if __name__ == "__main__":

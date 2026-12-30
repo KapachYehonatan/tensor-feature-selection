@@ -98,6 +98,10 @@ case).
   method colours inside a plot function: add a new method to `METHOD_COLORS` first. Cohort distributions are drawn
   with `cohort_boxes` (the E15 boxplot) or, in busy figures, `cohort_ranges` (point-range: cohort dots, median
   and quartiles; E19), not a fitted-normal interval.
+- Axis ranges, in every figure: scale each axis to the range of the values actually drawn, never to a fixed or theoretical
+  range (no forced 0 or 1). Subplots that show the same measure share one uniform range, from the smallest to the largest
+  value in any of them (`shared_range` in `reporting/plots.py`). If that range spans orders of magnitude, use a log axis.
+  Exception: bars start at 0, because their length is the value.
 - At the end of each logged step, suggest a commit so the entry can cite it. Commit only
   when I say so.
 

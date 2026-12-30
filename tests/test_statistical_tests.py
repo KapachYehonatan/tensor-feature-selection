@@ -5,8 +5,8 @@ import unittest
 import numpy as np
 from scipy import sparse, stats
 
-from methods.statistical_tests import (bins_evalue, mann_whitney, mann_whitney_exact, mann_whitney_one_sided,
-                                       pooled_t_test, two_part_exact, value_bins)
+from methods.statistical_tests import (LOADING_RANGE, beyond_shift, bins_evalue, factor_loadings, mann_whitney, mann_whitney_exact,
+                                       mann_whitney_one_sided, pooled_t_test, species_shifts, two_part_exact, value_bins)
 
 
 class MannWhitneyTests(unittest.TestCase):
@@ -173,6 +173,52 @@ class BinsEValueTests(unittest.TestCase):
                 expected[:, column] = nonzero & (values[:, column] > np.median(values[nonzero, column]))
         np.testing.assert_array_equal(high.toarray(), expected)
         np.testing.assert_array_equal(bin_sizes.sum(axis=1), 30)
+
+
+class SpeciesShiftTests(unittest.TestCase):
+    def setUp(self):
+        self.rng = np.random.default_rng(263)
+
+    def test_loadings_are_the_correlations_with_the_first_principal_component(self):
+        shared = self.rng.normal(size=(40, 1))
+        values = np.maximum(0, np.round(shared + self.rng.normal(size=(40, 15)), 1))
+        loadings, ranks = factor_loadings(values)
+        expected_ranks = stats.rankdata(values, axis=0)
+        component = np.linalg.svd(stats.zscore(expected_ranks, axis=0))[0][:, 0]
+        expected = np.array([np.corrcoef(component, column)[0, 1] for column in expected_ranks.T])
+        np.testing.assert_allclose(loadings * np.sign(loadings[0]), np.clip(expected * np.sign(expected[0]), -LOADING_RANGE[1], LOADING_RANGE[1]), atol=1e-10)
+        np.testing.assert_allclose(ranks.T @ ranks, np.corrcoef(expected_ranks.T), atol=1e-12)
+
+    def test_shuffled_scores_have_the_rank_correlations(self):
+        # The model behind the adjustment: over label shuffles the Mann-Whitney scores are correlated like the ranks
+        values = self.rng.normal(size=(30, 1)) + self.rng.normal(size=(30, 4))
+        _, ranks = factor_loadings(values)
+        labels = self.rng.permuted(np.tile(np.arange(30) < 12, (40000, 1)), axis=1)
+        np.testing.assert_allclose(np.corrcoef((labels @ ranks).T), ranks.T @ ranks, atol=.03)
+
+    def test_first_fit_minimises_the_absolute_deviations(self):
+        starts, b, z = np.array([0, 7, 8, 28]), self.rng.uniform(-.9, .9, 28), self.rng.normal(size=28)
+        shifts = species_shifts(z, b, starts, rounds=1)
+        for i in range(3):
+            genes = slice(starts[i], starts[i + 1])
+            loss = lambda w: np.abs(z[genes] - b[genes] * w).sum()
+            self.assertAlmostEqual(loss(shifts[i]), min(loss(w) for w in z[genes] / b[genes]))
+
+    def test_a_signal_in_a_minority_of_the_genes_leaves_the_shift_unchanged(self):
+        b = self.rng.uniform(.6, .9, 200)
+        z = 1.5 * b + np.sqrt(1 - b ** 2) * self.rng.normal(size=200)
+        z[:60] += 6
+        shift = species_shifts(z, b, np.array([0, 200]))[0]
+        self.assertAlmostEqual(shift, 1.5, delta=.15)
+        self.assertGreater(species_shifts(z, b, np.array([0, 200]), rounds=1)[0], shift)  # the first fit is pulled towards the signal
+        scores = beyond_shift(z, b, np.full(200, shift))
+        self.assertGreater(scores[:60].min(), np.quantile(scores[60:], .99))
+
+    def test_beyond_shift_by_hand_and_in_its_limits(self):
+        z, b, w = np.array([3., -3., 1., 0.]), np.array([.6, .6, .6, .6]), np.array([2., 2., 2., 2.])
+        np.testing.assert_allclose(beyond_shift(z, b, w), [1.8 / .8, 1.8 / .8, 0, 0])  # both directions count alike
+        np.testing.assert_allclose(beyond_shift(z, b, -w), beyond_shift(z, -b, w))  # the sign of a loading has no meaning
+        np.testing.assert_allclose(beyond_shift(z, b, 0 * w), np.abs(z) / .8)
 
 
 if __name__ == "__main__":

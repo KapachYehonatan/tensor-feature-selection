@@ -101,22 +101,21 @@ def planted_genes(kind, species, modules, rng):
     return signals
 
 
-def design_b(kind, index):
-    """One list of design B: shuffled labels with a planted signal.
+def planted_species(kind, index, scale=SCALE, shift=PREVALENCE_SHIFT):
+    """Plant the signal of one list of design B, species by species.
 
     Args:
         kind: One of KINDS.
         index: Position of the label shuffle (0..N_LISTS-1).
+        scale, shift: Strength of the signal (implant). The same genes and samples are drawn at every strength.
 
-    Returns:
-        p-value per gene, mask of the associated genes, SAL and Random clusters refitted in the planted species, checks.
+    Yields:
+        Per planted species: its genes, their abundances with the signal (samples × genes), the columns that carry it, and the
+        planted direction of each of these columns (1: higher in cases, -1: lower).
     """
     X, y, species = SHARED["X"], SHARED["Y"][index], SHARED["species"]
-    rng = np.random.default_rng([SEED, FIVE.index(SHARED["dataset"]), KINDS.index(kind), index])
-    signals = planted_genes(kind, species, SHARED["levels"]["main"]["r = 0.7"], rng)
-    p, sal, random_clusters = SHARED["P"][1 + index].copy(), SHARED["sal"].copy(), SHARED["random"].copy()
-    associated, offset, effects = np.zeros(len(p), dtype=bool), len(p), []
-    for k, signal in enumerate(signals):
+    rng = np.random.default_rng([SEED, SHARED["position"], KINDS.index(kind), index])
+    for k, signal in enumerate(planted_genes(kind, species, SHARED["levels"]["main"]["r = 0.7"], rng)):
         genes = np.flatnonzero(species == species[signal[0]])
         values = X[:, genes].toarray()
         columns = np.searchsorted(genes, signal)
@@ -124,8 +123,27 @@ def design_b(kind, index):
         direction = np.empty(len(columns))
         for g, group in enumerate(groups):
             cases_up = (k + g) % 2 == 0
-            values[:, group] = implant(values[:, group], y == cases_up, rng)
+            values[:, group] = implant(values[:, group], y == cases_up, rng, scale, shift)
             direction[np.isin(columns, group)] = 1 if cases_up else -1
+        yield genes, values, columns, direction
+
+
+def design_b(kind, index, scale=SCALE, shift=PREVALENCE_SHIFT, refit=True):
+    """One list of design B: shuffled labels with a planted signal (planted_species).
+
+    Args:
+        kind, index, scale, shift: As in planted_species.
+        refit: Refit the SAL and Random clusters of the planted species. If False, the clusters returned are those of
+            the unplanted data (for runs that score no method with clusters).
+
+    Returns:
+        p-value per gene, mask of the associated genes, SAL and Random clusters refitted in the planted species, checks.
+    """
+    y = SHARED["Y"][index]
+    p, sal, random_clusters = SHARED["P"][1 + index].copy(), SHARED["sal"].copy(), SHARED["random"].copy()
+    associated, offset, effects = np.zeros(len(p), dtype=bool), len(p), []
+    for genes, values, columns, direction in planted_species(kind, index, scale, shift):
+        signal = genes[columns]
         Z = sparse.csc_matrix(values[:, columns])
         p[signal] = mann_whitney_exact(Z, workers=1)(y[None])[0]
         associated[signal] = True
@@ -134,6 +152,8 @@ def design_b(kind, index):
         auroc = (pooled_ranks(Z, 1)[0].T @ (y - y.mean())) / (n1 * n0) * direction
         prevalence = ((values[:, columns] > 0)[y == 1].mean(axis=0) - (values[:, columns] > 0)[y == 0].mean(axis=0)) * direction
         effects.append(np.column_stack([auroc, prevalence, p[signal] <= .01]))
+        if not refit:
+            continue
         # Planting changes correlations: refit the clusters of this species
         local = same_data_clusters(values, np.zeros(len(genes), dtype=int))
         sal[genes] = offset + local
@@ -309,8 +329,9 @@ def prepare(dataset, workers, families=FAMILIES, first=0):
     for family, (reference, method) in families.items():
         levels[family], mask = discovery_levels(ids, species, reference, method)
         held = mask if family == "main" else held
-    SHARED.update(dataset=dataset, X=X, Y=Y, P=P, species=species, species_sizes=np.bincount(species), levels=levels,
-                  held=held, sal=groupings[LINKAGE][0], random=groupings[RANDOM][0], truth=true_direction != 0,
+    SHARED.update(dataset=dataset, position=FIVE.index(dataset), X=X, Y=Y, P=P, species=species,
+                  species_sizes=np.bincount(species), levels=levels, held=held, sal=groupings[LINKAGE][0],
+                  random=groupings[RANDOM][0], truth=true_direction != 0,
                   hit=(true_direction != 0) & (true_direction == cohort["direction"]),
                   kept=np.bincount(species, true_direction != 0) > 0)
 
