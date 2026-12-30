@@ -49,7 +49,7 @@ PARTS = EXPERIMENT.tables / "parts"
 SHARED = {}  # the cohort's arrays, read by the forked workers
 
 
-def implant(block, up, rng, scale=SCALE, shift=PREVALENCE_SHIFT):
+def implant(block, up, rng, scale=SCALE, shift=PREVALENCE_SHIFT, present=None):
     """Plant one signal in the genes of one block (signal implantation, Wirbel et al. 2024).
 
     The block is present in a sample if at least half of its genes are non-zero. A share of the samples of the other
@@ -62,11 +62,13 @@ def implant(block, up, rng, scale=SCALE, shift=PREVALENCE_SHIFT):
         rng: Random generator.
         scale: Abundance scaling factor.
         shift: Share of the present samples of the other group that is exchanged (prevalence shift).
+        present: Boolean mask of the samples that have the block, if given (E29: a species is present if any of its genes is).
 
     Returns:
         The changed block (a copy).
     """
-    present = (block > 0).mean(axis=1) >= .5
+    if present is None:
+        present = (block > 0).mean(axis=1) >= .5
     donors = rng.permutation(np.flatnonzero(present & ~up))
     receivers = rng.permutation(np.flatnonzero(~present & up))
     n = min(round(shift * len(donors)), len(receivers))

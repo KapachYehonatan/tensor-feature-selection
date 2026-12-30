@@ -45,6 +45,14 @@ METHOD_COLORS = {
     "Focused BH pathway → gene": "#008300",
     "Focused BH, SAL": "#5b2a86",
     "DAGGER": "#2a78d6",
+    # E29: the flat tables, and TreeBH with other combinations of the p-values (chosen to stay apart under colour blindness)
+    "Flat + BH": "#333333",
+    "TreeBH": "#ff7f0e",
+    "TreeBH + SAL": "#17becf",
+    "TreeBH-CCT": "#067979",
+    "TreeBH-CCT + SAL": "#9e68d3",
+    "TreeBH-PC": "#b83509",
+    "TreeBH-PC + SAL": "#790679",
 }
 
 PALETTE = {"Bacteria-collapsed": "tab:orange", "Gene-collapsed": "tab:green", "Bernoulli-join": "tab:blue"}
@@ -2000,6 +2008,53 @@ def plot_planted_tradeoff(experiment, rows, kinds, methods, q, title, filename):
     shared_range(axes, "x")
     method_legend(fig, methods, [Line2D([], [], color="dimgray", ls="--", lw=1.2, label=f"nominal level q = {q:.2f}")])
     fig.suptitle(f"{title}\n(small dots: {rows.dataset.nunique()} cohorts; large marker: median; ellipse: central half of a fitted normal)", fontsize=11)
+    fig.tight_layout()
+    save_figure(fig, experiment, filename)
+
+
+def plot_level_measures(experiment, rows, measures, levels, methods, title, filename, q=None, size=(1.9, 2.9)):
+    """E29: one row of panels per measure, one column per discovery level, all methods side by side in every scenario.
+
+    Args:
+        experiment: The Experiment.
+        rows: One row per level, scenario, method and cohort, with a column per measure. The scenarios keep the order of the rows.
+        measures: Column -> name of the y axis.
+        levels: Level name -> display name.
+        methods: Method name -> display name.
+        title: Title of the figure.
+        filename: Name of the figure.
+        q: Nominal level, drawn in the panels of the measures whose name contains FDR.
+        size: Width per scenario and height per measure.
+    """
+    scenarios = {level: list(dict.fromkeys(rows[rows.level == level].scenario)) for level in levels}
+    fig, axes = plt.subplots(len(measures), len(levels), figsize=(size[0] * sum(map(len, scenarios.values())) + 1, size[1] * len(measures)), squeeze=False,
+                             gridspec_kw=dict(width_ratios=[len(names) for names in scenarios.values()]))
+    rng, offsets = np.random.default_rng(0), np.linspace(-.33, .33, len(methods))
+    for row_axes, (column, label) in zip(axes, measures.items()):
+        for ax, (level, level_label) in zip(row_axes, levels.items()):
+            part = rows[rows.level == level]
+            for k, (method, offset, marker) in enumerate(zip(methods, offsets, METHOD_MARKERS)):
+                one = part[part.method == method]
+                values = [one[one.scenario == name][column].dropna().to_numpy() for name in scenarios[level]]
+                cohort_ranges(ax, values, np.arange(len(values)) + offset, [METHOD_COLORS[method]] * len(values), .02, rng, marker)
+            if q is not None and "FDR" in label:
+                ax.axhline(q, color="dimgray", ls="--", lw=1.1, zorder=1)
+            for x in range(1, len(scenarios[level])):
+                ax.axvline(x - .5, color="lightgray", lw=.8, zorder=0)
+            ax.set_xticks(range(len(scenarios[level])), [name.replace(", ", "\n").replace(" species", "\nspecies").replace("Replicated ", "Replicated\n").replace("linked units", "linked\nunits") for name in scenarios[level]], fontsize=8.5)
+            ax.set_xlim(-.5, len(scenarios[level]) - .5)
+            tidy_axes(ax)
+            if ax in axes[0]:
+                ax.set_title(level_label, fontsize=11)
+            if ax in axes[-1]:
+                ax.set_xlabel("Scenario")
+            if ax is not row_axes[0]:
+                ax.tick_params(labelleft=False)
+        row_axes[0].set_ylabel(label)
+        shared_range(row_axes)
+    n = rows.dataset.nunique()
+    method_legend(fig, methods, [Line2D([], [], color="dimgray", ls="--", lw=1.1, label=f"nominal level q = {q:.2f}")] if q is not None else [])
+    fig.suptitle(title + (f"\n(one cohort: {rows.dataset.iloc[0]})" if n == 1 else f"\n(small dots: {n} cohorts; large marker: median; bar: quartiles)"), fontsize=11)
     fig.tight_layout()
     save_figure(fig, experiment, filename)
 

@@ -259,6 +259,81 @@ def tree_bh_overlapping(p, genes, parents, clusters=None, parent_groups=None, al
     return np.bincount(genes, kept_copies) > 0, np.bincount(parents, kept_copies) > 0
 
 
+@njit(cache=True)
+def simes_partial_conjunction(p, order, groups, sizes, needed):
+    """Partial conjunction p-value of every group (Benjamini and Heller 2008, with Simes): small if at least r of its n hypotheses are false. It is Simes
+    over the n - r + 1 largest p-values, min_(k >= r) (n - r + 1) p_(k) / (k - r + 1).
+
+    Args:
+        p, order, groups, sizes: As in simes.
+        needed: r per group, 1..n.
+
+    Returns:
+        P-value per group.
+    """
+    seen, combined = np.zeros(len(sizes), np.int64), np.ones(len(sizes))
+    for i in order:
+        group = groups[i]
+        seen[group] += 1
+        place = seen[group] - needed[group] + 1
+        if place > 0:
+            combined[group] = min(combined[group], (sizes[group] - needed[group] + 1) * p[i] / place)
+    return combined
+
+
+def cauchy_combination(p, groups, sizes, truncation=.01):
+    """Truncated Cauchy combination p-value of every group (Liu and Xie 2020; Fang et al. 2023). The exact test gives p-values of 1, which are minus infinity
+    on the Cauchy scale, so p-values above 1 - d count as 1 - d. d = min(truncation, 1/n) (the 1/n is ours) keeps the standard Cauchy law close enough: with a
+    fixed d the test becomes too liberal in large groups.
+
+    Args:
+        p, groups, sizes: As in simes.
+        truncation: Largest d.
+
+    Returns:
+        P-value per group; a group of one keeps its p-value.
+    """
+    capped = np.minimum(p, 1 - np.minimum(truncation, 1 / sizes)[groups])
+    mean = np.bincount(groups, 1 / np.tan(np.pi * capped), minlength=len(sizes)) / sizes  # 1 / tan(pi p) = tan(pi (1/2 - p)), exact for tiny p
+    combined = np.where(mean > 0, np.arctan(1 / np.where(mean > 0, mean, 1)) / np.pi, .5 - np.arctan(mean) / np.pi)
+    alone = sizes[groups] == 1
+    combined[groups[alone]] = p[alone]
+    return combined
+
+
+def unit_p_values(p, units, clusters=None, adjusted=False, combination="simes", share=.10):
+    """P-value of every unit (E29): Simes over its genes, or Simes over the Simes p-values of its clusters. TreeBH reports a unit if and only if BH selects
+    this p-value: a unit with p-value at most a has a cluster and a gene that pass at level a (likewise with adjusted, and BY in every step). With another
+    combination the unit is reported by BH over its p-value, and nothing is claimed about the genes inside.
+
+    Args:
+        p: P-value per copy of a gene.
+        units: Unit (0..m-1) per copy.
+        clusters: Cluster (0..c-1) per copy, each inside one unit (None: no clusters).
+        adjusted: Multiply every Simes p-value of n p-values by 1 + 1/2 + ... + 1/n, which makes it valid under any dependence (BY).
+        combination: "simes"; "cct", the Cauchy combination in every step; or "pc", Simes inside the clusters and a partial conjunction over what is
+            combined into the unit: at least a share of its genes (with clusters: of its clusters) is associated.
+        share: The share of "pc"; r is n times the share, rounded up.
+
+    Returns:
+        P-value per unit.
+    """
+    def combine(values, groups, last=True):
+        """Combined p-value of every group; last: the step that gives the unit's p-value."""
+        sizes = np.bincount(groups)
+        if combination == "cct":
+            return cauchy_combination(values, groups, sizes)
+        if combination == "pc" and last:
+            return simes_partial_conjunction(values, np.argsort(values), groups, sizes, np.ceil(share * sizes - 1e-9).astype(np.int64))
+        combined = simes(values, np.argsort(values), groups, sizes)
+        return np.minimum(1, combined * np.cumsum(1 / np.arange(1, sizes.max() + 1))[sizes - 1]) if adjusted else combined
+    if clusters is None:
+        return combine(p, units)
+    unit_of = np.empty(clusters.max() + 1, dtype=np.int64)
+    unit_of[clusters] = units
+    return combine(combine(p, clusters, last=False), unit_of)
+
+
 def dagger(p, genes, parents, alpha=.10):
     """DAGGER (Ramdas, Chen, Wainwright & Jordan, arXiv 1709.10250) on two layers, parents with Simes p-values and genes: one FDR over
     both. A gene is tested only if all its parents are rejected.

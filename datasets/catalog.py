@@ -14,6 +14,9 @@ ADDED_DATASETS = ("WallenZD_2022", "BoktorJC_2023", "NishiwakiH_2024", "MetaCard
 # the four added cohorts. Experiments from E17 on use it; REAL_DATASETS stays for E1-E16.
 DROPPED_DATASETS = ("YeZ_2018", "KarlssonFH_2013", "NagySzakalD_2017", "FengQ_2015", "HMP_2019_ibdmdb_unique")
 COHORTS = tuple(name for name in REAL_DATASETS if name not in DROPPED_DATASETS) + ADDED_DATASETS
+# The ASAP-MAC cohorts: most samples have zeros for species that are present, because the source gave HUMAnN the species of another
+# sample (research log, 2026-12-30). Labels are right, results with the real labels are not reliable. Not used from E29 on.
+WRONG_ZEROS = ("JoS_2022", "WallenZD_2022", "BoktorJC_2023", "NishiwakiH_2024", "DuruIC_2024")
 # E23 (power, leaving one cohort out): cohorts of one disease with n >= 100 and >= 40 per class. Those with fewer than
 # 1,000 BH discoveries are dropped by the experiment. FengQ_2015 and the last four exports are used in E23 only.
 POWER_COHORTS = {

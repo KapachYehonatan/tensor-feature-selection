@@ -1087,3 +1087,27 @@ Question: which published procedures test a hierarchy in which a gene has severa
 *Data*
 - **HUMAnN 3.9 pathway files** (`metacyc_reactions_level4ec_only.uniref.bz2`, `metacyc_pathways_structured_filtered_v24_subreactions`): reactions with their UniRef90 families, and pathways with their reactions, as HUMAnN uses by default. Our copy and its origin are in `cache/annotations/metacyc/`.
 - **GSEABenchmarkeR** ([Bioconductor vignette](https://bioconductor.org/packages/GSEABenchmarkeR); read): 42 public human expression data sets, each with a disease and its target KEGG pathway (Tarca et al.). A possible example outside the microbiome.
+
+## How signals are planted, and how many units differ in real data (search 2026-12-30, for E29)
+Question: which share of the features, which strengths and which scenarios do published simulations use, and what do real studies report? *Read* = the paper's own text, in the parts used.
+
+*Planted signals*
+- **Wirbel et al. 2024** (entry above; read again): 10% of the features, random groups, scaling 2 and prevalence shift 0.2 as the single moderate setting; targets among all features or only low-abundance ones (75th percentile equal to 0).
+- **MaAsLin 2** (Mallick et al. 2021, [PMC8714082](https://pmc.ncbi.nlm.nih.gov/articles/PMC8714082); read): 10% of the features, fold change 1, 2, 5, 10, then renormalized. **MaAsLin 3** ([PMC12982127](https://pmc.ncbi.nlm.nih.gov/articles/PMC12982127); read): 10% of the feature-metadata pairs, half of them negative.
+- **Yang & Chen 2022** ([PMC9392415](https://pmc.ncbi.nlm.nih.gov/articles/PMC9392415); read): 5, 10 and 20% of the taxa, abundant or rare ones. **Cappellato et al. 2022** ([PMC9488820](https://pmc.ncbi.nlm.nih.gov/articles/PMC9488820); read): 5, 15 and 20%, fold change 2 to 5. **LinDA** (Zhou et al. 2022, [PMC9012043](https://pmc.ncbi.nlm.nih.gov/articles/PMC9012043); read): 5 and 20%.
+- **Not found:** a benchmark that plants whole pathways or Pfams in species-stratified tables.
+
+*Real studies*
+- **Thomas et al. 2019** ([PMC9533319](https://pmc.ncbi.nlm.nih.gov/articles/PMC9533319); read): 173 of 590 pathways associated with colorectal cancer (136 higher in cases, 37 in controls), meta-analysis.
+- **Wirbel et al. 2019** ([PMC7984229](https://pmc.ncbi.nlm.nih.gov/articles/PMC7984229); read): 94 of 849 species at FDR 0.005, meta-analysis of eight studies.
+- **Morgan et al. 2012** ([PMC3506950](https://pmc.ncbi.nlm.nih.gov/articles/PMC3506950); read): in inflammatory bowel disease 12% of the pathways change, against 2% of the genera.
+- **Piccinno et al. 2025** ([PMC12283368](https://pmc.ncbi.nlm.nih.gov/articles/PMC12283368); read): in 62 of 179 species, strains carry at least one gene family more or less often in colorectal cancer, typically without a change of the species. The reason for the scenario "strain change".
+- **FishTaco** (Manor & Borenstein 2017, [PMC5316541](https://pmc.ncbi.nlm.nih.gov/articles/PMC5316541); read): several taxa drive a functional shift while others attenuate it. The reason for the scenario "mixed copies".
+- **Our 12 cohorts** (exploratory look, `outputs/3_test/looks/2026-12-30_real_signal/`): share of units rejected by BH at 0.10 in the published tables, median over cohorts: species 21%, pathways 14%, Pfams 24%; range 0 to 92%.
+
+## Combining p-values: Cauchy and partial conjunction (search 2026-12-30, for E29)
+- **Cauchy combination test** (Liu & Xie 2020, *JASA* 115, [arXiv 1808.09011](https://arxiv.org/abs/1808.09011); **ACAT**, Liu et al. 2019, entry above). Used here for TreeBH-CCT. The authors' [ACAT code](https://github.com/yaowuliu/ACAT/blob/master/R/ACAT.R) (read) only warns about p-values of exactly 1; [STAAR's CCT](https://github.com/xihaoli/STAAR/blob/master/R/CCT.R) (read) returns 1 for the whole set.
+- **Truncated Cauchy** (Fang, Chang, Park & Tseng 2023, *Statistica Sinica* 33, [arXiv 2103.12967](https://arxiv.org/abs/2103.12967); section 2.2 read). P-values above $1 - \delta$ count as $1 - \delta$, for example $\delta = 0.01$. Its null law is no longer the standard Cauchy; they use a limit theorem or importance sampling. We use $\delta = \min(0.01, 1/n)$ with the standard law instead (*ours*, checked by simulation).
+- **Positive Cauchy** ([arXiv 2410.10345](https://arxiv.org/abs/2410.10345); read in part): another answer to large p-values, not used.
+- **Partial conjunction with Simes** (Benjamini & Heller 2008, *Biometrics* 64; formula read in [arXiv 2105.09032](https://arxiv.org/abs/2105.09032), sections 1 and 2): apply the combination to the $m - u + 1$ largest p-values. The same paper studies when BH over such p-values controls the FDR.
+- **Not found:** a published rule for choosing $u$ as a share of the genes of a species, pathway or Pfam.

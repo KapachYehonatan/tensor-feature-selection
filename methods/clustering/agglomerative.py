@@ -21,7 +21,7 @@ import heapq
 
 from numba import njit
 import numpy as np
-from scipy import sparse
+from scipy import sparse, stats
 from scipy.cluster.hierarchy import fcluster
 
 from methods.clustering.aggregation import cluster_members, standardized_ranks
@@ -495,13 +495,15 @@ def average_levels(U, correlations, signed=False):
     on 1 - rho |rho|: iff their mean sign(rho) rho^2 >= r^2).
 
     Args:
-        U: Samples × features unit rank vectors.
+        U: Samples × features unit rank vectors (with signed, any increasing function of the values: they are ranked here, in single precision).
         correlations: Levels r.
         signed: Signed criterion (SignedAverageLinkage).
 
     Returns:
         labels (features × levels).
     """
+    if signed:  # SAL: always the same precision, because rounding decides which of several tied pairs merges first (E29)
+        U = standardized_ranks(stats.rankdata(U, axis=0).astype(np.float32)) / np.sqrt(len(U))
     tree = squared_ward_tree(U, average=True, signed=signed)
     return np.column_stack([fcluster(tree, t=1 - r ** 2, criterion="distance") for r in correlations])
 

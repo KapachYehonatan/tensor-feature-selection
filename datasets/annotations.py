@@ -25,6 +25,7 @@ CACHE = Path(__file__).resolve().parents[1] / "cache" / "annotations"
 GO_ONTOLOGY = CACHE / "go-basic.obo"  # GO release 2026-07-26, from https://current.geneontology.org/ontology/
 METACYC = CACHE / "metacyc"  # the pathway files of HUMAnN 3.9 (origin and checksums: ORIGIN.txt there)
 PATHWAY_REACTIONS = "metacyc_pathways_structured_filtered_v24_subreactions"  # pathway -> reactions, "-" marks an optional one
+PUBLISHED_PATHWAYS = "metacyc_pathways_structured_filtered"  # the older pathway file, behind the published cMD tables (E29)
 REACTION_GENES = "metacyc_reactions_level4ec_only.uniref.bz2"  # reaction -> EC number, UniRef families
 FUNCTION_BRANCHES = ("biological_process", "molecular_function")  # GO lift pools both; cellular component is left out
 RANKS = ("species", "genus", "family", "order", "class", "phylum")
@@ -281,6 +282,43 @@ def gene_positions(species, folder=PANGENOMES):
         gaps = np.diff(np.unique(values))
         steps[genome] = max(TAG_STEPS, key=lambda step: (np.count_nonzero(gaps == step), -step))
     return {family: (genome, number // steps[genome]) for family, (genome, number) in places.items()}
+
+
+def reaction_pairs(families, folder=METACYC):
+    """The MetaCyc reactions of every gene family, from HUMAnN's reaction file (E29).
+
+    Args:
+        families: Distinct UniRef90 families.
+        folder: Folder of the file.
+
+    Returns:
+        families, reactions (one entry per pair, positions in families and in the names) and the reaction names.
+    """
+    position, pairs, names = {family: i for i, family in enumerate(families)}, set(), []
+    with bz2.open(Path(folder) / REACTION_GENES, "rt") as handle:
+        for line in handle:
+            reaction, _, *members = line.rstrip("\n").split("\t")
+            pairs.update((position[member], len(names)) for member in members if member in position)
+            names.append(reaction)
+    pairs = np.array(sorted(pairs), dtype=np.int64).reshape(-1, 2)
+    return pairs[:, 0], pairs[:, 1], np.array(names)
+
+
+def pfam_pairs(families):
+    """The Pfam domains of every gene family, from HUMAnN's mapping file (E29).
+
+    Args:
+        families: Distinct UniRef90 families.
+
+    Returns:
+        families, Pfams (one entry per pair, positions in families and in the names) and the Pfam names.
+    """
+    position, pairs, names = {family: i for i, family in enumerate(families)}, set(), []
+    for name, members in read_mapping("map_pfam_uniref90.txt.gz", position):
+        pairs.update((position[member], len(names)) for member in members)
+        names.append(name)
+    pairs = np.array(sorted(pairs), dtype=np.int64).reshape(-1, 2)
+    return pairs[:, 0], pairs[:, 1], np.array(names)
 
 
 def pathway_pairs(families, folder=METACYC):

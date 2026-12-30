@@ -3513,6 +3513,100 @@ Figure 2 of E27 now has the counted FDR on the x axis, linear like the power; up
 **Deviations.** The check "DAGGER without edges gives BH" cannot be written for a two-layer function; brute force and a comparison with the authors' code replace it. Replicated genes: 720 in WirbelJ_2018, against 425 of E24's list, because BY now runs over the pathway genes only. Added after the results: power at equal FDR, and the table of lost genes.
 **Recommendation.** Drop SAL and DAGGER for overlapping groups. Use Focused BH when the pathway list is the result, and TreeBH when the genes are. Next step not chosen; the first candidate is a stricter pathway hypothesis, see (a).
 
+## 2026-12-30 Fault in the five Parkinson cohorts (ASAP-MAC)  [data; user decision]
+**Finding.** In JoS_2022, WallenZD_2022, BoktorJC_2023, NishiwakiH_2024 and DuruIC_2024, the species present in the gene table of a sample are those of *another* sample for 82 to 96% of the samples: 0.94 to 0.98 of them are present in that other sample's MetaPhlAn profile, 0.48 to 0.68 in its own. Abundance and depth follow the sample itself, so the labels are right, but 34 to 46% of the species above 0.1% are zero by mistake.
+**Origin** (*empirical* for the mismatch, which is also in the publishers' own files; the cause was read in their public code, not rerun). HUMAnN keeps only the species of the profile it is given. The 2025 versions of the pipeline (`seandavi/curatedMetagenomicsNextflow`) paired reads and profiles by queue position instead of sample id. They pair by id since October 2026; the published tables have not changed.
+**Consequence.** Real-label results of these cohorts are unreliable in every earlier experiment. Leave one cohort out in E27 and E28 (scenario C) used colorectal cohorts only and is not affected; the Parkinson half of E23 and E24 is. The planted results of E27 and E28 keep the same picture without these cohorts (gene FDR changes by at most 0.003).
+**All 12 cMD cohorts of E29 pass** the same check: the best matching profile is the sample's own in 97.5 to 100% of the samples (by presence of the species, `datasets/acquisition/flat_tables.py`).
+**Decision (user):** new experiments use the 12 cMD cohorts. The five are marked in `datasets/catalog.py` (`WRONG_ZEROS`). A repair needs HUMAnN to be rerun on the raw reads.
+
+## 2026-12-30 E29: TreeBH against flat abundance tables, for species, pathways and Pfams  [exploratory; descriptive; plan approved 2026-12-30]
+- **Question:** at each discovery level (species, MetaCyc pathway, Pfam), does TreeBH find more true units than the standard flat table, and at what error? A *unit* is one species, one pathway or one Pfam.
+- **Claim type:** discovery and error rate, against planted truth (A), shuffled labels (B) and other cohorts (C). No win/lose rule, as in E27 and E28.
+- **What changes:** the baseline. It now tests one total abundance per unit instead of single genes.
+- **Methods:** Flat + BH; TreeBH (Simes per unit, BH over the units); TreeBH + SAL. Each also with BY at every step (Simes times $H_n$, BY over the units). Exact Mann-Whitney, $q = 0.10$ (also 0.01 to 0.50).
+- **Data:** 12 cMD cohorts. One gene table for all methods, genes of unknown species included; no method can use those at species level. Units: those that pass the prevalence filter in the flat table and hold a tested gene, fixed without the labels.
+- **Flat table:** published MetaPhlAn and HUMAnN tables with real or shuffled labels. After planting it is computed again from the changed genes: sum per species, HUMAnN's rules without MinPath per pathway, sum per Pfam.
+- **A, planted signal** (implantation, Wirbel et al. 2024), labels shuffled, half of the targets higher in cases. Targets: 10% of the species, 5% of the pathways, 10% of the Pfams. A *copy* is a unit inside one species.
+
+| Level | Scenario | What changes in a target | Strength |
+|---|---|---|---|
+| Species | whole species | all its genes | moderate, weak |
+| Species | low-abundance species | all its genes; detected in under 25% of the samples | moderate |
+| Species | strain change | 50 neighbouring genes on the genome, inside the carriers of the species | moderate |
+| Pathway, Pfam | whole unit | its copies in all known species | weak |
+| Pathway, Pfam | one copy | its copy in one species, at least 5 genes | moderate |
+| Pathway, Pfam | mixed copies | three quarters of at least 4 copies one way, the rest the other | moderate |
+
+- **Strengths:** moderate = abundance times 2, 20% of the carriers exchanged (as published); weak = times 1.5, 10% (*ours*).
+- **Truth:** target (true), linked (shares changed genes with a target; reported separately), untouched (false). FDR leaves the linked units out; the strict FDR counts them as false.
+- **B:** units reported with the real labels (RP), under 999 shuffles (SP), and the chance of any report.
+- **C:** 5 colorectal cohorts, replicated units by E24's rule, from the flat tables and from the genes, side by side.
+- **Sources:** implantation, 10% of the features and the moderate strength *as published*; shares for pathways, scenarios for pathways and Pfams, strain change and weak strength *ours*, based on `docs/references.md` (search 2026-12-30) and a look at real labels (`outputs/3_test/looks/2026-12-30_real_signal/`).
+- **Scale:** pilot on WirbelJ_2018, then 200 data sets per cell in 12 cohorts after approval.
+- **Set aside:** Focused BH and DAGGER (user).
+- **Choices made while coding** (not in the plan, all *ours*):
+  - A unit is not drawn as a target if earlier targets already took more than half of the genes it would change; a shared gene is changed with the first target only.
+  - Whole species: a sample has the species if any of its genes is non-zero.
+  - Strain change: samples are exchanged only among the carriers of the species, so that the rest of the species does not change.
+  - A pathway has a copy in a species only if HUMAnN's published table reports it there in some sample.
+  - The pilot has 40 data sets per cell, not 37 (files hold 5).
+- **SAL clusters are not unique when correlations tie** (found while checking E29's faster refit). Sparse genes often have exactly equal correlations; average linkage merges one of them first, and rounding decides which.
+  - *Before E29* the precision followed the stored gene table: single in WirbelJ_2018, double in FengQ_2015, ZellerG_2014, YuJ_2015 and YachidaS_2019 (others not checked). A nudge of 3e-8 changes some clusters of the old code itself.
+  - *E29* uses single precision for every cohort. Species whose clusters equal E27's: 192 of 192 (WirbelJ), 205 of 205 (YachidaS), 208 of 227 (FengQ), 226 of 249 (ZellerG), 200 of 206 (YuJ); in the others the adjusted Rand index is 0.63 to 1.00.
+  - *Effect:* none on the reported species. TreeBH + SAL gives the same list at q = 0.10 with either clusters in 200 of 200 label sets of each of the five cohorts. The choice never uses the labels, so it does not affect validity.
+
+### E29 pilot, WirbelJ_2018 (2026-12-30)
+- **Ran:** 40 data sets per cell (400 in all, 242 s on 48 cores), 999 shuffles, scenario C against the four other colorectal cohorts. 192 species, 424 pathways, 6,443 Pfams. Tables: `outputs/3_test/E29_level_benchmark/pilot/tables/`. One cohort, so no claim.
+- **Checks:** rebuilt against published pathways, median Spearman 0.988 to 0.991 (five cohorts); species lists of TreeBH equal E27's in 532 of 532 comparisons per cohort; 9 planted data sets recomputed from scratch, all p-values equal (units of at most 4,000 genes, up to 250 per level).
+- **A, power at q = 0.10** (largest counted FDR of any method and cell 0.094, SE 0.016):
+
+| Level | Scenario | Flat + BH | TreeBH | TreeBH + SAL |
+|---|---|---|---|---|
+| Species | whole species, moderate | 0.27 | 0.24 | 0.23 |
+| Species | whole species, weak | 0.13 | 0.09 | 0.09 |
+| Species | low-abundance species | 0.00 | 0.00 | 0.00 |
+| Species | strain change | 0.00 | 0.03 | 0.03 |
+| Pathway | whole unit, weak | 0.30 | 0.25 | 0.18 |
+| Pathway | one copy | 0.01 | 0.20 | 0.18 |
+| Pathway | mixed copies | 0.58 | 0.90 | 0.89 |
+| Pfam | whole unit, weak | 0.53 | 0.29 | 0.28 |
+| Pfam | one copy | 0.04 | 0.18 | 0.17 |
+| Pfam | mixed copies | 0.69 | 0.83 | 0.84 |
+
+- **Species bloom** (only whole species change): share of the linked pathways reported, Flat 0.03, TreeBH 0.84; of the linked Pfams, 0.04 and 0.52.
+- **B, real labels** (units reported; chance of any report under shuffling at most 0.09): species 38, 63, 73; pathways 35, 410, 409 of 424; Pfams 896, 3,687, 3,677 of 6,443 (Flat, TreeBH, TreeBH + SAL).
+- **C, pathways:** TreeBH finds all 21 replicated totals, but it reports 410 of 424, so it would find nearly any list. Unconfirmed share 0.95 (Flat 0.83).
+- **Read with care:** (1) TreeBH's null, no associated gene in the unit, is almost never true for a pathway, which holds a median of 933 tested genes. (2) In "whole unit" and "mixed copies" the median target pathway has 17% and 22% of its genes changed, because only copies that HUMAnN reports are planted (Pfams: 53% and 52%). (3) Whole unit is weak and mixed copies moderate, so the two are not comparable with each other. (4) Low-abundance targets have a median of 20 carriers, too few for any method in this cohort.
+- **Decision (user, 2026-12-30):** before the full run, add two other ways to combine p-values, as equal methods in every table and figure.
+
+### E29, four methods added (2026-12-30, after the first pilot)
+- **Added:** TreeBH-CCT and TreeBH-PC, each with and without SAL. Definitions: `docs/stages/3_test.md`. Everything else stays the same: genes, clusters, planted data sets, BH over the units. No BY version of the new ones.
+- **Why:** the first pilot showed that TreeBH reports 410 of 424 pathways, because its null hypothesis (no associated gene) is almost never true there. PC asks for at least 10% of the genes. The threshold was fixed after seeing that pilot and before computing any PC result; it is E27's 10% and is not tuned.
+- **Where PC is Simes** ($r = 1$, five cohorts): over genes, 1 to 4% of the species, 1 to 2% of the pathways, 26 to 31% of the Pfams; over SAL clusters, 23 to 32%, 1 to 3% and 29 to 35%.
+- **SAL precision:** `average_levels(signed=True)` now always ranks in single precision, for every experiment from here on. Refitting E26 to E28 can therefore break some ties differently from their saved clusters.
+
+### E29 second pilot, WirbelJ_2018, seven methods (2026-12-30)
+- **Ran:** labels, planting and scores again, 446 s on 48 cores; same 40 data sets per cell. All p-values of the first five methods equal the first pilot's. Tables and figures: `outputs/3_test/E29_level_benchmark/pilot/`. One cohort, so no claim.
+- **Power at q = 0.10:**
+
+| Level | Scenario | Flat | TreeBH | + SAL | CCT | CCT + SAL | PC | PC + SAL |
+|---|---|---|---|---|---|---|---|---|
+| Species | whole species, moderate | 0.27 | 0.24 | 0.23 | 0.27 | 0.24 | 0.14 | 0.02 |
+| Species | whole species, weak | 0.13 | 0.09 | 0.09 | 0.12 | 0.11 | 0.01 | 0.00 |
+| Species | strain change | 0.00 | 0.03 | 0.03 | 0.04 | 0.03 | 0.00 | 0.00 |
+| Pathway | whole unit, weak | 0.30 | 0.25 | 0.18 | 0.29 | 0.23 | 0.00 | 0.00 |
+| Pathway | one copy | 0.01 | 0.20 | 0.18 | 0.21 | 0.19 | 0.00 | 0.00 |
+| Pathway | mixed copies | 0.58 | 0.90 | 0.89 | 0.90 | 0.89 | 0.00 | 0.00 |
+| Pfam | whole unit, weak | 0.53 | 0.29 | 0.28 | 0.33 | 0.32 | 0.00 | 0.00 |
+| Pfam | one copy | 0.04 | 0.18 | 0.17 | 0.19 | 0.18 | 0.00 | 0.00 |
+| Pfam | mixed copies | 0.69 | 0.83 | 0.84 | 0.84 | 0.84 | 0.16 | 0.16 |
+
+- **Real labels**, units reported (Flat, TreeBH, + SAL, CCT, CCT + SAL, PC, PC + SAL): species 38, 63, 73, 77, 94, 4, 1; pathways 35, 410, 409, 410, 412, 1, 1; Pfams 896, 3,687, 3,677, 4,014, 4,052, 29, 36.
+- **CCT** gains up to 0.05 power over Simes, mostly for whole units, and is no more specific. Largest counted FDR 0.110 (CCT + SAL, mixed copies of pathways); shuffled labels: any report in at most 5%.
+- **PC** almost never reports. It drops the $r - 1$ smallest p-values, so more than 10% of the genes must be clearly significant one by one, not just associated. Of the changed genes in mixed copies of pathways only 18% reach $2.4 \cdot 10^{-4}$, the level BH needs for a first pathway. Checked against the definition by brute force, so this is the method and not an error. It depends on the sample size (125 here).
+- **Decision:** full run not started; waiting for the user.
+
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.
    - Recommended: a semi-synthetic simulator that keeps the real X of one cohort, so the real

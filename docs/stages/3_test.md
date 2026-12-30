@@ -653,3 +653,56 @@ With $R_1$ pathways rejected, the open genes are rejected at the largest $r$ for
 **Planted signal.** Shuffled labels; 10 pathways of 10 different groups, 50 to 2,000 genes each, with a cluster of at least 10 genes. *Whole pathway:* all its genes, species by species, in one direction. *One cluster:* one of its clusters with at least 10 genes. *Scattered genes:* as many random genes of the pathway, in alternating directions. The implantation and both strengths are those of E26. The clusters of every pathway with a planted gene are fitted again.
 
 **Leave one cohort out.** As in E27, at gene level. E24's rule is applied to the genes with a pathway, so the list of replicated genes and the methods cover the same genes.
+
+## Discovery levels against flat tables (E29)
+Code: `methods/quantification.py`, `methods/correction.py` (`unit_p_values`), `methods/clustering/signed_average.py`, `experiments/level_benchmark.py`, `experiments/level_benchmark_summary.py`.
+Design, choices and results: research log, E29. Exploratory.
+
+**Setup.** A *discovery level* is species, pathway or Pfam; a *unit* $u = 1, \dots, m$ is one species, one pathway or one Pfam. $G_u$ holds the $n_u$ tested genes of unit $u$ (a gene is one gene family in one species, or in unknown species). A unit is used if it passes the prevalence filter in the flat table and $n_u \ge 1$; labels play no part. A *copy* is the part of $G_u$ in one known species.
+
+**Two hypotheses.**
+- *Flat* tests $H_u^{flat}$: the total abundance of $u$ has the same distribution in cases and controls. One exact Mann-Whitney p-value per unit, then BH.
+- *TreeBH* tests $H_u^{tree}$: no gene in $G_u$ is associated. The p-value $Q_u$ is Simes over the genes, or over the Simes p-values of the SAL clusters in the unit, then BH.
+- *Derived here:* TreeBH reports unit $u$ exactly when BH selects $Q_u$, because a selected Simes p-value always leaves at least one gene (or cluster, then gene) rejected inside. So one number per unit is enough for every $q$ (tested against `tree_bh_overlapping`).
+- An untouched unit satisfies both hypotheses, so it is false for both methods. $H_u^{flat}$ can hold while $H_u^{tree}$ does not (opposite changes that cancel).
+
+**Other combinations** (added 2026-12-30 after the first pilot). Only the combined p-value changes; the units are still selected by BH.
+- *CCT* (truncated Cauchy combination; Liu and Xie 2020, Fang et al. 2023), in every step. Null hypothesis as for TreeBH. With $\delta = \min(0.01, 1/n)$ and $\tilde p_i = \min(p_i, 1 - \delta)$,
+
+$$
+T = \frac{1}{n} \sum_{i=1}^{n} \tan \left( \pi \left( \frac{1}{2} - \tilde p_i \right) \right)
+$$
+
+  and the p-value is the upper tail of the standard Cauchy law at $T$. The truncation is needed because the exact test gives p-values of 1. *Known:* the tail holds approximately, for small levels, under broad dependence. *Empirical* (independent uniform p-values, $n$ from 2 to 10,000): the error is at most 1.2 times the level; with a fixed $\delta = 0.01$ it reaches 2 times at level 0.10. The $1/n$ is *ours*.
+- *PC* (partial conjunction; Benjamini and Heller 2008, with Simes), only in the step that gives the unit's p-value; clusters keep Simes. Null hypothesis: fewer than $r = \lceil 0.1 \, n \rceil$ of the $n$ genes (with SAL: clusters) are associated. The share 0.1 is *ours*, taken from E27's filter.
+
+$$
+Q^{PC} = \min_{k \ge r} \frac{(n - r + 1) \, p_{(k)}}{k - r + 1}
+$$
+
+  For $n \le 10$, $r = 1$ and PC is Simes. *Known:* valid where Simes is. BH over these p-values is proven for some forms of positive dependence only.
+- *Share FDR:* the mean share of reported units with less than 10% of their genes changed. It counts by PC's null hypothesis, whatever the method, and complements the FDR, which counts by TreeBH's.
+
+**BY version.** With $H_n = 1 + 1/2 + \dots + 1/n$, every Simes p-value over $n$ values is multiplied by $H_n$ (at most 1), and BY replaces BH over the units. *Known* (Benjamini and Yekutieli 2001): both hold under any dependence. Flat gets BY over the units.
+
+**Flat tables.** Real and shuffled labels: MetaPhlAn (species), HUMAnN (pathways), sum of the genes (Pfams). After planting: the sum of a species' genes; HUMAnN's rules for pathways (reaction sums, gap filling, harmonic mean over the required reactions, maximum over alternatives; without MinPath); the sum per Pfam.
+
+**Faster SAL refit** (*derived here*). Two clusters merge only if the mean of $\mathrm{sign}(\rho) \rho^2$ between them is at least $0.7^2$, so at least one pair has $\rho \ge 0.7$. Every cluster thus lies in one connected component of the graph of these pairs, and only components with a changed gene are clustered again. With tied correlations average linkage has several valid results; rounding picks one.
+
+**Measures with a planted signal.** Units are *targets* $T$ (planted), *linked* (not planted, hold a changed gene) or *untouched*. With $R_T$, $R_L$, $R_0$ the reported units of each kind in one data set:
+
+$$
+\mathrm{power} = \frac{R_T}{\lvert T \rvert}
+$$
+
+$$
+\mathrm{FDP} = \frac{R_0}{\max(R_0 + R_T, 1)}
+$$
+
+$$
+\mathrm{strict\ FDP} = \frac{R_0 + R_L}{\max(R_0 + R_L + R_T, 1)}
+$$
+
+FDR and strict FDR are their means over the data sets. For a linked unit $H_u^{tree}$ is false, so the strict FDR is not the error that TreeBH controls. The FDR leaves linked units out after the lists are made; BH does not guarantee $q$ for that share, not even with independent p-values. In the *species bloom* no pathway or Pfam is a target, and the measure is the share of linked units reported.
+
+**Leave one cohort out.** Two true lists, both by E24's rule on the other colorectal cohorts: units whose flat total replicates, and units with a replicated gene. A unit is *checkable* if at least two other cohorts test its total (or one of its genes). Found: reported and replicated / replicated. Unconfirmed: reported and not replicated / reported, among checkable units.

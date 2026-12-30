@@ -70,6 +70,8 @@ FOLDERS = {
     "full_comparison_pilot": "3_test/E27_full_comparison/pilot",
     "pathway_comparison": "3_test/E28_pathway_comparison",
     "pathway_comparison_pilot": "3_test/E28_pathway_comparison/pilot",
+    "level_benchmark": "3_test/E29_level_benchmark",
+    "level_benchmark_pilot": "3_test/E29_level_benchmark/pilot",
 }
 
 

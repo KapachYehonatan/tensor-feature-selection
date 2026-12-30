@@ -95,6 +95,9 @@
   and with shuffled labels alone; $\hat e_s = SP_s / RP_s$, their ratio (not an FDR estimate); $\beta$, the error that RSP tolerates; $\widehat{TD}_s$, the estimated number of true discoveries.
 - Overlapping groups (`docs/stages/3_test.md`, E28): $a = 1, \dots, m$, the pathways; $L$, the genes with a pathway; $n_a$, the genes of pathway $a$; $k_g$, the pathways of gene $g$; copy, one (gene, pathway) pair;
   $Q_a$, the Simes p-value of pathway $a$; pathway group, a fixed set of pathways with many genes in common; $N(t)$, the groups with a pathway at $Q_a \le t$; $\ell_a$, the effective number of genes of $a$ in DAGGER; $R_1$, the pathways DAGGER rejects.
+- Discovery levels (`docs/stages/3_test.md`, E29): $u = 1, \dots, m$, the units (species, pathways or Pfams) of a discovery level; $G_u$ and $n_u$, the tested genes of a unit and their number; copy, the part of a unit
+  in one species; $Q_u$, the Simes p-value of a unit; $H_u^{flat}$ and $H_u^{tree}$, the null hypotheses about its total and about its genes; $H_n$, the sum of $1/k$ for $k \le n$; $T$, the planted units (targets);
+  $R_T$, $R_L$, $R_0$, the reported targets, linked and untouched units.
 
 ## Fitting rule
 Stages 1 and 2 never use $y$, except where a stage doc says so. Everything is fitted on the
