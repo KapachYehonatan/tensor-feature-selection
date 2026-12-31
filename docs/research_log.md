@@ -3605,7 +3605,51 @@ Figure 2 of E27 now has the counted FDR on the x axis, linear like the power; up
 - **Real labels**, units reported (Flat, TreeBH, + SAL, CCT, CCT + SAL, PC, PC + SAL): species 38, 63, 73, 77, 94, 4, 1; pathways 35, 410, 409, 410, 412, 1, 1; Pfams 896, 3,687, 3,677, 4,014, 4,052, 29, 36.
 - **CCT** gains up to 0.05 power over Simes, mostly for whole units, and is no more specific. Largest counted FDR 0.110 (CCT + SAL, mixed copies of pathways); shuffled labels: any report in at most 5%.
 - **PC** almost never reports. It drops the $r - 1$ smallest p-values, so more than 10% of the genes must be clearly significant one by one, not just associated. Of the changed genes in mixed copies of pathways only 18% reach $2.4 \cdot 10^{-4}$, the level BH needs for a first pathway. Checked against the definition by brute force, so this is the method and not an error. It depends on the sample size (125 here).
-- **Decision:** full run not started; waiting for the user.
+- **Decision (user, 2026-12-30):** full run on all 12 cohorts, PC kept at 10%.
+
+### E29 results, 12 cohorts, seven methods (2026-12-31)
+- **Ran:** 200 data sets per cell and cohort (24,000), 999 shuffles, about 8 hours on 48 cores. Tables and figures: `outputs/3_test/E29_level_benchmark/`; report: `docs/report_level_benchmark.md`.
+- **Interruption:** YuJ_2015 passed the 200 GB cap twice (one species has a group of 77,139 correlated genes, 24 GB per clustering). Fix: the workers share a memory budget for large matrices (`matrix_memory`). It changes only when a clustering starts; ten planted files recomputed with it are identical.
+- **Checks:** rebuilt against published pathways, median Spearman 0.986 to 0.995 per cohort; species sums against MetaPhlAn 0.859 to 0.960. TreeBH and TreeBH + SAL give E27's species lists in 532 of 532 comparisons in each of the 12 cohorts; SAL clusters equal E27's in 2,218 of 2,267 species (the rest are ties, see above).
+- **Measure added after the run:** `fdr_all`, untouched / all reported units, the error that BH controls. The planned FDR leaves linked units out of the denominator and is not held at q by BH; the first figure had drawn the line q = 0.10 on it. The figures now use `fdr_all`; both are in the tables. No earlier number changed.
+- **A, mean power at q = 0.10:**
+
+| Level | Scenario | Flat | TreeBH | + SAL | CCT | CCT + SAL | PC | PC + SAL |
+|---|---|---|---|---|---|---|---|---|
+| Species | whole species, moderate | 0.32 | 0.30 | 0.27 | 0.34 | 0.31 | 0.19 | 0.08 |
+| Species | whole species, weak | 0.16 | 0.12 | 0.11 | 0.15 | 0.13 | 0.04 | 0.01 |
+| Species | low-abundance species | 0.01 | 0.02 | 0.02 | 0.04 | 0.03 | 0.01 | 0.01 |
+| Species | strain change | 0.00 | 0.04 | 0.03 | 0.05 | 0.03 | 0.00 | 0.00 |
+| Pathway | whole unit, weak | 0.34 | 0.31 | 0.28 | 0.35 | 0.31 | 0.00 | 0.00 |
+| Pathway | one copy | 0.02 | 0.17 | 0.15 | 0.20 | 0.17 | 0.00 | 0.00 |
+| Pathway | mixed copies | 0.51 | 0.78 | 0.76 | 0.80 | 0.78 | 0.07 | 0.02 |
+| Pfam | whole unit, weak | 0.56 | 0.34 | 0.34 | 0.37 | 0.36 | 0.04 | 0.03 |
+| Pfam | one copy | 0.04 | 0.18 | 0.17 | 0.19 | 0.18 | 0.00 | 0.00 |
+| Pfam | mixed copies | 0.67 | 0.83 | 0.82 | 0.84 | 0.84 | 0.34 | 0.33 |
+
+- **TreeBH against Flat, paired over cohorts:** higher in 12 of 12 cohorts for strain change, one copy and mixed copies at both levels (Wilcoxon p = 0.0005 each); lower in 12 of 12 for weak whole species and weak whole Pfams (p = 0.0005); no clear difference for weak whole pathways (6 of 12, p = 0.47). Descriptive p-values, not corrected for the number of comparisons.
+- **SAL** does not help: its mean power is below TreeBH's in nine of ten scenarios and equal (within 0.001) in the tenth.
+- **FDR over all reported units:** mean at most 0.100 for every method and scenario (Flat 0.103 when nothing is planted). Leaving linked units out, 0.16 (TreeBH) to 0.21 (CCT + SAL) for mixed copies of pathways; Flat 0.10.
+- **Shuffled labels, any report:** median at most 0.10. CCT at species level is above q in 5 of 12 cohorts, up to 0.141 (SE about 0.01): its tail is approximate. TreeBH at most 0.074.
+- **Species bloom:** share of linked pathways reported, Flat 0.06, TreeBH 0.81; linked Pfams 0.08 and 0.53.
+- **Real labels, median share of units reported** (Flat, TreeBH, CCT, PC): species 0.21, 0.17, 0.28, 0.04; pathways 0.14, 0.91, 0.94, 0.00; Pfams 0.26, 0.54, 0.62, 0.00.
+- **C, share of reported units that replicate** against the share expected from a random list (computed after the run):
+
+| Level | True list | Random list | Flat | TreeBH |
+|---|---|---|---|---|
+| Species | replicated total | 0.07 | 0.28 | 0.31 |
+| Species | replicated gene | 0.13 | 0.36 | 0.46 |
+| Pathway | replicated total | 0.05 | 0.18 | 0.05 |
+| Pathway | replicated gene | 0.79 | 0.91 | 0.87 |
+| Pfam | replicated total | 0.07 | 0.16 | 0.10 |
+| Pfam | replicated gene | 0.26 | 0.30 | 0.50 |
+
+- **PC depends on sample size** and is all or nothing. Power for mixed Pfam copies: 0.02 to 0.16 up to 128 samples, 0.87 with 767. Real pathways reported: none in 7 of 12 cohorts (at most 1 in WirbelJ), 278 to 437 in RubelMA, QinN, NielsenHB and MetaCardis.
+- **Conclusion:** TreeBH finds localized and mixed changes that the totals miss, and the totals are better when a whole unit shifts weakly. At pathway level TreeBH's list is not selective: a pathway holds a median of about 930 tested genes, so "at least one gene is associated" is nearly always true.
+- **Figures (user, 2026-12-31):** the two summary figures are replaced by figures in the form of E27 and E28: planted signal (1, 2a, 2b, one per level), real against shuffled (3), leave one cohort out (4a to 4c, one per level), power against error (5, planted scenarios only, not averaged, FDR on a linear axis). Changed later the same day (user): figure 4 shows only the list of replicated totals, and its lines go on over all checkable units, with the marker at the end of the list at q = 0.10; the list by genes stays in the tables (`cohorts_C.csv`, `cohorts_curves.csv`). Figure 3 has no row RP − SP any more (user). Figure 5 no longer shows real against shuffled labels (values in `cohorts_B.csv`), and each of its panels has its own axis ranges (an exception to the shared-range rule, user). Because the list of totals favours Flat, figure 4 alone does not decide between the methods. The CCT methods are also left out of the figures (user, same day); the figures show Flat + BH, TreeBH and TreeBH + SAL.
+- **CCT against Simes (descriptive, after the run; without SAL):** at equal q CCT has 0.006 to 0.043 more power, but also a higher counted FDR (species 0.03 to 0.09-0.10). At equal counted FDR of 0.10 (interpolated over q, mean over the cohorts that reach it) the difference is -0.003 to 0.004 for species, 0.008 to 0.014 for pathways and 0.006 to 0.018 for Pfams. Any report under shuffling, species: CCT above 0.10 in 5 of 12 cohorts (largest 0.141), Simes at most 0.074. Simes stays the main version. The PC methods are left out of all figures (user, same day) and stay in the tables. The share of units reported in the species bloom is only in the tables.
+- **Limitations:** exploratory; cohorts used before; "whole unit" is weak and "mixed copies" moderate, so they cannot be compared with each other; pathway and Pfam scenarios, weak strength and shares are *ours*; low-abundance targets stay out of reach except in MetaCardis (0.18); after planting, the species table is a gene sum, not MetaPhlAn; C has 5 cohorts of one disease, with 4 to 35 replicated pathways each.
+- **Decision:** open.
 
 ## Open questions (ranked)
 1. **No ground-truth validation.** None of the current metrics measures FDR or power.

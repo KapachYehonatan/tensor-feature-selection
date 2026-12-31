@@ -13,7 +13,7 @@ from scipy.stats import cauchy, chi2, norm
 
 from datasets import annotations
 from experiments import level_benchmark as lb
-from experiments.level_benchmark_summary import SHARE_BINS, planted_measures, power_by_share, replicated_measures
+from experiments.level_benchmark_summary import SHARE_BINS, planted_measures, power_by_share, replicated_among_best, replicated_measures
 from experiments.level_definitions import same_data_clusters
 from methods.clustering.aggregation import standardized_ranks
 from methods.clustering.signed_average import centered_ranks, refit_clusters
@@ -312,11 +312,12 @@ class ScoreTests(unittest.TestCase):
         measures, by_share = planted_measures(scores["counts"], scores["below"], scores["units"]), power_by_share(scores["target_shares"], scores["target_sizes"], scores["target_found"])
         for m, (method, (name, procedure)) in enumerate(lb.METHODS.items()):
             for k, q in enumerate(lb.QS):
-                values, in_bins = {name: [] for name in ("power", "fdr", "strict_fdr", "share_fdr", "linked", "untouched")}, {}
+                values, in_bins = {name: [] for name in ("power", "fdr_all", "fdr", "strict_fdr", "share_fdr", "linked", "untouched")}, {}
                 for p, kind, share in zip(evidence, kinds, shares):
                     found = set(step_up(p[lb.EVIDENCE.index(name)], q, procedure).tolist())
                     of = {value: set(np.flatnonzero(kind == value).tolist()) for value in range(3)}
                     false, linked, true = (len(found & of[value]) for value in range(3))
+                    values["fdr_all"].append(false / len(found) if found else 0)
                     values["fdr"].append(false / (false + true) if false + true else 0)
                     values["strict_fdr"].append((false + linked) / len(found) if found else 0)
                     values["share_fdr"].append(sum(share[unit] < .1 for unit in found) / len(found) if found else 0)
@@ -332,6 +333,14 @@ class ScoreTests(unittest.TestCase):
                     self.assertEqual(sorted(rows.index), sorted(in_bins))
                     for high, one in in_bins.items():
                         self.assertAlmostEqual(rows[high], np.mean(one))
+
+    def test_replicated_among_best_by_counting(self):
+        rng = np.random.default_rng(298)
+        p, reported, replicated = rng.integers(0, 12, 60) / 12, rng.random(60) < .6, rng.random(60) < .3  # many ties
+        k, found = replicated_among_best(p, reported, replicated)
+        expected = [(int((reported & (p <= value)).sum()), int((reported & replicated & (p <= value)).sum())) for value in np.unique(p[reported])]
+        self.assertEqual(list(zip(k.tolist(), found.tolist())), expected)
+        self.assertEqual(len(replicated_among_best(p, np.zeros(60, dtype=bool), replicated)[0]), 0)
 
     def test_replicated_units_and_their_measures(self):
         rng, names = np.random.default_rng(296), ("a", "b", "c", "d")

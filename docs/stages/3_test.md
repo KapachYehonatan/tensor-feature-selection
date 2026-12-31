@@ -700,9 +700,13 @@ $$
 $$
 
 $$
+\mathrm{FDP}_{all} = \frac{R_0}{\max(R_0 + R_L + R_T, 1)}
+$$
+
+$$
 \mathrm{strict\ FDP} = \frac{R_0 + R_L}{\max(R_0 + R_L + R_T, 1)}
 $$
 
-FDR and strict FDR are their means over the data sets. For a linked unit $H_u^{tree}$ is false, so the strict FDR is not the error that TreeBH controls. The FDR leaves linked units out after the lists are made; BH does not guarantee $q$ for that share, not even with independent p-values. In the *species bloom* no pathway or Pfam is a target, and the measure is the share of linked units reported.
+FDR, FDR over all reported units (`fdr_all`, added after the full run) and strict FDR are their means over the data sets. Only `fdr_all` is the error that BH controls for TreeBH's hypothesis, so $q$ is compared with it alone. For a linked unit $H_u^{tree}$ is false, so the strict FDR is not the error that TreeBH controls. The FDR leaves linked units out after the lists are made; BH does not guarantee $q$ for that share, not even with independent p-values. In the *species bloom* no pathway or Pfam is a target, and the measure is the share of linked units reported.
 
 **Leave one cohort out.** Two true lists, both by E24's rule on the other colorectal cohorts: units whose flat total replicates, and units with a replicated gene. A unit is *checkable* if at least two other cohorts test its total (or one of its genes). Found: reported and replicated / replicated. Unconfirmed: reported and not replicated / reported, among checkable units.

@@ -15,7 +15,9 @@ Genes: the tested genes of a known species first, then those of unknown species,
 Spec: docs/research_log.md, E29; definitions: docs/stages/3_test.md.
 """
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
+from multiprocessing import get_context
 import argparse
 import gzip
 import time
@@ -68,6 +70,8 @@ MIN_REBUILT = .95  # smallest median Spearman correlation between rebuilt and pu
 ZERO = 1e-12  # abundances below it are rounding errors of a changed total
 GENES_AT_ONCE, LABELS_AT_ONCE = 4000, 100
 FILES = CACHE / "level_benchmark"
+MATRIX_GB, LARGE_GB = 130, 1  # memory for the distance matrices of all workers together; smaller matrices are not counted
+ROOM, FREE_GB = get_context("fork").Condition(), get_context("fork").Value("d", MATRIX_GB, lock=False)  # shared by the forked workers
 SHARED = {}  # the arrays of one cohort, read by the forked workers
 
 
@@ -121,11 +125,37 @@ def pathway_table(structures, names, reactions, reaction_names):
     return table
 
 
+@contextmanager
+def matrix_memory(n_genes):
+    """Wait until the distance matrix of a unit fits in the memory that all workers share, and hold that memory during the block.
+
+    Without it, several workers cluster the largest species at once (77,139 genes in one matrix, 24 GB each, in YuJ_2015) and the run passes its memory cap.
+
+    Args:
+        n_genes: Genes of the unit, an upper bound for the genes clustered in one matrix.
+    """
+    need = min(n_genes ** 2 / 2 * 8 / 1e9, MATRIX_GB)
+    if need < LARGE_GB:
+        yield
+        return
+    with ROOM:
+        ROOM.wait_for(lambda: FREE_GB.value >= need)
+        FREE_GB.value -= need
+    try:
+        yield
+    finally:
+        with ROOM:
+            FREE_GB.value += need
+            ROOM.notify_all()
+
+
 def first_fit(task):
     """SAL groups and clusters of one unit before planting."""
     level, unit = task
     maps = SHARED[level]
-    return refit_clusters(SHARED["ranks"][maps["genes"][maps["bounds"][unit]:maps["bounds"][unit + 1]]])
+    genes = maps["genes"][maps["bounds"][unit]:maps["bounds"][unit + 1]]
+    with matrix_memory(len(genes)):
+        return refit_clusters(SHARED["ranks"][genes])
 
 
 def base_ranks(X, threads):
@@ -527,7 +557,8 @@ def evaluate(level, index, targets, genes, p, ranks, change):
         rows = slice(part["bounds"][unit], part["bounds"][unit + 1])
         moved, own = of_copy[rows] >= 0, SHARED["ranks"][part["genes"][rows]]
         own[moved] = ranks[of_copy[rows][moved]]
-        clusters.append(refit_clusters(own, moved, *(part[name][rows] - part[name][rows].min() for name in ("groups", "clusters")))[1])
+        with matrix_memory(len(own)):
+            clusters.append(refit_clusters(own, moved, *(part[name][rows] - part[name][rows].min() for name in ("groups", "clusters")))[1])
     units = np.repeat(np.arange(len(touched)), np.diff(part["bounds"])[touched])
     evidence[1:, touched] = tree_p_values(p_copies, units, number_clusters(clusters))
     evidence[0, touched] = test_table(flat_after(level, touched, change), SHARED["labels"][1 + index][None])[0]
